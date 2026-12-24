@@ -123,6 +123,9 @@ the disk moves to another port.
 
 ## Several volumes at once (#38)
 
+A `-w` entry never replays an unfinished ext4 journal at the start (mount it by hand with `-w`), and no ext4 volume
+is written while a swap partition, or a swap file at a usual path, holds a hibernation image.
+
 `Storage.Mount` takes a list of up to 8 volumes separated by commas, each with its own `-w`:
 `settings set Storage.Mount "Games -w, Music, d2p1"`. At the start (with a login: after logging in) every volume
 of the list is mounted; the first becomes the **current** volume (paths, `ls`, `cd` and the explorer mean it), the
@@ -197,3 +200,97 @@ removed. Two things differ:
   `-f` is understood by `rm` (`rm -f`, `rm -rf`), `write -f`, `cp -f` and `mv -f`, and counts for that one command.
   Programs, the DOS machine and the editor reach the files through the same place and are refused; they have no
   `-f`. On a Secure Boot machine a replaced kernel must be signed again, see [secureboot.md](secureboot.md).
+
+## Writing btrfs
+
+`mount <volume> -w` writes btrfs on one device with crc32c checksums and the free space tree (what `mkfs.btrfs`
+and current distributions make). Files and folders can be created, removed, renamed and moved (within one
+subvolume; elsewhere the data is copied), and files written at any place. Every change is one transaction: new
+blocks go to free space, then the superblocks are switched, so an interrupted change leaves the old state.
+
+Subvolumes with snapshots (a root kept by snapper or Timeshift) are written like any other, and writable
+snapshots too: a shared block or extent is copied, never written over, and the back references and counts follow
+as Linux keeps them, so the other snapshots stay as they were (also after a `btrfs balance`). Where a snapshot's
+source had a nested subvolume there is an empty folder, as in Linux: it takes no files, can be removed, and its
+name is then free.
+
+When the data or metadata block groups fill up, DerpOS allocates another chunk from the unused part of the device,
+with the profile (single or DUP) of the chunks there are. It does not allocate system chunks.
+
+What is refused, with a message, and changes nothing:
+
+- read-only subvolumes (snapper makes its snapshots read-only), subvolumes being deleted, volumes with quotas,
+  mixed block groups, a log that needs replay,
+  other checksum kinds, other profiles than single and DUP, unknown features, an unfinished balance;
+- creating or removing subvolumes; immutable and append-only files and folders;
+- rewriting a part of a file whose data does not match its checksum;
+- a full volume: no free space in the chunks and no room on the device for another one.
+
+Written data is not compressed. Files keep their no-copy-on-write and no-checksum settings for new files made in
+such folders; extended attributes of a folder (default ACLs) are not inherited.
+
+## Writing XFS
+
+`mount <volume> -w` changes XFS version 5: files and folders can be created, removed, renamed and moved (within the
+volume), and files of any size written, extended and cut short. New data always goes to new blocks (copy on write),
+so shared (reflinked) files can be changed and removed; their reference counts are kept, as are the free space,
+inode, reverse map and reference count B+trees. New chunks of inodes are allocated as needed.
+
+**Crash safety.** Every operation is one transaction in the XFS log: the changed metadata blocks are written to the
+log first, then in place, then the log is closed with an unmount record. File data is on disk before the log record.
+After a power cut Linux replays the log at the next mount and the operation is there as a whole or not at all.
+DerpOS does not replay XFS logs itself: `mount -w` of such a volume fails with a message until Linux has mounted it
+cleanly. Without `-w` it mounts, and shows the state before the replay, which may be half written.
+
+Refused for writing, with a message (reading still works): XFS version 4, block sizes other than 4096, directory
+blocks larger than a block, quotas, a realtime device, an external log, parent pointers, the metadata directory
+(both are defaults of `mkfs.xfs` 7: format with `-n parent=0 -m metadir=0` for a volume DerpOS can write),
+case-insensitive names and unknown features. Refused per operation: immutable and append-only files, a file whose
+free space is so fragmented that it would need more than about 5000 extents, extended attributes too large to
+remove, a damaged structure (checksums are verified before anything is changed). Extended attributes of new files are
+not created (no SELinux label). Empty inode chunks are not given back.
+
+## Writing HFS+
+
+`mount <volume> -w` changes HFS+ and HFSX: files and folders can be created, removed, renamed and moved, and files of
+any size written, extended and cut short (the whole data fork is written anew to free blocks). The catalog and extents
+B-trees grow when needed, and both volume headers are written.
+
+**Crash safety.** There is no journal. An operation collects its metadata changes in memory, so one that is refused or
+fails while being planned changes nothing. While they are written, the volume header says "not unmounted": after a power
+cut in that moment, check the volume with `fsck.hfsplus` or macOS before writing again.
+
+Refused for writing, with a message (reading still works): journaled volumes (the macOS default; DerpOS does not write
+the journal), volumes that are locked or were not unmounted cleanly (these are not mounted at all), damaged or unusual
+B-trees, a second volume header that does not match. Refused per operation: hard links, compressed (decmpfs) files,
+locked and immutable items, removing an item with extended attributes, names with characters whose stored form DerpOS
+does not know (it creates Latin-1, common punctuation and CJK), and a B-tree that would need more than eight extents.
+The old HFS wrapper is not read.
+
+## Reading APFS
+
+APFS (macOS) is read only; `mount -w` is refused. The driver follows Apple's "Apple File System Reference": the
+newest checkpoint superblock, the container's and the volume's object map, the file system tree. Every object's
+Fletcher-64 checksum is verified, and every search through a tree is bounded.
+
+A container with one volume shows that volume. With several, `/` lists them as folders by their names (a name that
+is there twice gets a number).
+
+Read: folders, files (also sparse, hard linked and in many extents) and symbolic links, on volumes that ignore case
+and on case-sensitive ones. Names are compared as stored, without Unicode normalization.
+
+Refused:
+
+- encrypted volumes (FileVault),
+- sealed volumes (the macOS system volume of macOS 11 and later; the data volume is not sealed),
+- Fusion drives,
+- transparently compressed files (their format is not in Apple's reference),
+- volumes and containers with features the driver does not know.
+
+Snapshots are not shown, and `df` has no free space figure for APFS.
+
+Tested on 16 MiB images made with `mkapfs` of [apfsprogs](https://github.com/linux-apfs/apfsprogs), filled through
+the Linux driver linux-apfs-rw and checked with `apfsck` (`tools/fixtures/apfs`, `derptool regress --only apfs`), not
+yet on a volume written by macOS.
+
+ReFS (Windows) stays recognized and named only: Microsoft publishes no specification of its on-disk format.

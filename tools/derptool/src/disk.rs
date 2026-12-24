@@ -5,7 +5,7 @@ mod bootstick;
 mod common;
 mod mk4k;
 mod mkderpfs;
-mod mkdisk;
+pub(crate) mod mkdisk;
 mod mkext4;
 mod roots;
 mod system;
@@ -31,4 +31,11 @@ pub fn run(tool: &str, args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// For tests that edit partition tables: the checksum of GPT and the DerpFS type as an entry stores it.
+pub(crate) use common::crc32;
+
+pub(crate) fn gpt_guid_derpfs() -> [u8; 16] {
+    common::Uuid::parse(common::GPT_DERPFS).bytes_le()
 }

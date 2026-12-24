@@ -6,6 +6,9 @@ use crate::fs::Walk;
 
 impl Btrfs {
     pub(super) fn inode(&mut self, node: Node) -> Result<Inode> {
+        if node.ino == STUB_INO {
+            return Ok(Inode { size: 0, mode: 0o040_755 });
+        }
         let tree = self.tree(node.tree)?;
         let items = self.search(tree, Key::new(node.ino, INODE_ITEM, 0), Key::new(node.ino, INODE_ITEM, 0))?;
         let (_, data) = items.first().ok_or("not found")?;
@@ -25,7 +28,12 @@ impl Btrfs {
                 let name = data.get(at + 30..at + 30 + name_len).ok_or(BAD)?;
                 // a subvolume is entered at the root folder of its own tree
                 let node = if location.kind == ROOT_ITEM {
-                    Node { tree: location.object, ino: 256 }
+                    // a snapshot keeps the name of a subvolume nested in its source, which is not part of it
+                    if self.holds_subvolume(dir, location.object, name)? {
+                        Node { tree: location.object, ino: 256 }
+                    } else {
+                        Node { tree: dir.tree, ino: STUB_INO }
+                    }
                 } else {
                     Node { tree: dir.tree, ino: location.object }
                 };
@@ -34,6 +42,14 @@ impl Btrfs {
             }
         }
         Ok(out)
+    }
+
+    /// Is the subvolume `child` really in this folder of this tree under this name?
+    pub(super) fn holds_subvolume(&mut self, dir: Node, child: u64, name: &[u8]) -> Result<bool> {
+        let key = Key::new(dir.tree, ROOT_REF, child);
+        let Some((_, data)) = self.search(self.root_tree, key, key)?.pop() else { return Ok(false) };
+        let length = le16(&data, 16)? as usize;
+        Ok(le64(&data, 0)? == dir.ino && data.get(18..18 + length) == Some(name))
     }
 
     pub(super) fn lookup(&mut self, path: &str) -> Result<Node> {
@@ -104,19 +120,55 @@ impl FileSystem for Btrfs {
     }
 
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
-        self.overwrite(path, data)
+        self.transact(|fs| {
+            let node = match fs.lookup(path) {
+                Ok(node) => {
+                    fs.writable_tree(node.tree)?;
+                    node
+                }
+                Err("not found") => fs.create(path, false)?,
+                Err(e) => return Err(e),
+            };
+            fs.change_content(node, 0, data, data.len() as u64)
+        })
     }
 
-    fn mkdir(&mut self, _path: &str) -> Result<()> {
-        Err(self.not_yet("btrfs: creating folders is not supported yet"))
+    fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        self.transact(|fs| {
+            let node = fs.lookup(path)?;
+            fs.writable_tree(node.tree)?;
+            let size = le64(&fs.inode_item(node)?, 16)?;
+            let end = offset.checked_add(data.len() as u64).ok_or("file too large")?;
+            fs.change_content(node, offset, data, size.max(end))
+        })
     }
 
-    fn remove(&mut self, _path: &str) -> Result<()> {
-        Err(self.not_yet("btrfs: removing is not supported yet"))
+    fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.transact(|fs| {
+            let node = fs.lookup(path)?;
+            fs.writable_tree(node.tree)?;
+            fs.change_content(node, len, &[], len)
+        })
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<()> {
+        self.transact(|fs| fs.create(path, true).map(|_| ()))
+    }
+
+    fn remove(&mut self, path: &str) -> Result<()> {
+        self.transact(|fs| fs.unlink(path))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<bool> {
+        self.transact(|fs| fs.move_name(from, to))
+    }
+
+    fn renames(&self) -> bool {
+        self.writable
     }
 
     fn ranges(&self) -> bool {
-        true // for reading; writing falls back to the whole file
+        true
     }
 
     /// Reads only the extents that overlap the range.

@@ -41,6 +41,10 @@ impl Process {
                 (found, any)
             };
             if found.is_some() {
+                // a collected child is gone for /proc and kill too, also after the sweep has forgotten it
+                if let Some((id, _)) = found.filter(|_| !keep) {
+                    self.shared.table.lock().retain(|p| p.0 != id);
+                }
                 self.sweep();
                 return Ok(found);
             }

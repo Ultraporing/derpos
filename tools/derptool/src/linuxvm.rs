@@ -281,7 +281,7 @@ fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i3
     let mut lines: Vec<String> = vec![
         "ip link set eth0 up; udhcpc -i eth0 -q -n >/dev/null 2>&1; echo net=$?".into(),
         format!(
-            "echo https://dl-cdn.alpinelinux.org/alpine/latest-stable/main > /etc/apk/repositories; apk add -q {} 2>&1 | tail -3",
+            "echo https://dl-cdn.alpinelinux.org/alpine/latest-stable/main > /etc/apk/repositories; echo https://dl-cdn.alpinelinux.org/alpine/latest-stable/community >> /etc/apk/repositories; apk add -q {} 2>&1 | tail -3",
             pkgs.split(',').collect::<Vec<_>>().join(" ")
         ),
     ];

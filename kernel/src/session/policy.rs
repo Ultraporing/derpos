@@ -83,6 +83,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
             Right::Config
         }
         "mount" | "mkfs" | "fsck" | "scrub" | "unlock" | "lock" | "eject" => Right::Mount,
+        "install" => Right::Account,
         "run" | "ps" | "jobs" | "kill" => Right::Run,
         "ds" | "source" => Right::Script,
         _ if script::is_script(command) => Right::Script,

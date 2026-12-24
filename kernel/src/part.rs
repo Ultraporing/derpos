@@ -1,5 +1,7 @@
 //! GPT and MBR partition tables, also on disks with 4096-byte sectors.
 
+pub mod gpt;
+
 use crate::block::{self, BlockDevice, Result};
 use crate::sync::Mutex;
 use alloc::string::String;
@@ -9,6 +11,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Write counts of the volumes (`Volume::writes`). Volumes that share a slot only forget more often.
 static WRITES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+
+const APFS: &str = "APFS (macOS)";
 
 /// A partition. All sector numbers are relative to its start.
 #[derive(Clone)]
@@ -43,7 +47,12 @@ impl Volume {
         self.start
     }
 
-    /// Names a filesystem or container that DerpOS cannot mount, from its signature.
+    /// The containers among `identify`'s that no file system driver may be given.
+    pub fn foreign(&self) -> Option<&'static str> {
+        self.identify().filter(|&what| what != APFS)
+    }
+
+    /// Names a filesystem or container that is not a plain file system, from its signature.
     pub fn identify(&self) -> Option<&'static str> {
         let sector = |n: u64| {
             let mut buffer = [0u8; 512];
@@ -60,7 +69,7 @@ impl Volume {
             return Some("LUKS (encrypted Linux volume: unlock)");
         }
         if &first[32..36] == b"NXSB" {
-            return Some("APFS (macOS, not supported yet)");
+            return Some(APFS);
         }
         if let Some(second) = sector(1)
             && &second[0..8] == b"LABELONE"
@@ -224,10 +233,12 @@ fn scan_gpt(
     let ratio = (native / 512) as u64;
     let mut sector = alloc::vec![0u8; native];
     device.read(1, &mut sector)?;
-    if &sector[..8] != b"EFI PART" {
-        return Ok(());
-    }
-    let (table, count, size) = (le64(&sector, 72), le32(&sector, 80) as usize, le32(&sector, 84) as usize);
+    // a primary table with wrong checksums (a torn write, damage): the backup, if it is the valid one
+    let (table, count, size) = match gpt::fallback(device.as_ref()) {
+        Some((table, count)) => (table, count, 128),
+        None if &sector[..8] != b"EFI PART" => return Ok(()),
+        None => (le64(&sector, 72), le32(&sector, 80) as usize, le32(&sector, 84) as usize),
+    };
     if !(128..=512).contains(&size) || native % size != 0 || count > 1024 {
         return Ok(());
     }

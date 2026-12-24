@@ -55,6 +55,7 @@ pub const COMMANDS: &[&str] = &[
     "http",
     "https",
     "input",
+    "install",
     "int3",
     "irq",
     "jobs",

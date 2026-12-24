@@ -147,13 +147,19 @@ impl DerpFs {
         let at = free.ok_or("too many names with the same hash")?;
         let oid = self.work.next_oid;
         self.work.next_oid = oid.checked_add(1).ok_or("damaged DerpFS volume (object ids)")?;
+        self.put_entry(dir, name, kind, oid, Some(at))?;
+        Ok(oid)
+    }
+
+    /// The directory entry `name` of the object `oid`, in the free probe slot `free`.
+    pub(super) fn put_entry(&mut self, dir: u64, name: &str, kind: u16, oid: u64, free: Option<u64>) -> Result<()> {
+        let at = free.ok_or("too many names with the same hash")?;
         let mut v = [0u8; 10 + 255];
         wr64(&mut v, 0, oid);
         v[8] = kind as u8;
         v[9] = name.len() as u8;
         v[10..10 + name.len()].copy_from_slice(name.as_bytes());
-        self.tree_insert(mkkey(dir, I_DIRENT, at), &v[..10 + name.len()])?;
-        Ok(oid)
+        self.tree_insert(mkkey(dir, I_DIRENT, at), &v[..10 + name.len()])
     }
 
     pub(super) fn do_write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {

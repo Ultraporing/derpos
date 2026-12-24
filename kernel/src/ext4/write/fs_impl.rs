@@ -50,6 +50,9 @@ impl FileSystem for Writer {
     fn remove(&mut self, path: &str) -> Result<()> {
         self.change(|w, tx| w.plan_remove(tx, path))
     }
+    fn rename(&mut self, from: &str, to: &str) -> Result<bool> {
+        self.change(|w, tx| w.plan_rename(tx, from, to)).map(|()| true)
+    }
     fn sync(&mut self) -> Result<()> {
         self.ext.volume.flush()
     }

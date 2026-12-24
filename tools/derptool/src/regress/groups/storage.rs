@@ -124,6 +124,12 @@ pub const FS_AHCI: Group = Group {
         "DerpFS: write and re-read",
         "DerpFS: non-ASCII names round-trip",
         "DerpFS: structure",
+        "exFAT: rename and move keep the content, only the new names are left",
+        "exFAT: a folder is not moved into itself",
+        "DerpFS: rename and move keep the content, only the new names are left",
+        "DerpFS: a folder is not moved into itself",
+        "exFAT: structure after renaming",
+        "DerpFS: structure after renaming",
     ],
     run: g_fs_ahci,
 };
@@ -182,6 +188,58 @@ pub const FS_4K: Group = Group {
     run: g_fs_4k,
 };
 
+pub const EXT4_JOURNAL: Group = Group {
+    name: "ext4-journal",
+    needs: 0,
+    heavy: false,
+    weight: 15,
+    checks: &[
+        "ext4 journal: a failed checkpoint stops further writes",
+        "ext4 journal: a volume that needs recovery is not mounted read-only",
+        "ext4 journal: mounting read-write replays the journal",
+        "ext4 journal: a wrong superblock checksum stops the replay",
+        "ext4 journal: overlapping journal runs are refused",
+        "ext4 journal: a revoked block past the volume is refused",
+        "ext4 journal: nothing is replayed while a Linux is hibernated",
+        "ext4 journal: the mount at the start does not replay",
+        "ext4 journal: writes after the replay work and leave the journal empty",
+    ],
+    run: g_ext4_journal,
+};
+
+pub const APFS: Group = Group {
+    name: "apfs",
+    needs: 0,
+    heavy: false,
+    weight: 40,
+    checks: &[
+        "apfs ignoring case: mounted read-only",
+        "apfs ignoring case: names listed",
+        "apfs ignoring case: file contents",
+        "apfs ignoring case: a folder of 300 files",
+        "apfs ignoring case: a file in many extents, whole and from the middle",
+        "apfs ignoring case: a sparse file",
+        "apfs ignoring case: symbolic and hard link",
+        "apfs ignoring case: case of names as on the volume",
+        "apfs ignoring case: nothing is written",
+        "apfs case-sensitive: mounted read-only",
+        "apfs case-sensitive: names listed",
+        "apfs case-sensitive: file contents",
+        "apfs case-sensitive: a folder of 300 files",
+        "apfs case-sensitive: a file in many extents, whole and from the middle",
+        "apfs case-sensitive: a sparse file",
+        "apfs case-sensitive: symbolic and hard link",
+        "apfs case-sensitive: case of names as on the volume",
+        "apfs case-sensitive: nothing is written",
+        "apfs: a compressed file is refused",
+        "apfs: an encrypted volume is refused",
+        "apfs: a container with two volumes lists them as folders",
+        "apfs: a wrong checksum is refused",
+        "apfs: a tree that points back to itself ends in an error",
+    ],
+    run: super::super::apfs::g_apfs,
+};
+
 pub const FS_IMAGES: Group = Group {
     name: "fs-images",
     needs: IMAGE,
@@ -209,6 +267,14 @@ pub const FS_IMAGES: Group = Group {
         "NTFS positional writes: structure, sizes and content checked from outside",
         "NTFS read_at: ranges over clusters, fragments, gaps and the end",
         "NTFS stat sizes",
+        "NTFS: moves in a full folder work, never leaving two names",
+        "NTFS: a rename leaves the volume clean",
+        "NTFS: an interrupted rename leaves the volume dirty and nothing more is written",
+        "NTFS: the leftover name of an interrupted rename is not deleted",
+        "NTFS: delete and rename in a large folder, a grown folder emptied and removed",
+        "NTFS: the MFT grows for new files",
+        "NTFS: the changed indexes are sound, checked from outside",
+        "NTFS: after every write of 250 deletes all other names are still in the index",
     ],
     run: g_fs_images,
 };
@@ -255,4 +321,25 @@ pub const SYSTEM: Group = Group {
         "system: corrupted DerpFS volumes are refused or read without bringing the kernel down",
     ],
     run: g_system,
+};
+
+pub const MIGRATE: Group = Group {
+    name: "migrate",
+    needs: 0,
+    heavy: false,
+    weight: 80,
+    checks: &[
+        "migrate: a partition with data and the boot partition are refused",
+        "migrate: without --yes only the plan is shown and nothing changes",
+        "migrate: --yes makes DSystem in the unused space and it is in use at once",
+        "migrate: settings and accounts leave the boot partition, the other files stay",
+        "migrate: both GPT copies are valid, DSystem has the files, partition 2 is untouched",
+        "migrate: the next start reads settings and accounts from DSystem",
+        "migrate: the start script gui.ds moves along, a rerun removes originals left on the boot partition",
+        "migrate: an empty partition becomes DSystem and grows, a damaged table copy is rewritten",
+        "migrate: an interrupted run is taken up again",
+        "migrate: overlapping partitions, a hybrid MBR and an unusual GPT are refused, nothing is written",
+        "migrate: a disk with a torn primary table is read from the backup",
+    ],
+    run: g_migrate,
 };

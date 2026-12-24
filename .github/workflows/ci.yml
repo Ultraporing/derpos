@@ -23,7 +23,7 @@ jobs:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -117,7 +117,7 @@ jobs:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -243,7 +243,7 @@ jobs:
           "$DT" serve "$RUNNER_TEMP/www" 8099 > /dev/null 2>&1 &
           "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=userland/linux/demo/target/x86_64-unknown-none/release/demo MUSL.ELF=userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=userland/windows/win/target/x86_64-pc-windows-msvc/release/hello-win.exe
           "$DT" drive --work "$RUNNER_TEMP/boot-test" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
-            'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:94 of 94 passed' \
+            'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:95 of 95 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
             'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' 'cmd:sound' 'expect:HDA codec' 'cmd:beep 1000 300' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'cmd:mount d0p1 -w' 'cmd:write MixedCase.txt one' 'cmd:mkdir Dokumente_und_Bilder' 'cmd:write Dokumente_und_Bilder/Datei_äöü_€.txt two' 'cmd:write a_really_long_file_name_number_two.document three' 'cmd:cp -r Dokumente_und_Bilder Copy_of_the_folder' 'cmd:write tmp_to_remove_with_a_long_name.txt x' 'cmd:rm tmp_to_remove_with_a_long_name.txt' 'cmd:umount' 'type:gui' 'shot:desktop' 'key:ctrl-alt-q' 'cmd:echo back' 'expect:back'
           # the beep was recorded by QEMU: 0.3 s of sound at 44.1 kHz stereo is about 53 KB
@@ -254,13 +254,13 @@ jobs:
           # the volume label and the free cluster count were never set by the test image or are left unknown
           # on purpose (legal): those two remarks are fine, any other problem is not
           sudo fsck.fat -n -v "$loop" | tee fsck.txt || true
-          ! grep -Ei "bad|invalid|illegal|corrupt|orphan|lost|differ|dirty|garbage|long" fsck.txt
+          if grep -Ei "bad|invalid|illegal|corrupt|orphan|lost|differ|dirty|garbage|long" fsck.txt; then exit 1; fi
           sudo losetup -d "$loop"
           mdir -i "$img@@1048576" ::  | tee listing
           grep "MixedCase.txt" listing
           grep "a_really_long_file_name_number_two.document" listing
           grep "Dokumente_und_Bilder" listing
-          ! grep "tmp_to_remove" listing
+          if grep "tmp_to_remove" listing; then exit 1; fi
           mdir -i "$img@@1048576" ::/Copy_of_the_folder | grep "Datei_äöü_€.txt"
           mtype -i "$img@@1048576" ::/Dokumente_und_Bilder/Datei_äöü_€.txt | grep two
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -280,7 +280,7 @@ jobs:
             'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:186,241' 'click' 'wait:1' 'move:136,293' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:146,317' 'click' 'wait:1' 'move:386,177' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi" checked 1'
 
   # DerpOS writes to NTFS (the ntfs-3g tools check the result, Windows checks it later in the ntfs-chkdsk job) and
-  # reads and overwrites files on XFS made by mkfs.xfs: small and fragmented files, big directories.
+  # reads and writes files on XFS made by mkfs.xfs: small and fragmented files, big directories.
   ntfs-xfs:
     needs: build
     runs-on: ubuntu-latest
@@ -288,7 +288,7 @@ jobs:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -323,16 +323,19 @@ jobs:
           ntfscp fs.img small small.bin
           ntfscp fs.img old gone1.bin
           ntfscp fs.img small gone2.txt
-          # DerpOS cannot grow the MFT yet: Linux grows it with files and frees the records again
-          mkdir mnt
-          sudo mount -t ntfs-3g -o loop fs.img mnt
-          sudo sh -c 'for i in $(seq 1 320); do : > mnt/pad_$i; done; rm mnt/pad_*'
-          sudo umount mnt
+          # the MFT is left as mkntfs made it: DerpOS has to grow it for the files below
           "$DT" mbrwrap fs.img disk.img
           # enough new files to split directory indexes: a folder that had only a root in its file record, and the volume's root
           steps=()
           for i in $(seq 1 200); do steps+=("cmd:cp small.bin newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
           for i in $(seq 1 80); do steps+=("cmd:cp small.bin root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
+          # entries taken out of the grown indexes again (also inner ones), and a grown folder emptied and removed
+          for i in $(seq 3 3 198); do steps+=("cmd:rm newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
+          for i in $(seq 2 2 80); do steps+=("cmd:rm root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
+          steps+=("cmd:mkdir emptied")
+          for i in $(seq 1 60); do steps+=("cmd:cp small.bin emptied/file_with_a_rather_long_name_$i.txt"); done
+          for i in $(seq 1 60); do steps+=("cmd:rm emptied/file_with_a_rather_long_name_$((i * 7 % 61)).txt"); done
+          steps+=("cmd:rm emptied")
           # the driver works on a copy of the disk, which it leaves in its work directory
           "$DT" drive --work "$RUNNER_TEMP/ntfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:mkdir newdir' 'cmd:cp small.bin newdir/inside.txt' 'cmd:mkdir tmpdir' 'cmd:rm tmpdir' "${steps[@]}" 'cmd:umount'
@@ -343,11 +346,11 @@ jobs:
           ntfscat after.img grow.bin | cmp - long
           ntfscat after.img grow2.bin | cmp - huge
           ntfsls after.img > listing
-          ! grep -E "^(gone1.bin|gone2.txt|tmp_created.txt)$" listing
+          if grep -E "^(gone1.bin|gone2.txt|tmp_created.txt)$" listing; then exit 1; fi
           grep -x reused.txt listing
           ntfscat after.img reused.txt | cmp - small
           grep -x newdir listing
-          ! grep -x tmpdir listing
+          if grep -x tmpdir listing; then exit 1; fi
           ntfscat after.img newdir/inside.txt | cmp - small
           ntfscat after.img created_small.txt | cmp - small
           ntfscat after.img created_long.bin | cmp - long
@@ -357,14 +360,39 @@ jobs:
           ntfsls -l after.img | grep -E " 3000 .* shrink.bin"
           ntfsls -l after.img | grep -E " 61000 .* grow.bin"
           # the grown indexes: ntfs-3g finds the files through the B+trees, and a checker walks the trees
-          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 200
-          n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 80
+          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 134
+          n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 40
+          if grep -x emptied listing; then exit 1; fi
           for i in 1 100 200; do ntfscat after.img "newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt" | cmp - small; done
-          for i in 1 40 80; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
+          for i in 1 41 79; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
           "$DT" ntfs-check after.img 0 newdir inside.txt
           "$DT" ntfs-check after.img 0 "" reused.txt newdir
           ntfsfix --no-action after.img
+          ntfsresize --info --force after.img # also checks the cluster accounting
           qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
+      - name: Directory indexes on NTFS with 64 KiB clusters
+        run: |
+          mkdir -p "$RUNNER_TEMP/ntfs-64k" && cd "$RUNNER_TEMP/ntfs-64k"
+          "$DT" fixture ntfs-files .
+          truncate -s 256M fs.img
+          mkntfs -F -Q -q -s 512 -c 65536 -p 2048 -H 255 -S 63 fs.img
+          ntfscp fs.img small small.bin
+          # made by ntfs-3g: with these clusters the root directory's record is in $MFTMirr, DerpOS creates nothing there
+          mkdir mnt && sudo mount -t ntfs-3g -o loop fs.img mnt
+          sudo mkdir mnt/newdir
+          sudo umount mnt
+          "$DT" mbrwrap fs.img disk.img
+          steps=()
+          for i in $(seq 1 200); do steps+=("cmd:cp small.bin newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
+          for i in $(seq 1 2 199); do steps+=("cmd:rm newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
+          "$DT" drive --work "$RUNNER_TEMP/ntfs-64k/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' "${steps[@]}" 'cmd:umount'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 100
+          for i in 2 100 200; do ntfscat after.img "newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt" | cmp - small; done
+          "$DT" ntfs-check after.img 0 newdir
+          ntfsfix --no-action after.img
+          ntfsresize --info --force after.img
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ntfs-written
@@ -392,7 +420,7 @@ jobs:
           "$DT" mbrwrap fs.img disk.img
           "$DT" drive --work "$RUNNER_TEMP/xfs-read/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
           cd "$RUNNER_TEMP" && rm -rf xfs-read
-      - name: Overwrite files on XFS
+      - name: Write files on XFS
         run: |
           mkdir -p "$RUNNER_TEMP/xfs-write" && cd "$RUNNER_TEMP/xfs-write"
           truncate -s 512M fs.img
@@ -408,7 +436,8 @@ jobs:
           "$DT" drive --work "$RUNNER_TEMP/xfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
             'cmd:cp new.bin target.bin' 'cmd:peek shrink.bin 4798 8' 'new:8 bytes' 'cmd:cp short.bin shrink.bin' 'cmd:peek shrink.bin 4798 8' 'new:2 bytes' 'cmd:cp mid.bin regrow.bin' \
-            'cmd:cp toobig.bin tiny.txt' 'expect:does not fit' \
+            'cmd:cp toobig.bin tiny.txt' 'cmd:mkdir made' 'cmd:mkdir made/inner' 'cmd:write made/inner/note.txt hello' \
+            'cmd:cp target.bin made/gone.bin' 'cmd:rm made/gone.bin' 'cmd:mv made/inner/note.txt made/note.txt' 'cmd:rm made/inner' \
             'cmd:stat target.bin' 'expect:39600 bytes' 'cmd:stat shrink.bin' 'expect:4800 bytes' 'cmd:stat regrow.bin' 'expect:14000 bytes' \
             'cmd:umount' 'wait:1'
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
@@ -416,6 +445,12 @@ jobs:
           sudo mount -o loop,ro after.img mnt
           "$DT" verify xfs-verify mnt
           sudo umount mnt
+          # a read-write mount of Linux takes what DerpOS wrote
+          sudo mount -o loop after.img mnt
+          sudo cp mnt/target.bin mnt/made/linux.bin
+          sudo rm -r mnt/made
+          sudo umount mnt
+          xfs_repair -n after.img
           cd "$RUNNER_TEMP" && rm -rf xfs-write
 
   # DerpOS reads btrfs made by mkfs.btrfs (compressed files, big directories, a subvolume) and HFS+ made by
@@ -427,7 +462,7 @@ jobs:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -497,7 +532,56 @@ jobs:
           test "$(cat mnt/sub/inside.txt)" = again
           sudo umount mnt
           btrfs check --readonly written.img
+          # creating, removing, renaming and data extents
+          sudo mount -o loop,ro written.img mnt
+          medium=$(sha256sum mnt/medium.bin | cut -d' ' -f1)
+          sudo umount mnt
+          "$DT" mbrwrap written.img disk2.img
+          "$DT" drive --work "$RUNNER_TEMP/btrfs-read/names" --disk disk2.img 'cmd:mount d0p1 -w' 'expect:(btrfs) read-write' 'cmd:mkdir made' 'cmd:cp medium.bin made/copy.bin' 'cmd:cp medium.bin poked.bin' 'cmd:poke poked.bin 8190 ABCDEFGH' 'cmd:truncate poked.bin 100000' 'cmd:truncate poked.bin 300000' 'cmd:write made/new.txt hello' 'cmd:write -a made/new.txt again' 'cmd:mv small.txt made/moved.txt' 'cmd:rm medium.bin' 'cmd:mkdir gone' 'cmd:rm gone' 'cmd:rm -r many' 'cmd:umount'
+          dd if=names/disk.img of=names.img bs=1M skip=1 status=none
+          btrfs check --readonly --check-data-csum names.img
+          sudo mount -o loop names.img mnt
+          test "$(sha256sum mnt/made/copy.bin | cut -d' ' -f1)" = "$medium"
+          test "$(stat -c %s mnt/poked.bin)" = 300000
+          test "$(dd if=mnt/poked.bin bs=1 skip=8190 count=8 status=none)" = ABCDEFGH
+          test "$(cat mnt/made/moved.txt)" = 'written by DerpOS'
+          test ! -e mnt/small.txt -a ! -e mnt/medium.bin -a ! -e mnt/many -a ! -e mnt/gone
+          echo linux > mnt/made/from-linux
+          sync
+          sudo umount mnt
+          btrfs check --readonly names.img
           cd "$RUNNER_TEMP" && rm -rf btrfs-read
+      - name: Write btrfs subvolumes with snapshots, and allocate chunks
+        run: |
+          mkdir -p "$RUNNER_TEMP/btrfs-snap/mnt" && cd "$RUNNER_TEMP/btrfs-snap"
+          truncate -s 1G fs.img
+          mkfs.btrfs -q fs.img
+          # the root in @ (the default subvolume) with its snapshots beside it, as snapper has it
+          sudo mount -o loop fs.img mnt && sudo chown "$(id -u):$(id -g)" mnt
+          btrfs subvolume create mnt/@ && mkdir mnt/@snapshots mnt/@/many
+          head -c 40000000 /dev/urandom > mnt/@/src
+          cp --reflink=always mnt/@/src mnt/@/twin
+          for i in $(seq 1 1000); do echo "file $i" > mnt/@/many/f$i; done
+          for i in $(seq 1 40); do btrfs subvolume snapshot -r mnt/@ mnt/@snapshots/$i >/dev/null; done
+          btrfs subvolume snapshot mnt/@ mnt/@snapshots/rw >/dev/null
+          sudo btrfs subvolume set-default mnt/@
+          manifest() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum); }
+          before=$(manifest mnt/@snapshots/1)
+          cp mnt/@/src expected && printf SHARED | dd of=expected bs=1 seek=5000000 conv=notrunc status=none
+          sudo umount mnt
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/btrfs-snap/boot" --disk disk.img 'cmd:mount d0p1 -w' 'expect:(btrfs) read-write' 'cmd:poke src 5000000 SHARED' 'cmd:rm twin' 'cmd:write many/f5 changed' 'cmd:rm many/f6' 'cmd:cp src c1' 'cmd:cp src c2' 'cmd:cp src c3' 'cmd:cp src c4' 'cmd:cp src c5' 'cmd:umount'
+          dd if=boot/disk.img of=written.img bs=1M skip=1 status=none
+          btrfs check --readonly --check-data-csum written.img
+          sudo mount -o loop,subvolid=5 written.img mnt
+          for i in 1 2 40 rw; do test "$(manifest mnt/@snapshots/$i)" = "$before"; done
+          cmp mnt/@/src expected && cmp mnt/@/c5 expected
+          test "$(cat mnt/@/many/f5)" = changed && test ! -e mnt/@/many/f6 -a ! -e mnt/@/twin
+          sudo btrfs subvolume delete mnt/@snapshots/* >/dev/null && sudo btrfs subvolume sync mnt
+          sudo btrfs balance start --full-balance mnt
+          sudo umount mnt
+          btrfs check --readonly --check-data-csum written.img
+          cd "$RUNNER_TEMP" && rm -rf btrfs-snap
       - name: The readonly build leaves disks unchanged
         run: |
           mkdir -p "$RUNNER_TEMP/readonly" && cd "$RUNNER_TEMP/readonly"
@@ -652,6 +736,53 @@ jobs:
             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb" \
             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:1500' 'cmd:umount'
           cd "$RUNNER_TEMP" && rm -rf hfsplus-read
+      - name: Write files and directories on HFS+
+        run: |
+          mkdir -p "$RUNNER_TEMP/hfsplus-write" && cd "$RUNNER_TEMP/hfsplus-write"
+          truncate -s 96M fs.img
+          mkfs.hfsplus -v DerpTest fs.img
+          mkdir mnt
+          sudo modprobe hfsplus || true
+          sudo mount -t hfsplus -o loop,rw,force fs.img mnt
+          sudo chown "$USER" mnt
+          dd if=/dev/urandom of=mnt/big.bin bs=1M count=3 status=none
+          echo gone > mnt/gone.txt
+          cat > mnt/t.ds <<'DS'
+          mkdir /d
+          repeat 300 I
+            write /d/file-$I.txt content $I
+          end
+          repeat 150 I
+            rm /d/file-$(( I * 2 )).txt
+          end
+          cp /big.bin /copy.bin
+          write -a /copy.bin tail
+          mkdir /d/sub
+          mv /d/file-1.txt /d/sub/renamed.txt
+          mv /d/sub /moved
+          write /grown.bin abc
+          truncate /grown.bin 500000
+          rm /gone.txt
+          echo DONE-HFS
+          DS
+          big=$(sha256sum mnt/big.bin | cut -d' ' -f1)
+          sudo umount mnt
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/hfsplus-write/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(HFS+) read-write' 'cmd:ds -q -n 100000 /t.ds' 'expect:DONE-HFS' \
+            'cmd:umount' 'wait:1'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          fsck.hfsplus -f -n after.img
+          sudo mount -t hfsplus -o loop,ro,force after.img mnt
+          test "$(head -c 3145728 mnt/copy.bin | sha256sum | cut -d' ' -f1)" = "$big"
+          test "$(tail -c 4 mnt/copy.bin)" = tail
+          test "$(ls mnt/d | wc -l)" = 149
+          test "$(cat mnt/d/file-299.txt)" = "content 299"
+          test "$(cat mnt/moved/renamed.txt)" = "content 1"
+          test "$(stat -c %s mnt/grown.bin)" = 500000
+          test ! -e mnt/gone.txt
+          sudo umount mnt
+          cd "$RUNNER_TEMP" && rm -rf hfsplus-write
 
   # DerpOS runs a real Linux program, Alpine's static busybox (and a dynamically linked one with musl's ld.so).
   busybox:
@@ -661,7 +792,7 @@ jobs:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -762,7 +893,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -809,7 +940,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -842,7 +973,7 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 

@@ -62,8 +62,8 @@ impl Btrfs {
     /// A new, empty block of the same tree as `like`.
     fn sibling(&mut self, like: u64, level: u8) -> Result<u64> {
         let mut block = self.txn.dirty.get(&like).ok_or(BAD)?.clone();
-        let new = self.take_block()?;
         let owner = le64(&block, 88)?;
+        let new = self.take_block(owner)?;
         put64(&mut block, 48, new);
         block[100] = level;
         block[96..100].fill(0);
@@ -144,6 +144,14 @@ impl Btrfs {
         }
         list.remove(slot);
         if list.is_empty() {
+            if above.is_empty() {
+                // the root would have no children left: an empty leaf takes its place
+                let leaf = self.sibling(node, 0)?;
+                let block = self.txn.dirty.remove(&node).ok_or(BAD)?;
+                self.txn.events.push_back(Event { taken: false, bytenr: node, level: block[100], owner: tree });
+                self.set_root(tree, leaf);
+                return Ok(());
+            }
             return self.drop_block(tree, above, node);
         }
         self.store_node(tree, above, node, list)

@@ -1,11 +1,14 @@
 //! Changing trees in memory: copy on write down to a leaf, and rebuilding a leaf from its items. Nothing reaches the
 //! disk before `commit`. Full blocks are split and empty ones dropped (`split`); half-empty ones are not merged.
 
+use super::share::{RELOC_FLAG, shareable};
+use super::tree::check_level;
 use super::*;
 
 pub(super) type Items = Vec<(Key, Vec<u8>)>;
 
 /// A tree block that came into use or fell out of use in this transaction.
+#[derive(Clone, Copy)]
 pub(super) struct Event {
     pub taken: bool,
     pub bytenr: u64,
@@ -59,8 +62,10 @@ pub(super) fn fill_leaf(block: &mut [u8], items: &Items) -> Result<()> {
 
 impl Btrfs {
     pub(super) fn root_of(&mut self, tree: u64) -> Result<Tree> {
-        if tree == 1 {
-            return Ok(self.root_tree);
+        match tree {
+            1 => return Ok(self.root_tree),
+            CHUNK_TREE => return Ok(self.chunk_tree),
+            _ => {}
         }
         if let Some(found) = self.trees.iter().find(|t| t.id == tree) {
             return Ok(*found);
@@ -75,22 +80,26 @@ impl Btrfs {
     pub(super) fn set_root(&mut self, tree: u64, bytenr: u64) {
         if tree == 1 {
             self.root_tree.bytenr = bytenr;
+        } else if tree == CHUNK_TREE {
+            self.chunk_tree.bytenr = bytenr;
         } else if let Some(t) = self.trees.iter_mut().find(|t| t.id == tree) {
             t.bytenr = bytenr;
         }
     }
 
-    /// A free metadata block. What this transaction frees is not handed out again before it is committed.
-    pub(super) fn take_block(&mut self) -> Result<u64> {
+    /// A free block for `tree`. What this transaction frees is not handed out again before it is committed.
+    pub(super) fn take_block(&mut self, tree: u64) -> Result<u64> {
         let size = self.node_size as u64;
-        for range in &mut self.txn.free {
+        // the chunk tree has space of its own: it is what says where everything else is
+        let free = if tree == CHUNK_TREE { &mut self.txn.system_free } else { &mut self.txn.free };
+        for range in free {
             let start = range.0.next_multiple_of(size);
             if start + size <= range.1 {
                 range.0 = start + size;
                 return Ok(start);
             }
         }
-        Err("btrfs: no free metadata space (allocating a chunk is not supported yet)")
+        Err("btrfs: no free metadata space and no room on the disk for another chunk")
     }
 
     /// The writable copy of a tree block: itself if this transaction made it.
@@ -99,13 +108,19 @@ impl Btrfs {
             return Ok(bytenr);
         }
         let mut block = self.tree_block(bytenr)?;
-        if le64(&block, 88)? != tree {
-            return Err("btrfs: a block is shared with a snapshot (writing there is not supported yet)");
+        if shareable(tree) {
+            self.unshare(&block, tree)?;
+        } else if le64(&block, 88)? != tree {
+            return Err("damaged btrfs: a tree block of another tree");
         }
-        let new = self.take_block()?;
+        let new = self.take_block(tree)?;
         let level = block[100];
         put64(&mut block, 48, new);
         put64(&mut block, 80, self.txn.generation);
+        put64(&mut block, 88, tree);
+        // the mark of a block a balance wrote does not go on to its copy
+        let flags = le64(&block, 56)? & !RELOC_FLAG;
+        put64(&mut block, 56, flags);
         self.txn.dirty.insert(new, block);
         self.txn.events.push_back(Event { taken: false, bytenr, level, owner: tree });
         self.txn.events.push_back(Event { taken: true, bytenr: new, level, owner: tree });
@@ -118,12 +133,14 @@ impl Btrfs {
         let mut at = self.cow(root, tree)?;
         self.set_root(tree, at);
         let mut path: Vec<(u64, usize)> = Vec::new();
+        check_level(self.txn.dirty.get(&at).ok_or(BAD)?, None)?;
         loop {
             let block = self.txn.dirty.get(&at).ok_or(BAD)?;
             if block[100] == 0 {
                 break;
             }
             let count = le32(block, 96)? as usize;
+            let level = block[100];
             if count == 0 || HEADER + count.saturating_mul(33) > block.len() || path.len() > 8 {
                 return Err(BAD);
             }
@@ -134,6 +151,7 @@ impl Btrfs {
             let pointer = HEADER + slot * 33 + 17;
             let child = le64(block, pointer)?;
             let new = self.cow(child, tree)?;
+            check_level(self.txn.dirty.get(&new).ok_or(BAD)?, Some(level))?;
             let generation = self.txn.generation;
             let block = self.txn.dirty.get_mut(&at).ok_or(BAD)?;
             put64(block, pointer, new);

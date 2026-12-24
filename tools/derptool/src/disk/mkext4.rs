@@ -1,9 +1,11 @@
 //! Writes a small ext4 filesystem into partition 2 of a disk made by mkdisk (port of tools/mkext4.py).
 //!
-//!     derptool mkext4 build/disk.img [--linux]
+//!     derptool mkext4 build/disk.img [--linux] [--journal]
 //!
 //! `--linux` adds what makes it an installed Linux for `lsos` and `guest`: `etc/os-release` and an `etc/fstab` that
 //! mounts the FAT32 volume of mkdisk as `/boot`.
+//!
+//! `--journal` adds an empty jbd2 journal of 1024 blocks (inode 8), as `mke2fs -j` would.
 //!
 //! Test helper only: written from the same documentation as the ext4 driver, so a test with it proves
 //! self-consistency, not compatibility. Layout: 4 KiB blocks, one group, 64bit + extents + flex_bg,
@@ -22,6 +24,8 @@ const INODES: usize = 512;
 const INODE_SIZE: usize = 256;
 const TABLE: usize = 4;
 const FIRST_DATA: usize = 40;
+const JOURNAL_INODE: usize = 8;
+const JOURNAL_BLOCKS: usize = 1024;
 
 struct Fs {
     img: Vec<u8>,
@@ -184,6 +188,20 @@ impl Fs {
         ino
     }
 
+    /// An empty journal: its superblock (version 2, no features) and nothing in the log.
+    fn add_journal(&mut self) {
+        let start = self.alloc(JOURNAL_BLOCKS);
+        let mut head = vec![0u8; BS];
+        let fields = [(0, 0xC03B_3998), (4, 4), (0x0C, BS), (0x10, JOURNAL_BLOCKS), (0x14, 1), (0x18, 1), (0x40, 1)];
+        for (at, value) in fields {
+            put(&mut head, at, &(value as u32).to_be_bytes());
+        }
+        self.put_block(start, &head);
+        let mut map = extent_header(1, 0, 4);
+        map.extend(leaf(0, JOURNAL_BLOCKS as u16, start));
+        self.inodes.insert(JOURNAL_INODE, inode(0o100600, JOURNAL_BLOCKS * BS, &map, 0x80000, 1));
+    }
+
     fn add_dir(&mut self, ino: usize, parent: usize, children: Vec<(usize, u8, Vec<u8>)>) {
         let mut entries = vec![(ino, 2u8, b".".to_vec()), (parent, 2u8, b"..".to_vec())];
         entries.extend(children);
@@ -228,7 +246,10 @@ pub fn run(args: &[String]) -> R<i32> {
     fs.add_dir(many, 2, files);
     fs.add_dir(sub, d, vec![(deep, 1, b"deep.txt".to_vec())]);
     fs.add_dir(d, 2, vec![(sub, 2, b"sub".to_vec())]);
-    let linux = args.get(1).is_some_and(|a| a == "--linux");
+    let linux = args.iter().any(|a| a == "--linux");
+    let journal = args.iter().any(|a| a == "--journal");
+    // Writers (Linux, DerpOS) need the counts of the group to be right.
+    let counts = linux || journal;
     let mut extra = Vec::new();
     if linux {
         let etc = fs.new_ino();
@@ -250,6 +271,9 @@ pub fn run(args: &[String]) -> R<i32> {
     ];
     root.extend(extra);
     fs.add_dir(2, 2, root);
+    if journal {
+        fs.add_journal();
+    }
     if fs.next_inode > INODES || fs.next_block > BLOCKS {
         return Err("filesystem full".into());
     }
@@ -278,7 +302,8 @@ pub fn run(args: &[String]) -> R<i32> {
     p32(&mut sb, 0x4C, 1);
     p32(&mut sb, 0x54, 11);
     p16(&mut sb, 0x58, INODE_SIZE as u16);
-    p32(&mut sb, 0x5C, 0);
+    p32(&mut sb, 0x5C, if journal { 0x4 } else { 0 });
+    p32(&mut sb, 0xE0, if journal { JOURNAL_INODE as u32 } else { 0 });
     p32(&mut sb, 0x60, 0x2C2);
     p32(&mut sb, 0x64, 0x1);
     p16(&mut sb, 0xFE, 64);
@@ -289,7 +314,7 @@ pub fn run(args: &[String]) -> R<i32> {
     p32(&mut gd, 4, 3);
     p32(&mut gd, 8, TABLE as u32);
     // Linux allocates by these counts (the other users of this image expect none, DerpOS goes by the bitmaps)
-    if linux {
+    if counts {
         p16(&mut gd, 0x0C, (BLOCKS - fs.next_block) as u16);
         p16(&mut gd, 0x0E, (INODES - (fs.next_inode - 1)) as u16);
     }
@@ -300,7 +325,7 @@ pub fn run(args: &[String]) -> R<i32> {
     }
     // the bits behind the last block and inode count as used; Linux checks that
     let pad = |map: &mut [u8], from: usize| (from..BS * 8).for_each(|b| map[b / 8] |= 1 << (b % 8));
-    if linux {
+    if counts {
         pad(&mut bitmap, BLOCKS);
     }
     fs.put_block(2, &bitmap);
@@ -308,7 +333,7 @@ pub fn run(args: &[String]) -> R<i32> {
     for i in 0..fs.next_inode - 1 {
         ibitmap[i / 8] |= 1 << (i % 8);
     }
-    if linux {
+    if counts {
         pad(&mut ibitmap, INODES);
     }
     fs.put_block(3, &ibitmap);

@@ -125,10 +125,7 @@ impl Ntfs {
                 value[s..e].copy_from_slice(&data[..e - s]);
                 let updates =
                     self.replace_data(number, &record, resident_attr(AT_DATA, 2, &value, false), target, 0)?;
-                for update in updates {
-                    self.write_runs(&update.runs, update.offset, &update.data)?;
-                }
-                return self.volume.flush();
+                return self.commit(updates);
             }
             // it outgrows the record: the content moves to clusters of its own
             let clusters = target.div_ceil(self.cluster);
@@ -140,14 +137,11 @@ impl Ntfs {
             }
             let new = nonresident_attr(2, &encode_runs(&runs), clusters, clusters * self.cluster, target);
             let mut updates = self.replace_data(number, &record, new, target, clusters * self.cluster)?;
-            updates.push(bitmap);
+            updates.insert(0, bitmap);
             // the whole stream is written: the old bytes, the new ones, zeros up to the end of the clusters
             self.fill(&runs, &a, a.size, (0, clusters * self.cluster), offset, data)?;
             self.volume.flush()?;
-            for update in updates {
-                self.write_runs(&update.runs, update.offset, &update.data)?;
-            }
-            return self.volume.flush();
+            return self.commit(updates);
         }
 
         if a.init != a.size {
@@ -174,9 +168,9 @@ impl Ntfs {
             self.fill(&plan.runs, &a, lo, (lo, hi), offset, data)?;
             self.volume.flush()?;
         }
-        for update in updates {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
+        if updates.is_empty() {
+            return Ok(());
         }
-        self.volume.flush()
+        self.commit(updates)
     }
 }

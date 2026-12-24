@@ -51,6 +51,7 @@ eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsb
 unlock <v> [-w]  open a LUKS1, LUKS2 or BitLocker volume (password or 48-digit recovery password; -w: mount it read-write), lock [<v>] forgets the keys
 unlock <v> --key <file.BEK> [-w]  open a BitLocker volume with its startup key file (on a mounted volume)
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe); fsck <v> checks a whole DerpFS volume
+install --migrate [<v>] [--yes]  move an install that is all on the boot partition to DSystem
 scrub <v>  erase the free space of a DerpFS volume (old copies of rewritten or removed files)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests

@@ -3,7 +3,7 @@
 DerpFS is the native filesystem of DerpOS. Its design goals:
 
 - **Crash consistency without fsck.** All metadata lives in a single
-  copy-on-write (COW) B+tree. Each operation (write, mkdir, remove) is one
+  copy-on-write (COW) B+tree. Each operation (write, mkdir, rename, remove) is one
   transaction. A transaction writes only to free blocks, then switches
   atomically to the new state by writing one of two alternating superblocks.
   After a crash, the volume is always in either the old state or the new one.
@@ -185,7 +185,7 @@ reuses them. For sensitive files that is not acceptable (#70, `kernel/src/derpfs
   key material of its own on disk (LUKS keys live in memory only), so there is nothing else to list.
 - A sensitive file is always stored in an extent, never INLINE: inline, its bytes would sit in a leaf that a write
   of any other file in the same leaf copies and frees, out of reach of the file's own transactions.
-- A transaction that writes or removes a sensitive file erases every block it freed (the old extents and the old
+- A transaction that writes, renames or removes a sensitive file erases every block it freed (the old extents and the old
   tree nodes with the name and the extent pointers) with zeros. This happens **after** the commit, never before:
   until the new superblock is on the medium, the newest superblock still describes the old state, and erasing it
   first would turn a power cut into a damaged volume. The order is: commit g+1; commit g+2 without changes into

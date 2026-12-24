@@ -11,11 +11,11 @@ const PW: &str = "hunter22";
 const SYSTEM_AT: usize = (2048 + 64 * 2048) * 512;
 const BS: usize = 4096;
 
-fn read_img(path: &Path) -> Vec<u8> {
+pub(super) fn read_img(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap_or_else(|e| fatal(&format!("cannot read {}: {e}", path.display())))
 }
 
-fn write_img(path: &Path, img: &[u8]) {
+pub(super) fn write_img(path: &Path, img: &[u8]) {
     fs::write(path, img).unwrap_or_else(|e| fatal(&format!("cannot write {}: {e}", path.display())));
 }
 
@@ -43,7 +43,7 @@ fn flip_bytes(img: &mut [u8], part: usize, blocks: usize, seed: u64, flips: usiz
 }
 
 /// A device line of `ide_n` with the boot index added.
-fn booting(mut args: Vec<String>) -> Vec<String> {
+pub(super) fn booting(mut args: Vec<String>) -> Vec<String> {
     if let Some(last) = args.last_mut() {
         last.push_str(",bootindex=0");
     }

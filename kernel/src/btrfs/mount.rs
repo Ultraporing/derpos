@@ -34,6 +34,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         checksums,
         chunks: Vec::new(),
         root_tree: Tree { id: 1, bytenr: root },
+        chunk_tree: Tree { id: CHUNK_TREE, bytenr: chunk_root },
         default_subvolume: 5,
         trees: Vec::new(),
         writable: false,
@@ -52,7 +53,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         btrfs.add_chunk(key.offset, &array[at + 17..])?;
         at += 17 + 48 + stripes * 32;
     }
-    let chunk_tree = Tree { id: 3, bytenr: chunk_root };
+    let chunk_tree = btrfs.chunk_tree;
     for (key, data) in btrfs.search(chunk_tree, Key::new(256, CHUNK_ITEM, 0), Key::new(256, CHUNK_ITEM, u64::MAX))? {
         btrfs.add_chunk(key.offset, &data)?;
     }

@@ -24,12 +24,14 @@ mod load;
 mod mount;
 mod names;
 mod objects;
+mod rename;
 mod scrub;
 mod tree;
 mod txn;
 
 pub use check::{check, label};
 use layout::*;
+pub use mount::set_label;
 use mount::super_valid;
 pub use mount::{format, mount};
 use names::*;

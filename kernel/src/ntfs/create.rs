@@ -1,8 +1,36 @@
 //! Creating files and folders.
 
 use super::*;
+use index::Tree;
+
+pub(super) const BAD_NAME: &str = "NTFS: this file name cannot be created";
+
+/// The UTF-16 of a name that Windows accepts.
+pub(super) fn valid_name(name: &str) -> Result<Vec<u16>> {
+    let wide = units(name);
+    if name.is_empty()
+        || wide.len() > 255
+        || name.starts_with('$')
+        || name.ends_with(['.', ' '])
+        || name.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c))
+    {
+        return Err(BAD_NAME);
+    }
+    Ok(wide)
+}
 
 impl Ntfs {
+    /// The volume's case table.
+    pub(super) fn upcase(&self) -> Result<Vec<u16>> {
+        let table = self.attr(REC_UPCASE, AT_DATA, "")?.ok_or(DAMAGED)?;
+        if table.resident || table.size != 131072 {
+            return Err(DAMAGED);
+        }
+        let mut bytes = alloc::vec![0; 131072];
+        self.read_attr(&table, 0, &mut bytes)?;
+        Ok(bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+    }
+
     /// The new record for a file: header and attributes.
     pub(super) fn new_record(&self, number: u64, sequence: u16, attrs: &[Vec<u8>]) -> Result<Vec<u8>> {
         let count = self.record_size / 512 + 1;
@@ -31,17 +59,8 @@ impl Ntfs {
 
     /// Creates a file. Everything is prepared before the first write.
     pub(super) fn create(&mut self, path: &str, data: &[u8], directory: bool) -> Result<()> {
-        const NAME: &str = "NTFS: this file name cannot be created";
-        let (parent, name) = path.rsplit_once('/').ok_or(NAME)?;
-        let wide = units(name);
-        if name.is_empty()
-            || wide.len() > 255
-            || name.starts_with('$')
-            || name.ends_with(['.', ' '])
-            || name.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c))
-        {
-            return Err(NAME);
-        }
+        let (parent, name) = path.rsplit_once('/').ok_or(BAD_NAME)?;
+        let wide = valid_name(name)?;
         let (parent_number, drecord) = self.lookup(parent)?;
         if le(&drecord, 0x16, 2)? & REC_IS_DIR == 0 {
             return Err("not a directory");
@@ -51,24 +70,19 @@ impl Ntfs {
             return Err("NTFS: files cannot be created in this directory yet");
         }
         // the case table decides how names are ordered
-        let table = self.attr(REC_UPCASE, AT_DATA, "")?.ok_or(DAMAGED)?;
-        if table.resident || table.size != 131072 {
-            return Err(DAMAGED);
-        }
-        let mut bytes = alloc::vec![0; 131072];
-        self.read_attr(&table, 0, &mut bytes)?;
-        let upcase: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let upcase = self.upcase()?;
 
-        // a free file record
+        // a free file record, the MFT grows if there is none
+        if self.free_record()?.is_none() {
+            self.grow_mft()?;
+        }
+        let number = self.free_record()?.ok_or("NTFS: no free file record")?;
         let mft_bits = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;
         if mft_bits.resident || mft_bits.size > 8 << 20 {
             return Err("NTFS: cannot use the MFT bitmap");
         }
         let mut bits = alloc::vec![0; mft_bits.size as usize];
         self.read_attr(&mft_bits, 0, &mut bits)?;
-        let number = (24..self.mft_records.min(bits.len() as u64 * 8))
-            .find(|&n| bits[n as usize / 8] >> (n % 8) & 1 == 0)
-            .ok_or("NTFS: no free file record (the MFT cannot grow yet)")?;
         bits[number as usize / 8] |= 1 << (number % 8);
         let mut updates = alloc::vec![bit_update(&mft_bits, &bits, number as usize / 8, number as usize / 8)];
         // reusing a record: the sequence number moves on
@@ -191,16 +205,26 @@ impl Ntfs {
         entry[16..16 + key.len()].copy_from_slice(&key);
         // the directory index, which grows if it has no room (its new clusters are not the file's)
         let taken: Vec<(u64, u64)> = runs.iter().map(|r| (r.lcn, r.len)).collect();
-        updates.extend(self.index_insert(parent_number, &drecord, &wide, &upcase, entry, &taken)?);
+        let mut tree = Tree::open(self, parent_number, &drecord, &upcase, &taken)?;
+        tree.insert(&wide, entry)?;
+        updates.extend(tree.emit()?);
 
         // data first, then the bookkeeping that makes it visible
         if let Some(padded) = stored {
             self.write_runs(&runs, 0, &padded)?;
             self.volume.flush()?;
         }
-        for update in updates {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
+        self.commit(updates)
+    }
+
+    /// A file record that the MFT bitmap says is free.
+    fn free_record(&self) -> Result<Option<u64>> {
+        let bitmap = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;
+        if bitmap.resident || bitmap.size > 8 << 20 {
+            return Err("NTFS: cannot use the MFT bitmap");
         }
-        self.volume.flush()
+        let mut bits = alloc::vec![0; bitmap.size as usize];
+        self.read_attr(&bitmap, 0, &mut bits)?;
+        Ok((24..self.mft_records.min(bits.len() as u64 * 8)).find(|&n| bits[n as usize / 8] >> (n % 8) & 1 == 0))
     }
 }

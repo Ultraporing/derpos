@@ -126,7 +126,7 @@ pub fn g_gui_explorer(r: &mut R) {
 }
 
 pub fn g_gui_locked(r: &mut R) {
-    // a BitLocker volume asks for its password (this one is only a signature, so the unlock is refused); APFS is
+    // a BitLocker volume asks for its password (this one is only a signature, so the unlock is refused); APFS (also only a signature) is
     // greyed out and refused with a message box (the first two places)
     let det = detect_disk(r);
     let (ok, _) = r.gui(
@@ -144,7 +144,7 @@ pub fn g_gui_locked(r: &mut R) {
             "expect:gui: unlock cancelled",
             "move:740,190",
             "click",
-            "expect:gui: message Cannot open d0p2: APFS (macOS",
+            "expect:gui: message Cannot open d0p2: APFS: damaged APFS",
             "key:ret",
             "expect:gui: clock", // still running
         ],

@@ -30,9 +30,9 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
-| ext4 | read/write (no journaling), checked with `e2fsck` (also many block groups, full disk, no free inodes, hard links; bigalloc is refused) |
-| NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow (index blocks are split, the index allocation is created or extended). CI checks the result with chkdsk and a B+tree checker. Next: delete in grown directories, MFT growth, journal |
-| APFS, ReFS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files, btrfs for small inline files; new files, big files and snapshots on btrfs are next) |
+| ext4 | read/write, journaled (jbd2, ordered mode) and replayed on `mount -w`, checked with `e2fsck` (also many block groups, full disk, no free inodes, hard links; bigalloc is refused) |
+| NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow and shrink (index blocks are split and merged), the MFT grows. CI checks the result with chkdsk and a B+tree checker. Changes are not journaled (dirty flag and write order for chkdsk) |
+| APFS, ReFS | APFS read only (no encrypted, sealed or compressed data, no snapshots); ReFS recognized and named only, there is no public on-disk specification (XFS, btrfs and HFS+ are supported for reading, XFS version 5 and HFS+ without a journal also for writing, btrfs read/write: subvolume changes (create, snapshot, delete) are open) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4, AES-XTS, BLAKE2b, Argon2; AES-CCM; LUKS1, LUKS2 and BitLocker (XTS, CBC, Elephant; password, recovery password, startup key file, clear key) read and write, unlock from the shell or the explorer |
 | Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; Settings app in the desktop done (API in `docs/settings-api.md`); open: automatic time at boot, a time server list and background sync in the settings API, localized day and month names |
 | DerpScript | done: `.ds` files, variables, arrays, functions, conditions, loops, traps, here-documents, background programs, exit codes, step limit (`docs/derpscript.md`); open: structured (object) pipeline |
@@ -56,7 +56,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
   MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives (writes kept in memory), snapshots, job objects, fibers, runtimes from WinSxS, and windows on the desktop with
   a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
-- **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
+- **macOS:** its licence allows it only on Apple hardware; APFS volumes can be read.
 
 ### Notes from testing on Windows
 - Windows Defender "Controlled folder access" blocks raw disk writes by other
@@ -92,6 +92,6 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 | 0.20 | Real hardware and drivers | released as v0.20.1: #9 interrupts, #10 USB, Linux network drivers through the translation layer (#39), I225/I226 (#78) and USB Ethernet drivers, #67 faster reads and USB UAS, #93 display resolution. Tested in QEMU; hardware tests and what needs them are in the milestone "Hardware tests" (#8, #11, #12, #39, #66, #72, #78, #94, #153), which blocks no release |
 | 0.21 | Programs and 32-bit compatibility | released as v0.21.0: 32-bit Linux programs (#33), Windows programs with sound, menus and installed Windows DLLs (#34, #77, #96), first 16-bit Windows programs (#95), DOS follow-ups (#65), #83 to #89, #92, #14, #16, #18, #43 scripting, #68; #15 kernel in the high half (identity map stays). Tested in QEMU. |
 | 0.22 | Interop with installed systems | released as v0.22.0: #26 guest (Linux and Windows PE), #27, #28 programs of installed systems, #41, #238. Tested in QEMU. |
-| 0.23 | Filesystems | #35, #21, #20, #19, #71 installer migration to DSystem |
-| 0.24 | Desktop and program follow-ups | #69 leftovers of the 0.22 desktop issues, #97; rest of the 0.21 issues: #234, #235, #236, #237, #239, #240; rest of 0.22: #253, #254 |
+| 0.23 | Filesystems | released: #35, #21, #20, #19, #122, #71 installer migration to DSystem |
+| 0.24 | Desktop and program follow-ups | #69 leftovers of the 0.22 desktop issues, #97; rest of the 0.21 issues: #234, #235, #236, #237, #239, #240; rest of 0.22: #253, #254; rest of 0.23: #271 |
 | 1.0 | Remote and platforms | #47 headless server and viewers, #13 ARM64 |

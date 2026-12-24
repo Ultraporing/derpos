@@ -53,8 +53,10 @@ pub fn make_exfat_disk(path: &Path) {
     let heap = heap_off as usize * 512;
     let cb = spc as usize * 512;
     vol[heap] = 0x07;
-    let upcase = [0xffu8; 4];
-    vol[heap + cb..heap + cb + 4].copy_from_slice(&upcase);
+    // compressed: the identity up to "a", then a-z fold to A-Z, the identity again
+    let folds = [0xFFFFu16, 0x61].into_iter().chain(0x41..=0x5A).chain([0xFFFF, 0xFFFF]);
+    let upcase: Vec<u8> = folds.flat_map(u16::to_le_bytes).collect();
+    vol[heap + cb..heap + cb + upcase.len()].copy_from_slice(&upcase);
     let mut usum = 0u32;
     for &b in &upcase {
         usum = rot32(usum, b);
@@ -104,50 +106,58 @@ pub fn exfat_disk_problem(path: &Path) -> Option<String> {
         &d[o..(o + cb).min(d.len())]
     };
     let mut used: BTreeSet<usize> = [2, 3, 4].into_iter().collect();
-    let raw = cluster(root);
-    let mut i = 0;
-    while i < raw.len() / 32 && raw[i * 32] != 0 {
-        if raw[i * 32] != 0x85 {
-            i += 1;
-            continue;
-        }
-        let n = raw[i * 32 + 1] as usize + 1;
-        let set = &raw[i * 32..((i + n) * 32).min(raw.len())];
-        if set.len() < 64 {
-            return Some("entry set too short".into());
-        }
-        let mut s = 0u16;
-        for (k, &b) in set.iter().enumerate() {
-            if k != 2 && k != 3 {
-                s = ((s >> 1) | ((s & 1) << 15)).wrapping_add(b as u16);
+    let mut folders = vec![cluster(root).to_vec()];
+    while let Some(raw) = folders.pop() {
+        let mut i = 0;
+        while i < raw.len() / 32 && raw[i * 32] != 0 {
+            if raw[i * 32] != 0x85 {
+                i += 1;
+                continue;
             }
-        }
-        if s != u16_at(set, 2) {
-            return Some(format!("bad checksum of the entry set at {i}"));
-        }
-        let flags = set[33];
-        let valid = u64_at(set, 40);
-        let first = u32_at(set, 52) as usize;
-        let length = u64_at(set, 56);
-        let mut c = first;
-        for _ in 0..length.div_ceil(cb as u64) {
-            if used.contains(&c) {
-                return Some(format!("cluster {c} used twice"));
+            let n = raw[i * 32 + 1] as usize + 1;
+            let set = &raw[i * 32..((i + n) * 32).min(raw.len())];
+            if set.len() < 64 {
+                return Some("entry set too short".into());
             }
-            used.insert(c);
-            c = if flags & 2 != 0 {
-                c + 1
-            } else {
-                match d.get(fat_off * 512 + c * 4..fat_off * 512 + c * 4 + 4) {
-                    Some(b) => u32::from_le_bytes(b.try_into().unwrap()) as usize,
-                    None => return Some("FAT entry out of range".into()),
+            let mut s = 0u16;
+            for (k, &b) in set.iter().enumerate() {
+                if k != 2 && k != 3 {
+                    s = ((s >> 1) | ((s & 1) << 15)).wrapping_add(b as u16);
                 }
-            };
+            }
+            if s != u16_at(set, 2) {
+                return Some(format!("bad checksum of the entry set at {i}"));
+            }
+            let flags = set[33];
+            let valid = u64_at(set, 40);
+            let first = u32_at(set, 52) as usize;
+            let length = u64_at(set, 56);
+            let folder = u16_at(set, 4) & 0x10 != 0;
+            let mut inside = Vec::new();
+            let mut c = first;
+            for _ in 0..length.div_ceil(cb as u64) {
+                if used.contains(&c) {
+                    return Some(format!("cluster {c} used twice"));
+                }
+                used.insert(c);
+                if folder {
+                    inside.extend_from_slice(cluster(c));
+                }
+                c = if flags & 2 != 0 {
+                    c + 1
+                } else {
+                    match d.get(fat_off * 512 + c * 4..fat_off * 512 + c * 4 + 4) {
+                        Some(b) => u32::from_le_bytes(b.try_into().unwrap()) as usize,
+                        None => return Some("FAT entry out of range".into()),
+                    }
+                };
+            }
+            if (length != 0 && flags & 2 == 0 && c != 0xFFFF_FFFF) || valid > length {
+                return Some("damaged chain or valid length".into());
+            }
+            folders.extend(folder.then_some(inside));
+            i += n;
         }
-        if (length != 0 && flags & 2 == 0 && c != 0xFFFF_FFFF) || valid > length {
-            return Some("damaged chain or valid length".into());
-        }
-        i += n;
     }
     let bitmap = cluster(2);
     let mut marked = BTreeSet::new();

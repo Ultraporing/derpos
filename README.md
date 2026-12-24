@@ -125,7 +125,7 @@ temporary file (`snapshot=on`).
 - FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
 - GUI start menu: the Start button (or the Win key, or Ctrl+Esc) lists Terminal, New terminal, File Explorer, Settings and Text editor; the power button opens Shell (back to the text console), Restart and Shut down (the mounted volume is written back first). Up, Down, Enter and Esc work in the menu, Esc closes only the menu
 - GUI taskbar tray: date and time (the battery clock, UTC for now, updated every second; only the changed pixels are written to video memory) and a keyboard layout slot ("EN", fixed for now)
-- GUI file explorer: a places sidebar lists every volume with its file system (FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, DerpFS), a click mounts it read-only and shows its files (name, type, size), Eject writes back and unmounts. Mounting read-write needs the tick box "Mount read-write", which counts for one mount only (same code as `mount -w`); New folder, Rename, Paste and Delete are greyed on a read-only volume. A locked LUKS or BitLocker volume asks for its passphrase (BitLocker: password, recovery password or the path of a startup key file .BEK) in a box (stars, wiped after the try, same check as `unlock`), then mounts the decrypted view; its right-click menu has Unlock... or Lock. APFS, ReFS, LVM and swap volumes are greyed out and refused with a message box, never mounted
+- GUI file explorer: a places sidebar lists every volume with its file system (FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, APFS, DerpFS), a click mounts it read-only and shows its files (name, type, size), Eject writes back and unmounts. Mounting read-write needs the tick box "Mount read-write", which counts for one mount only (same code as `mount -w`); New folder, Rename, Paste and Delete are greyed on a read-only volume. A locked LUKS or BitLocker volume asks for its passphrase (BitLocker: password, recovery password or the path of a startup key file .BEK) in a box (stars, wiped after the try, same check as `unlock`), then mounts the decrypted view; its right-click menu has Unlock... or Lock. Encrypted APFS volumes, ReFS, LVM and swap volumes are greyed out and refused with a message box, never mounted
 - GUI context menu (right click in the explorer): on a file Run (ELF, EXE, `.ds`, which also run with a double click, in a terminal window; `.sh`, `.bat` and `.ps1` say that they cannot run yet) or Open first, then Edit, Rename, Delete (asks again) and Properties; on a folder Open, Rename, Delete, Properties; on empty space New file (opens in the editor) and New folder. On a read-only volume the changing entries are greyed ("(read-only)") and "Remount read-write..." offers write access after a confirmation, never silently
 - GUI text editor: Save and Save As are always in the bar (Save As takes a name or a path, never replaces another file); on a read-only volume the status line says so and a Remount button (pressed twice) offers write access; closing with unsaved changes asks Save, Discard or Cancel; "Text editor" in the start menu opens an empty text that asks for a name on the first save
 - GUI file browser: select, open, New folder, Rename, Copy, Paste, Delete (asks twice); needs a volume mounted read-write
@@ -176,18 +176,22 @@ temporary file (`snapshot=on`).
   holds the system volume DSystem (settings, accounts, drivers; [docs/install.md](docs/install.md));
   see [docs/derpfs.md](docs/derpfs.md)
 - ext4 read and write (`mount <v> -w`; clean ext4 only, results checked with Linux
-  `e2fsck`). It does not use the journal: after a crash during a write, Linux may need a
-  manual `e2fsck`. New files also work in large
+  `e2fsck`). Metadata goes through the volume's journal (jbd2, ordered mode): after a crash,
+  Linux, `e2fsck` or the next `mount -w` in DerpOS replays it (DerpOS also replays a journal Linux left behind; a
+  damaged one is refused, and nothing is replayed at the start or while a Linux
+  is hibernated). Without a journal a crash needs `e2fsck`.
+  New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
 - NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created
-  (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
-  dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
+  (directory indexes grow, split and merge as needed, the MFT grows), files and empty folders can be deleted and
+  renamed, and folders created (not on dirty or hibernated volumes; nothing is journaled, see docs/security.md); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
-- XFS (versions 4 and 5; existing files can be overwritten; refused while the log holds unwritten changes), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
-  existing files up to 2 KiB, not in subvolumes with snapshots) and
-  HFS+/HFSX (macOS Extended) can be read; XFS and btrfs can be written only to overwrite
-  existing files (CI checks the result with `xfs_repair`, `btrfs check` and a Linux mount); all three are tested against images made by
-  `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS and ReFS are recognized and named; LUKS and BitLocker (Windows 7 and later, To Go; password, 48-digit recovery password or startup key file .BEK via `unlock --key`; AES-XTS, AES-CBC, Elephant diffuser) can be unlocked, see [docs/security.md](docs/security.md)
+- XFS (versions 4 and 5; with `mount -w` version 5 can be written: create, remove, rename, any size, through the log, [docs/volumes.md](docs/volumes.md#writing-xfs)), btrfs (one device, subvolumes, zlib, zstd and LZO compression; with `mount -w` files and folders can be
+  created, removed, renamed and written, also in subvolumes with snapshots, [docs/volumes.md](docs/volumes.md#writing-btrfs)) and
+  HFS+/HFSX (macOS Extended) can be read and, without a journal, written ([docs/volumes.md](docs/volumes.md#writing-hfs);
+  CI checks what is written with `xfs_repair`, `btrfs check`, `fsck.hfsplus` and a Linux mount); all three are tested
+  against images made by
+  `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS (macOS) can be read, unencrypted volumes only ([docs/volumes.md](docs/volumes.md#reading-apfs)); ReFS is recognized and named only, its on-disk format has no public specification; LUKS and BitLocker (Windows 7 and later, To Go; password, 48-digit recovery password or startup key file .BEK via `unlock --key`; AES-XTS, AES-CBC, Elephant diffuser) can be unlocked, see [docs/security.md](docs/security.md)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
   identical contents and its drive scan finds no errors
@@ -222,6 +226,7 @@ temporary file (`snapshot=on`).
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it; refused for the boot partition and DSystem) |
+| `install --migrate [<volume>] [--yes]` | move an install that is all on the boot partition to the system volume DSystem; without `--yes` only the plan ([docs/install.md](docs/install.md#moving-an-older-install)) |
 | `fsck <volume>` | check a whole DerpFS volume read-only (every tree node, key order, extents, bitmap); it must not be mounted |
 | `scrub <volume>` | erase the free space of a DerpFS volume with zeros: old copies of rewritten or removed files (copy-on-write) are gone, the files stay; it must not be mounted ([docs/derpfs.md](docs/derpfs.md#secure-delete)) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read; `ls`, `cat` and `grep` color their output on the screen (never in pipes or files), see [docs/highlight.md](docs/highlight.md) |

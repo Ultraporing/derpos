@@ -107,7 +107,7 @@ impl Ext4 {
 
     /// Where file block `logical` lives: (physical block, or None for a hole or unwritten extent; how many blocks
     /// the answer holds). Only the tree blocks on the way are read.
-    fn map_block(&self, inode: &Inode, logical: u64) -> Result<(Option<u64>, u64)> {
+    pub(super) fn map_block(&self, inode: &Inode, logical: u64) -> Result<(Option<u64>, u64)> {
         const BAD: &str = "damaged ext4 extent tree";
         let mut node: Vec<u8> = inode.map.to_vec();
         let mut limit = u64::MAX; // first logical block the current node does not cover

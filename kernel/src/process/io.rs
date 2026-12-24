@@ -352,8 +352,8 @@ impl Process {
                 // grew past what is held in memory: stored as it is, from here on written through
                 let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
                 let size = contents.len() as u64;
-                if self.ask(Request::Store(path, contents)).is_err() {
-                    return EIO;
+                if let Err(e) = self.ask(Request::Store(path, contents)) {
+                    return Self::errno(e);
                 }
                 let Some(file) = self.file(descriptor) else { return EBADF };
                 file.set_ranged(size);
@@ -361,8 +361,8 @@ impl Process {
             let Some(file) = self.file(descriptor) else { return EBADF };
             if file.ranged.is_some() {
                 let (path, at) = (file.path.clone(), start as u64);
-                if self.ask(Request::WriteAt(path, at, data)).is_err() {
-                    return EIO;
+                if let Err(e) = self.ask(Request::WriteAt(path, at, data)) {
+                    return Self::errno(e);
                 }
                 if let Some(file) = self.file(descriptor) {
                     file.set_at(end);

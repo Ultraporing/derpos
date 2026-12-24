@@ -64,6 +64,8 @@ pub const GROUPS: &[Group] = &[
     storage::FS_USB,
     storage::FS_UAS,
     storage::FS_4K,
+    storage::EXT4_JOURNAL,
+    storage::APFS,
     storage::FS_IMAGES,
     devices::DOS_SOUND,
     devices::SOUND,
@@ -104,5 +106,6 @@ pub const GROUPS: &[Group] = &[
     shell::CONSOLES,
     shell::MUX,
     storage::SYSTEM,
+    storage::MIGRATE,
     desktop::GUI_TERMINALS,
 ];
