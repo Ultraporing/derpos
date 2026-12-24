@@ -137,11 +137,11 @@ impl Files {
         let (volume, boot) = (self.volumes[at].clone(), self.idents().get(at).is_some_and(|i| i.holds_system()));
         let name = format!("d{}p{}", volume.disk, volume.number);
         // an encrypted or foreign container is never handed to a driver, even if its first sectors look like one
-        if let Some(what) = volume.identify() {
+        if let Some(what) = volume.foreign() {
             return Err(MountError {
                 driver: None,
                 identified: Some(what),
-                reason: "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+)",
+                reason: "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, APFS)",
             });
         }
         self.unmount_current_only().map_err(known)?;
@@ -149,7 +149,7 @@ impl Files {
         let mut error = MountError {
             driver: None,
             identified: None,
-            reason: "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+)",
+            reason: "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, APFS)",
         };
         for (driver, mount) in DRIVERS {
             match mount(&volume, writable) {
@@ -169,7 +169,7 @@ impl Files {
         }
         super::claims::release_one(&name);
         if error.driver.is_none() {
-            error.identified = volume.identify();
+            error.identified = volume.foreign();
         }
         Err(error)
     }
@@ -185,7 +185,7 @@ impl Files {
         self.sync_volumes();
         let at = self.find_volume(name)?;
         let volume = self.volumes[at].clone();
-        if volume.identify().is_some() {
+        if volume.foreign().is_some() {
             return Err("no supported filesystem");
         }
         for (_, mount) in DRIVERS {
@@ -206,8 +206,9 @@ impl Files {
         // no waiting behind another terminal's long copy on the same volume: no completion this time
         let mut fs = self.handle(&spot.id).ok()?.try_lock()?;
         let name = fs.name();
-        let any_case =
-            matches!(name, "FAT32" | "FAT16" | "FAT12" | "exFAT" | "NTFS" | "HFS+") || name.starts_with("ISO");
+        let any_case = matches!(name, "FAT32" | "FAT16" | "FAT12" | "exFAT" | "NTFS" | "HFS+")
+            || name.starts_with("ISO")
+            || (name == "APFS" && !fs.case_sensitive());
         let entries = fs.list(&spot.path).ok();
         if points.is_empty() {
             return entries.map(|entries| (entries, any_case));
@@ -223,7 +224,7 @@ impl Files {
             .zip(idents)
             .map(|(v, ident)| {
                 let mut found: (&'static str, Option<&'static str>) = ("unknown", None);
-                let identified = v.identify();
+                let identified = v.foreign();
                 let mut seen = identified.is_some();
                 for (driver, mount) in DRIVERS.into_iter().filter(|_| identified.is_none()) {
                     match mount(v, false) {

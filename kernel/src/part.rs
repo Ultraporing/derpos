@@ -12,6 +12,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 /// Write counts of the volumes (`Volume::writes`). Volumes that share a slot only forget more often.
 static WRITES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 
+const APFS: &str = "APFS (macOS)";
+
 /// A partition. All sector numbers are relative to its start.
 #[derive(Clone)]
 pub struct Volume {
@@ -45,7 +47,12 @@ impl Volume {
         self.start
     }
 
-    /// Names a filesystem or container that DerpOS cannot mount, from its signature.
+    /// The containers among `identify`'s that no file system driver may be given.
+    pub fn foreign(&self) -> Option<&'static str> {
+        self.identify().filter(|&what| what != APFS)
+    }
+
+    /// Names a filesystem or container that is not a plain file system, from its signature.
     pub fn identify(&self) -> Option<&'static str> {
         let sector = |n: u64| {
             let mut buffer = [0u8; 512];
@@ -62,7 +69,7 @@ impl Volume {
             return Some("LUKS (encrypted Linux volume: unlock)");
         }
         if &first[32..36] == b"NXSB" {
-            return Some("APFS (macOS, not supported yet)");
+            return Some(APFS);
         }
         if let Some(second) = sector(1)
             && &second[0..8] == b"LABELONE"

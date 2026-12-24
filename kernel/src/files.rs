@@ -41,15 +41,17 @@ mod write;
 use crate::block::Result;
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{btrfs, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, println, xfs};
+use crate::{apfs, btrfs, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
-const DRIVERS: [(&str, Mounter); 10] = [
+const DRIVERS: [(&str, Mounter); 11] = [
     ("DerpFS", derpfs::mount),
+    // early: the container's magic is exact, and stale boot sectors of an older file system are no reason
+    ("APFS", apfs::mount),
     ("FAT32", fat32::mount),
     ("FAT12/16", fat16::mount),
     ("ISO 9660", iso9660::mount),

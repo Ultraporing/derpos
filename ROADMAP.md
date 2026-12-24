@@ -32,7 +32,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write, journaled (jbd2, ordered mode) and replayed on `mount -w`, checked with `e2fsck` (also many block groups, full disk, no free inodes, hard links; bigalloc is refused) |
 | NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow and shrink (index blocks are split and merged), the MFT grows. CI checks the result with chkdsk and a B+tree checker. Changes are not journaled (dirty flag and write order for chkdsk) |
-| APFS, ReFS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS version 5 also for writing, btrfs read/write: subvolume changes (create, snapshot, delete) are open) |
+| APFS, ReFS | APFS read only (no encrypted, sealed or compressed data, no snapshots); ReFS recognized and named only, there is no public on-disk specification (XFS, btrfs and HFS+ are supported for reading, XFS version 5 also for writing, btrfs read/write: subvolume changes (create, snapshot, delete) are open) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4, AES-XTS, BLAKE2b, Argon2; AES-CCM; LUKS1, LUKS2 and BitLocker (XTS, CBC, Elephant; password, recovery password, startup key file, clear key) read and write, unlock from the shell or the explorer |
 | Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; Settings app in the desktop done (API in `docs/settings-api.md`); open: automatic time at boot, a time server list and background sync in the settings API, localized day and month names |
 | DerpScript | done: `.ds` files, variables, arrays, functions, conditions, loops, traps, here-documents, background programs, exit codes, step limit (`docs/derpscript.md`); open: structured (object) pipeline |
@@ -56,7 +56,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
   MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives (writes kept in memory), snapshots, job objects, fibers, runtimes from WinSxS, and windows on the desktop with
   a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
-- **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
+- **macOS:** its licence allows it only on Apple hardware; APFS volumes can be read.
 
 ### Notes from testing on Windows
 - Windows Defender "Controlled folder access" blocks raw disk writes by other

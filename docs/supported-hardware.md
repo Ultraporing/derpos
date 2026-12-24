@@ -53,7 +53,7 @@ DerpOS, since there is no network to fetch them before the first connection) and
 | Legacy IDE, SCSI, SD card readers without USB, floppy drives | not supported (floppy and CD images can be read as files) |
 
 Partitions: GPT and MBR. File systems: DerpFS (own), FAT12/16/32, exFAT, NTFS, ext2/3/4, XFS, Btrfs, HFS+,
-ISO 9660; BitLocker and LUKS volumes can be opened. Details: [volumes.md](volumes.md).
+APFS (read only), ISO 9660; BitLocker and LUKS volumes can be opened. Details: [volumes.md](volumes.md).
 
 ## USB
 

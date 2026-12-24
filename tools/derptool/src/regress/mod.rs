@@ -18,6 +18,7 @@
 
 #[macro_use]
 mod util;
+mod apfs;
 mod automount;
 mod autostart;
 mod bigimage;
