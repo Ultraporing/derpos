@@ -113,7 +113,9 @@ fn arrow(w: &mut Native, backwards: bool) -> bool {
 /// Alt and a letter: the button with that mnemonic is pressed; a label gives the focus to the control after it.
 fn pick(w: &mut Native, key: char) -> bool {
     let key = key.to_ascii_lowercase();
-    let found = w.children.iter().position(|c| c.enabled && mnemonic(&c.text) == Some(key));
+    // the text of an edit field or a list is no caption
+    let captioned = |c: &Child| matches!(c.kind, BUTTON | CHECKBOX | RADIO | STATIC | GROUP) && c.prefix;
+    let found = w.children.iter().position(|c| c.enabled && captioned(c) && mnemonic(&c.text) == Some(key));
     let Some(at) = found else { return false };
     match w.children[at].kind {
         BUTTON | CHECKBOX | RADIO => {
@@ -171,6 +173,7 @@ pub fn selftest() -> bool {
         tabstop,
         enabled,
         default: false,
+        prefix: true,
         items: alloc::vec::Vec::new(),
         selected: None,
         top: 0,

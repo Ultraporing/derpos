@@ -12,7 +12,7 @@ pub(super) fn check(r: &mut R, udisk: &std::path::Path) {
             "type:gui trace",
             "wait:2",
             "type:run winstd.exe keys",
-            "expect:keys: tables true true",
+            "expect:keys: tables true true true",
             "expect:gui: program window",
             "wait:2",
             "key:e",
@@ -20,6 +20,9 @@ pub(super) fn check(r: &mut R, udisk: &std::path::Path) {
             // accelerators: from the program's table and from the resource; a greyed item's does nothing
             "key:ctrl-n",
             "expect:keys: command 101 from 1",
+            // Ctrl+H is its own key, not Backspace
+            "key:ctrl-h",
+            "expect:keys: command 108 from 1",
             "key:ctrl-shift-o",
             "expect:keys: command 102 from 1",
             "key:f5",
@@ -72,6 +75,7 @@ pub(super) fn check(r: &mut R, udisk: &std::path::Path) {
             // the dialog: its owner is disabled, a click on it leaves the dialog on top
             "key:d",
             "expect:keys: dialog open owner enabled 0 tab 10 2",
+            "expect:keys: circle refused true",
             "wait:2",
             "move:900,330",
             "click",

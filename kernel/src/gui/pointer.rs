@@ -5,7 +5,6 @@ use super::*;
 impl Desktop<'_> {
     /// The left button went down at the pointer.
     pub(super) fn press(&mut self) {
-        self.alt_alone = false;
         let (x, y) = (self.x, self.y);
         if self.login.is_some() {
             return;
@@ -15,10 +14,6 @@ impl Desktop<'_> {
             if self.notice.as_ref().is_some_and(|n| n.press(screen, x, y)) {
                 self.notice = None;
             }
-            return;
-        }
-        if !self.start.open && native_menu::shown().is_none() && self.disabled_press() {
-            self.menu_click = true;
             return;
         }
         if self.menu_press() {
@@ -64,6 +59,10 @@ impl Desktop<'_> {
                     self.open(app);
                 }
             }
+            return;
+        }
+        if self.disabled_press() {
+            self.menu_click = true; // the button is used up: no program hears of it
             return;
         }
         let Some(i) = self.window_at(x, y) else { return };
@@ -220,6 +219,9 @@ impl Desktop<'_> {
         (self.x, self.y) = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
         let held = core::mem::replace(&mut self.buttons, event.buttons);
         let (left, was_down) = (event.left(), held & mouse::Event::LEFT != 0);
+        if event.buttons & !held != 0 || event.wheel != 0 {
+            self.alt_alone = false; // Alt was used with the mouse: letting it go selects no menu
+        }
         if self.login.is_some() {
             return; // the login screen takes the keyboard only
         }

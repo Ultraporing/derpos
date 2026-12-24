@@ -65,8 +65,8 @@ impl Desktop<'_> {
             *holding = false;
         }
         if self.windows.len() > 1 {
-            // a dialog and the window it keeps disabled go to the back together
-            let together = if self.owned_on_top() { 2 } else { 1 };
+            // a dialog and the windows it keeps disabled go to the back together
+            let together = self.modal_chain();
             self.windows.rotate_right(together);
             self.sync_focus();
         }

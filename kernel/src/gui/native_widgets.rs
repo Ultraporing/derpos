@@ -108,7 +108,8 @@ pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
             GROUP => group(canvas, r, &child),
             LISTBOX => list(canvas, r, &child),
             BUTTON => push(canvas, r, &child, pressed),
-            _ => marked(canvas, (r.x, r.y + (r.h - 16).max(0) / 2), &child.text, r.w, ink(&child)),
+            _ if child.prefix => marked(canvas, (r.x, r.y + (r.h - 16).max(0) / 2), &child.text, r.w, ink(&child)),
+            _ => canvas.label(r.x, r.y + (r.h - 16).max(0) / 2, &child.text, r.w, ink(&child)),
         }
         if focused && cues && child.kind != EDIT {
             canvas.frame(Rect::new(r.x - 2, r.y - 1, r.w + 4, r.h + 2), 0x2060C0);

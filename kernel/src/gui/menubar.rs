@@ -133,7 +133,8 @@ impl Desktop<'_> {
             return false;
         }
         let Some(i) = self.window_at(x, y) else { return false };
-        if !self.windows[i].menu_bar().is_some_and(|b| b.contains(x, y)) {
+        let off = matches!(self.windows[i].app, App::Native(id) if super::modal::disabled(id));
+        if off || !self.windows[i].menu_bar().is_some_and(|b| b.contains(x, y)) {
             return false;
         }
         let window = self.windows.remove(i);
@@ -153,12 +154,20 @@ impl Desktop<'_> {
         true
     }
 
-    /// A menu of a window that is gone or minimised closes.
+    /// An open menu closes when its window is gone, minimised or disabled, or another window came to the top.
     pub(super) fn drop_stale_menu(&mut self) {
-        if let Some(shown) = native_menu::shown()
-            && !self.windows.iter().any(|w| w.app == App::Native(shown.window))
-        {
+        let Some(shown) = native_menu::shown() else {
+            self.menu_top = None;
+            return;
+        };
+        let top = self.windows.last().map(|w| w.app);
+        // the window on top when this menu was first seen
+        let since = self.menu_top.filter(|m| m.0 == shown.window).map_or(top, |m| m.1);
+        self.menu_top = Some((shown.window, since));
+        let there = self.windows.iter().any(|w| w.app == App::Native(shown.window));
+        if !there || since != top || super::modal::disabled(shown.window) {
             native_menu::choose(0);
+            self.menu_top = None;
         }
     }
 }

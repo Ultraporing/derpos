@@ -34,12 +34,16 @@ pub(super) fn alt_chord() -> bool {
 }
 
 fn desktop_keys(event: &Event) -> Action {
+    // another key while Alt is held makes it a chord, also one that a hook or the desktop takes
     if let Event::Key(key) = event
         && key.pressed
         && !key.repeat
-        && crate::input::codes::set1(key) == LEFT_ALT
     {
-        ALT_CHORD.store(false, Ordering::Release);
+        if crate::input::codes::set1(key) == LEFT_ALT {
+            ALT_CHORD.store(false, Ordering::Release);
+        } else if key.mods.has(Mods::ALT) {
+            ALT_CHORD.store(true, Ordering::Release);
+        }
     }
     match event {
         Event::Key(key) if key.chord(LEAVE_MODS, Q_PS2, Q_USB) => {
@@ -62,7 +66,6 @@ fn desktop_keys(event: &Event) -> Action {
         }
         Event::Key(key) if !key.repeat && key.chord(Mods::ALT, TAB_PS2, TAB_USB) => {
             SWITCH.store(true, Ordering::Release);
-            ALT_CHORD.store(true, Ordering::Release);
             Action::Consume
         }
         _ => Action::Pass,
@@ -152,13 +155,15 @@ impl Desktop<'_> {
                     self.menu_key_event(&key);
                     if let Some(c) = key.typed() {
                         self.alt_held = key.mods.has(Mods::ALT) && !key.mods.has(Mods::ALTGR);
+                        self.ctrl_letter = super::native_keys::ctrl_letter(&key);
                         self.key(c);
-                        self.alt_held = false;
+                        (self.alt_held, self.ctrl_letter) = (false, false);
                     }
                     super::native::set_key_mods(0);
                 }
                 Event::Mouse(report) => self.pointer(report),
             }
+            self.drop_stale_menu();
             self.sync_focus(); // the event may have raised another window
             any = true;
         }

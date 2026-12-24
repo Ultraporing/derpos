@@ -16,10 +16,10 @@ fn owner_of(app: App) -> u32 {
 }
 
 impl Desktop<'_> {
-    /// Is the top window one that belongs to the disabled window right below it?
-    pub(super) fn owned_on_top(&self) -> bool {
-        let [.., below, top] = self.windows.as_slice() else { return false };
-        matches!(below.app, App::Native(id) if id == owner_of(top.app) && disabled(id))
+    /// The top window together with the disabled windows right below it that it (in a chain) belongs to.
+    pub(super) fn modal_chain(&self) -> usize {
+        let owns = |pair: &&[super::Window]| matches!(pair[0].app, App::Native(id) if id == owner_of(pair[1].app) && disabled(id));
+        1 + self.windows.windows(2).rev().take_while(owns).count()
     }
 
     /// The window that was opened for the disabled window `id`, the newest first.

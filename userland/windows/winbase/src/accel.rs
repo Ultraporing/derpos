@@ -34,6 +34,9 @@ unsafe extern "system" {
 /// The number of entries of each table, 0 for a free slot; an entry is flags, key and command in one word.
 static LENGTHS: [AtomicUsize; TABLES] = [const { AtomicUsize::new(0) }; TABLES];
 static ENTRY: [[AtomicU64; ENTRIES]; TABLES] = [const { [const { AtomicU64::new(0) }; ENTRIES] }; TABLES];
+/// The resource a loaded table came from (0 for a created one), and how often it was handed out.
+static SOURCE: [AtomicUsize; TABLES] = [const { AtomicUsize::new(0) }; TABLES];
+static USES: [AtomicUsize; TABLES] = [const { AtomicUsize::new(0) }; TABLES];
 
 fn pack(flags: u8, key: u16, command: u16) -> u64 {
     u64::from(flags) | u64::from(key) << 16 | u64::from(command) << 32
@@ -49,6 +52,10 @@ fn make(count: usize, mut entry: impl FnMut(usize) -> u64) -> usize {
         if length.compare_exchange(0, count, Relaxed, Relaxed).is_ok() {
             for (n, to) in entries.iter().take(count).enumerate() {
                 to.store(entry(n), Relaxed);
+            }
+            if let (Some(source), Some(uses)) = (SOURCE.get(slot), USES.get(slot)) {
+                source.store(0, Relaxed);
+                uses.store(1, Relaxed);
             }
             return BASE + slot;
         }
@@ -83,16 +90,36 @@ pub unsafe extern "system" fn CreateAcceleratorTableA(entries: *const u8, count:
 #[unsafe(no_mangle)]
 pub extern "system" fn DestroyAcceleratorTable(table: usize) -> i32 {
     let slot = table.wrapping_sub(BASE);
-    LENGTHS.get(slot).is_some_and(|length| length.swap(0, Relaxed) != 0) as i32
+    let (Some(length), Some(uses)) = (LENGTHS.get(slot), USES.get(slot)) else { return 0 };
+    if length.load(Relaxed) == 0 {
+        return 0;
+    }
+    if uses.fetch_sub(1, Relaxed) <= 1 {
+        length.store(0, Relaxed);
+    }
+    1
 }
 
 /// The resource has entries of 8 bytes (flags, key, command, pad), the last one marked.
 fn load(module: usize, name: usize) -> usize {
     let Some(data) = resources::find(module, RT_ACCELERATOR, name) else { return 0 };
+    // the same resource again is the same table
+    for (slot, (source, length)) in SOURCE.iter().zip(&LENGTHS).enumerate() {
+        if source.load(Relaxed) == data as usize && length.load(Relaxed) != 0 {
+            if let Some(uses) = USES.get(slot) {
+                uses.fetch_add(1, Relaxed);
+            }
+            return BASE + slot;
+        }
+    }
     // SAFETY: the program's resource, read up to its last entry
     let word = |n: usize, at: usize| unsafe { read::<u16>(data.add(n * 8 + at)) };
     let count = (0..ENTRIES).find(|&n| word(n, 0) & FLAST != 0).map_or(ENTRIES, |last| last + 1);
-    make(count, |n| pack((word(n, 0) & !FLAST) as u8, word(n, 2), word(n, 4)))
+    let table = make(count, |n| pack((word(n, 0) & !FLAST) as u8, word(n, 2), word(n, 4)));
+    if let Some(source) = SOURCE.get(table.wrapping_sub(BASE)) {
+        source.store(data as usize, Relaxed);
+    }
+    table
 }
 
 #[unsafe(no_mangle)]

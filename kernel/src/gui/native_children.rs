@@ -32,6 +32,7 @@ pub struct Child {
     pub tabstop: bool,
     pub enabled: bool,
     pub default: bool, // the button Enter presses in a dialog (BS_DEFPUSHBUTTON)
+    pub prefix: bool,  // `&` marks the mnemonic (not with SS_NOPREFIX)
     pub items: Vec<String>,
     pub selected: Option<usize>,
     pub top: usize, // the first row shown
@@ -64,6 +65,7 @@ pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), te
             tabstop: false,
             enabled: true,
             default: false,
+            prefix: true,
             items: Vec::new(),
             selected: None,
             top: 0,
@@ -81,6 +83,7 @@ fn with_child<R>(handle: u64, act: impl FnOnce(&mut Child) -> R) -> Option<R> {
 const WS_TABSTOP: u32 = 0x1_0000;
 const WS_GROUP: u32 = 0x2_0000;
 const WS_DISABLED: u32 = 0x0800_0000;
+const SS_NOPREFIX: u32 = 0x80;
 
 /// What the window style of `CreateWindowEx` says about a control.
 pub fn set_child_style(handle: u64, auto: bool, style: u32) {
@@ -90,6 +93,7 @@ pub fn set_child_style(handle: u64, auto: bool, style: u32) {
         c.tabstop = style & WS_TABSTOP != 0;
         c.enabled = style & WS_DISABLED == 0;
         c.default = c.kind == BUTTON && style & 0xF == 1;
+        c.prefix = c.kind != STATIC || style & SS_NOPREFIX == 0;
     });
 }
 

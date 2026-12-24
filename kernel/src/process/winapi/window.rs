@@ -325,7 +325,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let value = a[2];
             // GWLP_HWNDPARENT of a top window is its owner (the window a message box keeps disabled)
             if index == -8 {
-                let owner = window_of(p, value).filter(|&o| o != id);
+                // an owner that (in a chain) belongs to this window would make a circle: refused
+                let owner = window_of(p, value);
+                let above = |o: &u32| crate::gui::native::peek(*o, |w| w.owner_window).filter(|&n| n != 0);
+                if set && core::iter::successors(owner, above).take(128).any(|o| o == id) {
+                    p.set_error(87);
+                    return none;
+                }
                 let before = crate::gui::native::with(id, |w| {
                     let before = w.owner_window;
                     if set {

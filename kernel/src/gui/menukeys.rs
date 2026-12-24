@@ -41,6 +41,13 @@ impl Desktop<'_> {
             }
             return;
         }
+        // Ctrl+H, I, J or M: `track` has sent the letter's key, so only the character follows (an edit takes it first)
+        if windows && self.ctrl_letter && matches!(c, '\x08' | '\t' | '\n' | '\r') {
+            if !super::native_children::key(id, c) {
+                native::post(id, native::WM_CHAR, c as u64, 1);
+            }
+            return;
+        }
         native::key_input(id, c);
     }
 

@@ -65,6 +65,8 @@ unsafe extern "system" {
     fn IsWindowEnabled(window: isize) -> i32;
     fn EnableWindow(window: isize, enable: i32) -> i32;
     fn GetFocus() -> isize;
+    fn GetWindowLongPtrW(window: isize, index: i32) -> isize;
+    fn SetWindowLongPtrW(window: isize, index: i32, value: isize) -> isize;
     fn GetDlgCtrlID(window: isize) -> i32;
     fn GetDlgItem(window: isize, id: i32) -> isize;
     fn IsDlgButtonChecked(window: isize, id: i32) -> u32;
@@ -104,6 +106,9 @@ unsafe extern "system" fn dialog(window: isize, message: u32, wparam: usize, lpa
                 let tab = GetDlgCtrlID(GetNextDlgTabItem(window, 0, 0));
                 let back = GetDlgCtrlID(GetNextDlgTabItem(window, GetDlgItem(window, 10), 1));
                 println!("keys: dialog open owner enabled {} tab {tab} {back}", IsWindowEnabled(lparam));
+                // GWLP_HWNDPARENT: the owner cannot belong to its own dialog
+                SetWindowLongPtrW(lparam, -8, window);
+                println!("keys: circle refused {}", GetWindowLongPtrW(lparam, -8) == 0);
                 1
             }
             0x111 => {
@@ -223,10 +228,11 @@ pub fn run() {
             Accel { flags: 13, key: b'O' as u16, command: 102 },
             Accel { flags: 1, key: 0x74, command: 106 },
             Accel { flags: 1, key: 0x75, command: 105 },
+            Accel { flags: 9, key: b'H' as u16, command: 108 },
         ];
         let table = CreateAcceleratorTableW(entries.as_ptr(), entries.len() as i32);
         let loaded = LoadAcceleratorsW(0, 7);
-        println!("keys: tables {} {}", table != 0, loaded != 0);
+        println!("keys: tables {} {} {}", table != 0, loaded != 0, LoadAcceleratorsW(0, 7) == loaded);
         let title = wide("Keyboard");
         let none = std::ptr::null();
         let style = 0x10CF_0000;

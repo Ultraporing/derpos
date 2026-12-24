@@ -3,7 +3,7 @@
 
 use super::native::{self, WM_KEYDOWN, WM_KEYUP, WM_RAW_KEY, WM_SYSCHAR, WM_SYSKEYDOWN};
 use super::text;
-use crate::input::{KeyEvent, Source};
+use crate::input::{KeyEvent, Mods, Source};
 use crate::sync::Lock;
 use alloc::vec::Vec;
 
@@ -85,6 +85,13 @@ pub fn focus(id: Option<u32>) {
     });
 }
 
+/// Is this Ctrl and a letter? It types a control code, which for H, I, J and M is also that of Backspace, Tab or
+/// Enter: the physical key tells them apart.
+pub fn ctrl_letter(key: &KeyEvent) -> bool {
+    let own_key = matches!(crate::input::codes::set1(key), 0x01 | 0x0E | 0x0F | 0x1C | 0x11C);
+    key.source != Source::Serial && key.mods.has(Mods::CTRL) && matches!(key.key, '\x01'..='\x1a') && !own_key
+}
+
 /// A key event while program window `id` has the keyboard.
 pub fn track(id: u32, key: &KeyEvent) {
     if key.source == Source::Serial {
@@ -112,10 +119,7 @@ pub fn track(id: u32, key: &KeyEvent) {
         return;
     }
     // with Ctrl held, letters arrive as control codes
-    let control = match key.key {
-        c @ '\x01'..='\x1a' if vk(c) == 0 => 0x40 + c as u32,
-        _ => 0,
-    };
+    let control = if ctrl_letter(key) { 0x40 + key.key as u32 } else { 0 };
     let alone = modifier(key.source, key.code).max(control).max(function(crate::input::codes::set1(key)));
     let code = if alone != 0 { alone } else { vk(key.key) };
     if code == 0 {

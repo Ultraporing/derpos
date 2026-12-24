@@ -101,11 +101,13 @@ struct Desktop<'a> {
     shown_pointer: resize::Pointer,
     start: Start,
     tray: Tray,
-    notice: Option<MessageBox>,        // a modal message box
-    menu_click: bool,                  // the button that is down went to a menu: no window gets it
-    alt_alone: bool,                   // Alt is down and nothing else happened: letting go selects the menu bar
-    alt_held: bool,                    // Alt (not AltGr) is held with the key being typed
-    login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
+    notice: Option<MessageBox>,           // a modal message box
+    menu_click: bool,                     // the button that is down went to a menu: no window gets it
+    menu_top: Option<(u32, Option<App>)>, // the open menu's window and the window on top when it opened
+    ctrl_letter: bool,                    // the character being typed is Ctrl and a letter
+    alt_alone: bool,                      // Alt is down and nothing else happened: letting go selects the menu bar
+    alt_held: bool,                       // Alt (not AltGr) is held with the key being typed
+    login: Option<login::LoginScreen>,    // covers everything while the DerpOS login is on and nobody is in
     wallpaper: rat::Wallpaper,
     quit: bool,
 }
@@ -447,6 +449,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 taskmgr: None,
                 natives: Vec::new(),
                 menu_click: false,
+                menu_top: None,
+                ctrl_letter: false,
                 alt_alone: false,
                 alt_held: false,
                 native_version: 0,
