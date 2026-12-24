@@ -175,6 +175,12 @@ pub fn background_events() -> u64 {
     BG_EVENTS.load(Ordering::Acquire)
 }
 
+/// Does a background program of the caller's console wait for a file?
+pub(super) fn background_waiting() -> bool {
+    let vt = task::console();
+    BG_REQUESTS.lock().iter().any(|(_, owner, _)| *owner == vt)
+}
+
 /// The next file request of a background program, if one waits.
 /// Only programs started on the caller's console: each console's files and session serve its own.
 pub fn next_background_request() -> Option<(u32, Request)> {

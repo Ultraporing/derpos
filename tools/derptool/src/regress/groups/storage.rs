@@ -55,6 +55,8 @@ pub const OSDETECT: Group = Group {
         "linux: a program is found by name and sees the system as its root, the current volume stays another",
         "linux: environment, devices, /proc/self, /tmp, socketpair, deep stack and a redirected child",
         "linux: an unknown program is named as such",
+        "loopback: a server started with --listen is reached by another run, which it serves meanwhile",
+        "loopback: without --listen no other run gets in",
         "linux: the temporary folders of a run leave no trace on the volume",
         "linux: a Windows program is not started under a Linux root",
         "linux: ps sees the processes of the run in /proc",

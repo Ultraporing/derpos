@@ -25,6 +25,7 @@ pub fn run() {
     check("loop sender", sender());
     check("loop refused", Ok(refused()));
     check("loop netlink", Ok(interfaces()));
+    check("loop routes", Ok(routes()));
     check("loop hostile", Ok(hostile()));
     check("loop outside", nobody_from_outside());
 }
@@ -205,6 +206,94 @@ fn interfaces() -> bool {
     unsafe { freeifaddrs(list) };
     println!("interfaces: {}", found.join(", "));
     ["lo 127.0.0.1", "lo ::1", "eth0 10.0.2.15"].iter().all(|w| found.iter().any(|f| f == w))
+}
+
+/// What `ip route` would show: an RTM_GETROUTE dump of the IPv4 routes, as iproute2 asks.
+fn routes() -> bool {
+    let mut request = [0u8; 28];
+    request[..4].copy_from_slice(&28u32.to_le_bytes());
+    request[4] = 26; // RTM_GETROUTE
+    request[6..8].copy_from_slice(&0x301u16.to_le_bytes()); // request, dump
+    request[16] = 2; // AF_INET
+    let mut answer = [0u8; 1024];
+    // SAFETY: the buffers have the lengths that are passed
+    let n = unsafe {
+        let fd = socket(16, 3, 0);
+        send(fd, request.as_ptr(), request.len(), 0);
+        let n = recv(fd, answer.as_mut_ptr(), answer.len(), 0x40);
+        close(fd);
+        n
+    };
+    let mut found = Vec::new();
+    let mut rest = &answer[..n.max(0) as usize];
+    while rest.len() >= 28 {
+        let length = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+        if length < 28 || length > rest.len() || rest[4] != 24 {
+            return false;
+        }
+        let mut route = format!("/{}", rest[17]);
+        let mut attributes = &rest[28..length];
+        while attributes.len() >= 8 {
+            let size = u16::from_le_bytes([attributes[0], attributes[1]]) as usize;
+            let value: [u8; 4] = attributes[4..8].try_into().unwrap();
+            match attributes[2] {
+                1 => route += &format!(" to {}", Ipv4Addr::from(value)),
+                4 => route += &format!(" dev {}", u32::from_le_bytes(value)),
+                5 => route += &format!(" via {}", Ipv4Addr::from(value)),
+                7 => route += &format!(" src {}", Ipv4Addr::from(value)),
+                _ => {}
+            }
+            attributes = attributes.get(size.max(4).next_multiple_of(4)..).unwrap_or(&[]);
+        }
+        found.push(route);
+        rest = &rest[length.next_multiple_of(4).min(rest.len())..];
+    }
+    println!("routes: {}", found.join(", "));
+    found == ["/0 via 10.0.2.2 dev 2", "/24 to 10.0.2.0 src 10.0.2.15 dev 2"]
+}
+
+/// A server on loopback that sends one client, maybe of another run, a file of the system (`lend`).
+pub fn lend(port: u16) {
+    check("lend", lend_one(port));
+}
+
+fn lend_one(port: u16) -> std::io::Result<bool> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    listener.set_nonblocking(true)?;
+    let end = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < end {
+        if let Ok((mut stream, _)) = listener.accept() {
+            stream.set_nonblocking(false)?;
+            stream.write_all(&std::fs::read("/etc/os-release")?)?;
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("lend: nobody came");
+    Ok(true)
+}
+
+/// Fetches what `lend` of another run gives; tries for some seconds while nothing answers.
+pub fn borrow(port: u16) {
+    let end = Instant::now() + Duration::from_secs(4);
+    loop {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(mut stream) => {
+                let mut text = String::new();
+                let read = stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .and_then(|()| stream.read_to_string(&mut text));
+                return match read {
+                    Ok(_) => println!("borrow got {}", text.trim()),
+                    Err(e) => println!("borrow failed: {e}"),
+                };
+            }
+            Err(e) if Instant::now() >= end => {
+                return println!("borrow refused: {}", e.kind() == ErrorKind::ConnectionRefused);
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
 }
 
 /// Short addresses and netlink requests with wrong lengths are refused or ignored.

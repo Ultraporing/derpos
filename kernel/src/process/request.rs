@@ -42,6 +42,9 @@ pub enum Request {
     Guarded(String, Box<Request>),
     /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
     Installation,
+    /// Not a file request: a program in the background waits for one, to be served by the shell that runs the program
+    /// in the foreground (`serve_background`).
+    Background,
 }
 
 impl Request {
@@ -79,7 +82,7 @@ impl Request {
             | Request::InOverlay(path) => alloc::vec![path],
             Request::Rename(a, b) | Request::Same(a, b) | Request::Copy(a, b) => alloc::vec![a, b],
             Request::Guarded(_, request) => request.paths_mut(),
-            Request::Installation | Request::Mounts(_) => Vec::new(),
+            Request::Installation | Request::Mounts(_) | Request::Background => Vec::new(),
         }
     }
 }

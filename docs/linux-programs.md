@@ -29,12 +29,15 @@ login, and `logout` ends the programs in the background.
 
 - TCP and UDP over IPv4. Broadcast and multicast addresses are refused; ports of the network below 1024 cannot be
   bound; a datagram of the network is at most 1472 bytes.
-- Loopback: `127.0.0.1` and `::1` connect the processes of one run (not two runs, also not a background one and another
-  program), without `--listen`; nothing outside can reach it. A datagram there is at most 16 KiB.
+- Loopback: `127.0.0.1` and `::1` connect the processes of one run without `--listen`; nothing outside the machine can
+  reach it. A datagram there is at most 16 KiB.
+- Between runs: a TCP server of a run started with `--listen` is also reached over loopback by the other programs of the
+  same console's session, e.g. `linux --listen python3 -m http.server -b 127.0.0.1 &`, then
+  `linux curl http://127.0.0.1:8000/`. UDP stays within its run.
 - IPv6 sockets work: `::1`, IPv4 as `::ffff:a.b.c.d`, and a server on `::` takes IPv4 (with `IPV6_V6ONLY` it is one of
   loopback only). There is no IPv6 on the network: other addresses say "network unreachable".
-- `ip addr` and `getifaddrs` (route netlink) show `lo` and the network card with its IPv4 address; nothing can be
-  changed, and no routes are told.
+- `ip addr`, `ip link`, `ip route` and `getifaddrs` (route netlink) show `lo` and the network card with its IPv4
+  address, its default route and the route to its network; nothing can be changed.
 - A run holds at most 16 internet sockets, 4 of them open TCP connections (the kernel has 8 in all).
 - Nobody on the network reaches a server of a program unless it was started with `--listen` (`linux --listen`, `run --listen` for a
   Linux program of a volume): without it `listen` and a `bind` of a UDP port fail with EACCES, and that is said once.
@@ -56,11 +59,11 @@ login, and `logout` ends the programs in the background.
 - `/proc` has a folder per process of the run (`ps`); other programs and the kernel's threads are not listed.
 - `statfs` and `/proc/mounts` (`df`) tell the volumes of the system. The free space is known for ext4, FAT32, XFS,
   btrfs and writable exFAT volumes; others show no size.
-- `linux <program> &` runs in the background like `run <file> &`; its files are served at the prompt, `ps` and `kill` of
+- `linux <program> &` runs in the background like `run <file> &`; its files are served at the prompt and while another program runs in the foreground there, `ps` and `kill` of
   DerpOS list and end it.
 
 ## Not yet
 
-- IPv6 on the network, raw sockets (`ping`), routes (`ip route` shows none), changing interfaces.
+- IPv6 on the network, raw sockets (`ping`), `ip route get`, changing interfaces and routes.
 - `statfs` for 32-bit programs and an environment for them. Their sockets work, passing descriptors included
   (`socketcall` and the direct i386 numbers).

@@ -1,6 +1,7 @@
 //! TCP and UDP sockets of a program, IPv4 and IPv6: what a socket is and `bind`. The network is IPv4; the kernel
 //! stack has 8 TCP connections in all, so a run holds a few at most. A socket meant for this machine only (127.0.0.1,
-//! ::1, or IPv6 alone) lives in the run's loopback (loopback.rs) and is never opened to the network.
+//! ::1, or IPv6 alone) lives in the run's loopback (loopback.rs) and is never opened to the network; with `--listen`
+//! its TCP port there is also found by the other runs of the same console's session.
 
 use super::*;
 use crate::net;

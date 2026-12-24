@@ -1,5 +1,5 @@
-//! Route netlink, as far as `ip addr` and `getifaddrs` need it: the links and addresses of the loopback and the one
-//! network card are dumped. Nothing can be changed. A request is answered at once into a short queue of the socket.
+//! Route netlink, as far as `ip` and `getifaddrs` need it: the links and addresses of the loopback and the one
+//! network card are dumped, and the IPv4 routes of the card. Nothing can be changed. A request is answered at once into a short queue of the socket.
 
 use super::*;
 use alloc::collections::VecDeque;
@@ -15,6 +15,7 @@ const NEWLINK: u16 = 16;
 const GETLINK: u16 = 18;
 const NEWADDR: u16 = 20;
 const GETADDR: u16 = 22;
+const NEWROUTE: u16 = 24;
 const GETROUTE: u16 = 26;
 const MULTI: u16 = 2;
 const ACK: u16 = 4;
@@ -68,7 +69,7 @@ fn links() -> Vec<Link> {
         broadcast: [0; 6],
         addresses: alloc::vec![(2, alloc::vec![127, 0, 0, 1], 8, None), (10, one.to_vec(), 128, None)],
     }];
-    if let Some((mac, ip, mask, up)) = crate::net::interface() {
+    if let Some(crate::net::Interface { mac, ip, mask, link: up, .. }) = crate::net::interface() {
         let mut addresses = Vec::new();
         if ip != [0; 4] {
             let broadcast = core::array::from_fn(|i| ip[i] | !mask[i]);
@@ -144,6 +145,45 @@ fn address_body(link: &Link, (family, ip, prefix, broadcast): &(u8, Vec<u8>, u8,
     body
 }
 
+/// `struct rtmsg` and its attributes: a unicast route of the main table through `eth0` to `destination`/`prefix`.
+fn route_body(destination: [u8; 4], prefix: u8, protocol: u8, scope: u8, extra: &[(u16, [u8; 4])]) -> Vec<u8> {
+    const MAIN: u8 = 254;
+    const UNICAST: u8 = 1;
+    let mut body = alloc::vec![2, prefix, 0, 0, MAIN, protocol, scope, UNICAST, 0, 0, 0, 0];
+    attribute(&mut body, 15, &u32::from(MAIN).to_le_bytes());
+    if prefix != 0 {
+        attribute(&mut body, 1, &destination);
+    }
+    extra.iter().for_each(|(kind, value)| attribute(&mut body, *kind, value));
+    attribute(&mut body, 4, &2u32.to_le_bytes()); // the card's index
+    body
+}
+
+/// The default route and that of the card's own network, as far as it has an address. Loopback has none in the main
+/// table, and there is no IPv6 on the network.
+fn routes() -> Vec<Vec<u8>> {
+    const GATEWAY: u16 = 5;
+    const SOURCE: u16 = 7;
+    const KERNEL: u8 = 2;
+    const BOOT: u8 = 3;
+    const DHCP: u8 = 16;
+    const UNIVERSE: u8 = 0;
+    const LINK: u8 = 253;
+    let Some(card) = crate::net::interface().filter(|c| c.ip != [0; 4]) else { return Vec::new() };
+    let mut routes = Vec::new();
+    if card.gateway != [0; 4] {
+        let how = if card.dhcp { DHCP } else { BOOT };
+        routes.push(route_body([0; 4], 0, how, UNIVERSE, &[(GATEWAY, card.gateway)]));
+    }
+    // a mask of nothing names no network (and would read as a second default route)
+    let prefix = u32::from_be_bytes(card.mask).leading_ones();
+    if prefix != 0 {
+        let network = (u32::from_be_bytes(card.ip) & (u32::MAX << (32 - prefix))).to_be_bytes();
+        routes.push(route_body(network, prefix as u8, KERNEL, LINK, &[(SOURCE, card.ip)]));
+    }
+    routes
+}
+
 fn error(seq: u32, pid: u32, code: i32, header: &[u8]) -> Vec<u8> {
     let mut body = code.to_le_bytes().to_vec();
     body.extend_from_slice(header);
@@ -201,7 +241,10 @@ fn answers(request: &[u8], pid: u32) -> Vec<Vec<u8>> {
                 }
             }
         }
-        GETROUTE if dump => {} // no routes are told
+        GETROUTE if dump && matches!(family, 0 | 2) => {
+            routes().iter().for_each(|r| message(&mut out, NEWROUTE, MULTI, seq, pid, r));
+        }
+        GETROUTE if dump => {}
         _ if flags & ACK != 0 || kind >= NEWLINK => {
             return alloc::vec![error(seq, pid, EOPNOTSUPP as i32, &request[..16])];
         }
