@@ -7,6 +7,7 @@
 //! audio stream (or, without a sound card, the clock) asks for them, so the interrupts at the end of every block
 //! come in real time.
 
+use super::midi_synth::Port;
 use super::sb_adpcm::{Adpcm, Packing};
 use super::{Dos, Host};
 use crate::cpu;
@@ -25,6 +26,9 @@ pub struct Sb {
     /// A command that waits for more bytes: (command, bytes so far, how many).
     pending: Option<(u8, [u8; 3], usize)>,
     pub speaker: bool,
+    /// MIDI bytes the DSP was given to send, and its UART mode.
+    midi_out: Vec<u8>,
+    midi_uart: bool,
     time_constant: u8,
     /// The output rate of command 41h, which wins over the time constant.
     rate: Option<u32>,
@@ -173,6 +177,9 @@ impl Sb {
                 let block = self.block + 1;
                 self.start_record(block, true, false, false, false)
             }
+            // MIDI out: one byte (38h); the UART modes (34h-37h) send every byte after them until the DSP is reset
+            0x38 => self.midi_out.push(data[0]),
+            0x34..=0x37 => self.midi_uart = true,
             0x40 => {
                 self.time_constant = data[0];
                 self.rate = None;
@@ -200,7 +207,7 @@ impl Sb {
     /// How many data bytes a command takes.
     fn arguments(command: u8) -> usize {
         match command {
-            0x10 | 0x40 | 0xE0 => 1,
+            0x10 | 0x38 | 0x40 | 0xE0 => 1,
             0x14 | 0x16 | 0x17 | 0x24 | 0x41 | 0x42 | 0x48 | 0x74..=0x77 => 2,
             0xB0..=0xCF => 3,
             _ => 0,
@@ -236,6 +243,10 @@ impl<H: Host> Dos<H> {
                     let speaker = self.sb.speaker;
                     let mixer = core::mem::take(&mut self.sb.mixer);
                     let (listening, microphone, heard) = (self.sb.listening, self.sb.microphone, self.sb.heard);
+                    if self.sb.midi_uart {
+                        self.midi.synth.silence(); // the reset ends the UART mode and its notes
+                    }
+                    self.midi.synth.restart(Port::Dsp);
                     self.sb = Sb { speaker, mixer, listening, microphone, heard, ..Sb::default() };
                     self.sb.output.push_back(0xAA);
                 }
@@ -244,7 +255,9 @@ impl<H: Host> Dos<H> {
             p if p == BASE + 0x4 => self.sb.mixer_index = value,
             p if p == BASE + 0x5 => self.sb.mixer_write(value),
             p if p == BASE + 0xC => {
-                if let Some((command, mut data, got)) = self.sb.pending.take() {
+                if self.sb.midi_uart {
+                    self.midi.synth.receive(Port::Dsp, value);
+                } else if let Some((command, mut data, got)) = self.sb.pending.take() {
                     data[got] = value;
                     if got + 1 == Sb::arguments(command) {
                         self.sb.command(command, &data);
@@ -255,6 +268,9 @@ impl<H: Host> Dos<H> {
                     self.sb.command(value, &[0; 3]);
                 } else {
                     self.sb.pending = Some((value, [0; 3], 0));
+                }
+                for byte in core::mem::take(&mut self.sb.midi_out) {
+                    self.midi.synth.receive(Port::Dsp, byte);
                 }
             }
             _ => return false,
