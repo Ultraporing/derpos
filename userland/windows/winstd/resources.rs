@@ -41,6 +41,7 @@ fn write_resources(to: &Path) {
     entry(&mut res, 5, 6, &dialog);
     entry(&mut res, 9, 7, &accelerators());
     entry(&mut res, 5, 8, &key_dialog());
+    wave_entry(&mut res, 9, &wave_file());
     std::fs::write(to, res).expect("cannot write the resources");
 }
 
@@ -100,6 +101,38 @@ fn entry(res: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
     // data version, flags and language, version, characteristics
     res.extend(dwords(&[0]));
     res.extend(words(&[0x30, if kind == 0 { 0 } else { 0x409 }]));
+    res.extend(dwords(&[0, 0]));
+    res.extend(data);
+    while res.len() % 4 != 0 {
+        res.push(0);
+    }
+}
+
+/// `WAVE` 9, for `PlaySound` (waveplay.rs): 0.3 s of a 2000 Hz square wave, 16 bit mono at 22050 Hz.
+fn wave_file() -> Vec<u8> {
+    const RATE: u32 = 22050;
+    let samples: Vec<u16> = (0..RATE * 3 / 10).map(|i| if i * 4000 / RATE % 2 == 0 { 8000 } else { 0xE0C0 }).collect();
+    let data = words(&samples);
+    let mut file = b"RIFF".to_vec();
+    file.extend(dwords(&[36 + data.len() as u32]));
+    file.extend(b"WAVEfmt ");
+    file.extend(dwords(&[16]));
+    file.extend(words(&[1, 1]));
+    file.extend(dwords(&[RATE, RATE * 2]));
+    file.extend(words(&[2, 16]));
+    file.extend(b"data");
+    file.extend(dwords(&[data.len() as u32]));
+    file.extend(data);
+    file
+}
+
+/// An entry whose type is a string (`WAVE`), which `entry` cannot write.
+fn wave_entry(res: &mut Vec<u8>, name: u16, data: &[u8]) {
+    res.extend(dwords(&[data.len() as u32, 40]));
+    res.extend(text("WAVE"));
+    res.extend(words(&[0xFFFF, name, 0]));
+    res.extend(dwords(&[0]));
+    res.extend(words(&[0x30, 0x409]));
     res.extend(dwords(&[0, 0]));
     res.extend(data);
     while res.len() % 4 != 0 {

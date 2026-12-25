@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows programs: sound (#236). `PlaySound`/`sndPlaySound` (WAV file, memory, `WAVE` resource; in the background and looped), loops of `waveOut` buffers with `waveOutBreakLoop`, `CALLBACK_THREAD` and `PostThreadMessage`.
 - Windows programs: keyboard navigation (#240). Menus by F10, Alt and mnemonics; accelerator tables; Tab, arrows,
   Space, Enter and mnemonics in dialogs and message boxes; `EnableWindow`, and a modal dialog or message box disables
   its owner. Cursor keys no longer type junk into edit fields.

@@ -180,6 +180,8 @@ pub const SOUND: Group = Group {
         "bad record arguments are reported",
         "winmm: buffers are done by event and callback, pause and reset",
         "winmm: a Windows program's 1000 Hz sound reaches the card (N Hz, N s)",
+        "winmm: loops of buffers, thread messages and PlaySound",
+        "winmm: looped buffers and PlaySound are heard with their pitch and length (N Hz, N s)",
     ],
     run: g_sound,
 };
