@@ -58,6 +58,10 @@ pub(crate) const SYSTEM_DLLS: &[&str] = &[
 
 /// Functions that run in the program, from `derpbase.dll` (userland/windows/winbase).
 pub(super) const USER_NAMES: &[&str] = &[
+    "PlaySoundW",
+    "PlaySoundA",
+    "sndPlaySoundW",
+    "sndPlaySoundA",
     "InitOnceInitialize",
     "InitOnceBeginInitialize",
     "InitOnceComplete",

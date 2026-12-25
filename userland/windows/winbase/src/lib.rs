@@ -1,5 +1,6 @@
 //! `derpbase.dll`: functions of `kernel32`, `advapi32` and `user32` that DerpOS runs in the program (user mode) instead of in
 //! the kernel. Built by the kernel's build.rs; the loader points the names in `USER_NAMES` (modulenames.rs) here.
+//! `PlaySound` (playsound.rs) is here too: it is the program's own files, memory and threads on top of `waveOut`.
 //! `InitOnceExecuteOnce` calls back into the program, which a system call could only do with contortions. The
 //! behaviour follows what Windows prints for `hello-winstd once`.
 #![no_std]
@@ -11,6 +12,7 @@ mod cmem;
 mod dialog;
 mod fibers;
 mod msgbox;
+mod playsound;
 mod resources;
 mod seh;
 mod user32;

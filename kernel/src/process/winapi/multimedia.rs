@@ -88,6 +88,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         | "waveOutReset"
         | "waveOutPause"
         | "waveOutRestart"
+        | "waveOutBreakLoop"
         | "waveOutPrepareHeader"
         | "waveOutUnprepareHeader"
         | "waveOutGetPosition"
@@ -109,8 +110,6 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         | "mixerSetControlDetails" => MMSYSERR_INVALHANDLE,
         "waveOutGetErrorTextW" => p.mm_error_text(a, true),
         "waveOutGetErrorTextA" => p.mm_error_text(a, false),
-        // PlaySound(NULL, ...) only stops what plays, which succeeds; a sound cannot be played
-        "PlaySoundW" | "PlaySoundA" | "sndPlaySoundW" | "sndPlaySoundA" => (a[0] == 0) as u64,
         "mciSendStringW" | "mciSendStringA" => MCIERR_INVALID_DEVICE_NAME,
         "mciGetErrorStringW" => 0,
         "joyGetPos" | "joyGetPosEx" | "joyReleaseCapture" | "joySetCapture" => JOYERR_PARMS,

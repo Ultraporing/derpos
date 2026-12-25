@@ -1,6 +1,7 @@
 //! winmm wave output (#34) on the kernel's mixer. Every open device has a channel of the mixer and a thread of the
 //! program that runs the stub `WaveService`: it moves the samples of the queued buffers into the channel and, when
-//! they have been taken, marks them done and tells the program (event, window message or callback function). The
+//! they have been taken, marks them done and tells the program (event, window or thread message, or callback
+//! function; `waveservice.rs`, the order of the buffers is in `wavequeue.rs`). The
 //! buffers and their headers stay in the program's memory; every access checks them again.
 //!
 //! The handles are slot numbers with a count of use: a program that forges one finds nothing. Without a sound card
@@ -8,9 +9,9 @@
 
 use super::sync::{EVENT_AUTO, EVENT_MANUAL, STATE};
 use super::wavefmt::Format;
+use super::wavequeue::{Buffer, Queue};
 use super::*;
 use crate::hda::{self, Class, Stream};
-use alloc::collections::VecDeque;
 
 const HANDLE: u64 = 0x7400_0000_0000;
 /// Devices one program may have open (the mixer has `hda::CHANNELS` in all).
@@ -18,8 +19,6 @@ const DEVICES: usize = 4;
 /// Buffers queued at once, and the most bytes of one.
 const BUFFERS: usize = 256;
 const LONGEST: u64 = 16 << 20;
-/// Frames converted in one step.
-const STEP: usize = 1024;
 const SERVICE_STACK: u64 = 256 << 10;
 
 const BADDEVICEID: u64 = 2;
@@ -35,54 +34,45 @@ const UNPREPARED: u64 = 34;
 
 const WOM_OPEN: u32 = 0x3BB;
 const WOM_CLOSE: u32 = 0x3BC;
-const WOM_DONE: u32 = 0x3BD;
+pub(super) const WOM_DONE: u32 = 0x3BD;
 
 /// `WAVEHDR`: data, length, recorded, user, flags, loops, next, reserved.
 const HEADER_SIZE: u64 = 48;
 const HEADER_FLAGS: u64 = 24;
-const DONE: u32 = 1;
+pub(super) const DONE: u32 = 1;
 const PREPARED: u32 = 2;
 const BEGINLOOP: u32 = 4;
-const INQUEUE: u32 = 0x10;
+const ENDLOOP: u32 = 8;
+pub(super) const INQUEUE: u32 = 0x10;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Notify {
+pub(super) enum Notify {
     None,
     Window(u32),
+    Thread(u32),
     Function(u64),
     Event(u64),
 }
 
-struct Buffer {
-    header: u64,
-    data: u64,
-    length: usize,
-    at: usize,
-    /// The device's count of pushed frames at its last one; meaningful once it is all pushed.
-    end: u64,
-}
-
-struct Device {
-    stream: Stream,
-    format: Format,
-    notify: Notify,
-    instance: u64,
-    tid: u32,
+pub(super) struct Device {
+    pub stream: Stream,
+    pub format: Format,
+    pub notify: Notify,
+    pub instance: u64,
+    pub tid: u32,
     /// The service thread's stack at its first callback: every callback frame is built from it.
-    top: u64,
-    queue: VecDeque<Buffer>,
-    /// All samples pushed, not yet all played.
-    draining: VecDeque<Buffer>,
-    pushed: u64,
+    pub top: u64,
+    pub queue: Queue,
+    pub pushed: u64,
     /// `pushed` at the last reset: where the position counts from.
     base: u64,
-    paused: bool,
+    pub paused: bool,
     volume: u32,
 }
 
 impl Device {
     /// Frames the mixer has taken. Between two rates it keeps the last one back until the next comes: that one counts.
-    fn played(&self) -> u64 {
+    pub fn played(&self) -> u64 {
         let queued = self.stream.queued();
         self.pushed - if queued < 2 { 0 } else { queued }
     }
@@ -97,17 +87,17 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Waves {
     slots: [Slot; DEVICES],
-    stub: u64,
+    pub stub: u64,
 }
 
 impl Waves {
-    fn find(&mut self, handle: u64) -> Option<&mut Device> {
+    pub fn find(&mut self, handle: u64) -> Option<&mut Device> {
         let n = handle.checked_sub(HANDLE)?;
         let slot = self.slots.get_mut((n & 0xFF) as usize)?;
         (n >> 8 == slot.generation as u64).then_some(slot.device.as_mut()?)
     }
 
-    fn of_thread(&self, tid: u32) -> Option<u64> {
+    pub fn of_thread(&self, tid: u32) -> Option<u64> {
         let slots = self.slots.iter().enumerate();
         slots
             .filter(|(_, s)| s.device.as_ref().is_some_and(|d| d.tid == tid))
@@ -123,17 +113,9 @@ impl Waves {
     }
 }
 
-/// What the service thread does after a step under the lock.
-enum Step {
-    Call(u64, [u64; 4], u64),
-    /// Wait for the mixer (something plays) or for a tick (nothing to do).
-    Sleep(bool),
-    Stop,
-}
-
 impl Process {
     /// Tells the program of `message` for a device; a function callback is returned for the caller to run.
-    fn wave_notify(
+    pub(super) fn wave_notify(
         &mut self,
         notify: Notify,
         handle: u64,
@@ -144,6 +126,9 @@ impl Process {
         match notify {
             Notify::None => {}
             Notify::Window(id) => crate::gui::native::post(id, message, handle, header),
+            Notify::Thread(tid) => {
+                self.post_thread_message(tid, message, handle, header);
+            }
             Notify::Event(event) => {
                 if matches!(self.object_kind(event), Some(EVENT_MANUAL | EVENT_AUTO)) {
                     self.word(event, STATE).store(1, Ordering::Release);
@@ -156,7 +141,7 @@ impl Process {
         None
     }
 
-    fn wave_flags(&mut self, header: u64, clear: u32, set: u32) {
+    pub(super) fn wave_flags(&mut self, header: u64, clear: u32, set: u32) {
         let flags = self.peek32(header + HEADER_FLAGS);
         self.store_dword(header + HEADER_FLAGS, flags & !clear | set);
     }
@@ -186,9 +171,12 @@ impl Process {
                 Some(window) => Notify::Window(window),
                 None => return fail(INVALPARAM),
             },
+            0x2_0000 => match self.thread_of_program(callback) {
+                Some(tid) => Notify::Thread(tid),
+                None => return fail(INVALPARAM),
+            },
             0x3_0000 => Notify::Function(callback),
             0x5_0000 => Notify::Event(callback),
-            // CALLBACK_THREAD: threads have no message queue of their own here
             _ => return fail(INVALFLAG),
         };
         if !self.accessible(out, 8, true) {
@@ -215,8 +203,7 @@ impl Process {
             instance,
             tid: 0,
             top: 0,
-            queue: VecDeque::new(),
-            draining: VecDeque::new(),
+            queue: Queue::default(),
             pushed: 0,
             base: 0,
             paused: false,
@@ -231,7 +218,7 @@ impl Process {
 
     fn wave_close(&mut self, rsp: u64, handle: u64) -> Done {
         let Some(device) = self.winx.waves.find(handle) else { return Done::Return(INVALHANDLE) };
-        if !device.queue.is_empty() || !device.draining.is_empty() {
+        if !device.queue.is_empty() {
             return Done::Return(STILLPLAYING);
         }
         let Some(device) = self.winx.waves.remove(handle) else { return Done::Return(INVALHANDLE) };
@@ -248,7 +235,7 @@ impl Process {
         device.stream.set_paused(false);
         (device.paused, device.base) = (false, device.pushed);
         let (notify, instance) = (device.notify, device.instance);
-        let buffers: Vec<u64> = device.draining.drain(..).chain(device.queue.drain(..)).map(|b| b.header).collect();
+        let buffers = device.queue.clear();
         let mut calls = Vec::new();
         for header in buffers {
             self.wave_flags(header, INQUEUE, DONE);
@@ -275,22 +262,28 @@ impl Process {
                 if flags & PREPARED == 0 {
                     return UNPREPARED;
                 }
-                // WHDR_BEGINLOOP: repeating is not provided, and playing such a buffer once would be wrong
-                if flags & BEGINLOOP != 0 && self.peek32(header + 28) > 1 {
-                    return NOTSUPPORTED;
-                }
                 if length > LONGEST || !self.accessible(data, length, false) {
                     return INVALPARAM;
                 }
+                let loops = self.peek32(header + 28);
                 let Some(device) = self.winx.waves.find(handle) else { return INVALHANDLE };
-                let queued = |b: &Buffer| b.header == header;
-                if device.queue.iter().chain(&device.draining).any(queued) {
+                if device.queue.contains(header) {
                     return STILLPLAYING;
                 }
-                if device.queue.len() + device.draining.len() >= BUFFERS {
+                if device.queue.len() >= BUFFERS {
                     return NOMEM;
                 }
-                device.queue.push_back(Buffer { header, data, length: length as usize, at: 0, end: 0 });
+                let (begins_loop, ends_loop) = (flags & BEGINLOOP != 0, flags & ENDLOOP != 0);
+                let buffer = Buffer {
+                    header,
+                    data,
+                    length: length as usize,
+                    begins_loop,
+                    ends_loop,
+                    loops,
+                    ..Default::default()
+                };
+                device.queue.write(buffer);
                 self.wave_flags(header, DONE, INQUEUE);
             }
         }
@@ -338,111 +331,9 @@ impl Process {
         data.truncate(size.min(data.len() as u64) as usize);
         if self.copy_out(caps, &data).is_err() { INVALPARAM } else { 0 }
     }
-
-    /// One step of a device's service thread, under the lock.
-    fn wave_step(&mut self, handle: u64) -> Step {
-        let tid = task::current_tid();
-        let mut samples = Vec::new();
-        loop {
-            let Some(device) = self.winx.waves.find(handle).filter(|d| d.tid == tid) else { return Step::Stop };
-            if device.paused {
-                return Step::Sleep(false);
-            }
-            let (format, room) = (device.format, device.stream.room().min(STEP));
-            let Some(buffer) = device.queue.front() else { break };
-            let left = (buffer.length - buffer.at) / format.block();
-            let frames = left.min(room);
-            let (from, bytes) = (buffer.data + buffer.at as u64, frames * format.block());
-            if left > 0 && frames == 0 {
-                break;
-            }
-            samples.clear();
-            // the program may have freed the buffer since it wrote it: then it is skipped
-            let readable = frames > 0 && self.accessible(from, bytes as u64, false);
-            if readable {
-                format.convert(unsafe { core::slice::from_raw_parts(from as *const u8, bytes) }, &mut samples);
-            }
-            let Some(device) = self.winx.waves.find(handle) else { return Step::Stop };
-            let taken = device.stream.push(&samples);
-            device.pushed += taken as u64;
-            let Some(buffer) = device.queue.front_mut() else { break };
-            buffer.at += taken * format.block();
-            if !readable || buffer.length - buffer.at < format.block() {
-                buffer.end = device.pushed;
-                let done = device.queue.pop_front();
-                device.draining.extend(done);
-            }
-        }
-        loop {
-            let Some(device) = self.winx.waves.find(handle) else { return Step::Stop };
-            let played = device.played();
-            let Some(buffer) = device.draining.front().filter(|b| b.end <= played) else {
-                return Step::Sleep(!device.draining.is_empty());
-            };
-            let (header, notify, instance) = (buffer.header, device.notify, device.instance);
-            device.draining.pop_front();
-            self.wave_flags(header, INQUEUE, DONE);
-            if let Some((function, args)) = self.wave_notify(notify, handle, instance, WOM_DONE, header) {
-                // the callback returns to the stub, which goes on with the device; above the return address lie
-                // the shadow space and the fifth argument (0)
-                // each return leaves the stack lower than it was: start from the first one, so that it does not run out
-                let now = self.peek64(task::gs_base() + 8);
-                let Some(device) = self.winx.waves.find(handle) else { return Step::Stop };
-                if device.top == 0 {
-                    device.top = now;
-                }
-                let top = device.top;
-                let at = top.wrapping_sub(0x38);
-                let mut frame = [0u8; 0x30];
-                frame[..8].copy_from_slice(&self.winx.waves.stub.to_le_bytes());
-                if top % 16 != 0 || self.copy_out(at, &frame).is_err() {
-                    return Step::Stop;
-                }
-                return Step::Call(function, args, at);
-            }
-        }
-    }
-
-    /// `WaveService`: the function of a device's thread. Runs without the process lock, taken around each step.
-    fn wave_service(&mut self, rsp: u64, argument: u64) -> Done {
-        let tid = task::current_tid();
-        self.own.lock();
-        // the first call names the device; the stub's `ret` after a callback loses that: then the thread finds it
-        let mut handle = self.winx.waves.of_thread(tid);
-        if handle.is_none()
-            && let Some(device) = self.winx.waves.find(argument).filter(|d| d.tid == 0)
-        {
-            device.tid = tid;
-            handle = Some(argument);
-        }
-        self.own.unlock();
-        let handle = handle.unwrap_or(0);
-        loop {
-            self.own.lock();
-            let step = self.wave_step(handle);
-            self.own.unlock();
-            match step {
-                Step::Call(function, args, at) => return Done::Enter(function, at, args),
-                Step::Sleep(true) => hda::wait(1),
-                Step::Sleep(false) => task::sleep(1),
-                Step::Stop => break,
-            }
-            if self.interrupted() {
-                break;
-            }
-        }
-        self.own.lock();
-        let done = self.end_thread(rsp, 0, Vec::new());
-        // `dispatch` takes the lock itself to end a thread that runs without it
-        self.own.unlock();
-        done
-    }
 }
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
-    if name == "WaveService" {
-        return p.wave_service(rsp, a[0]);
-    }
     if !name.starts_with("waveOut") || !hda::present() {
         return Done::Next;
     }
@@ -456,6 +347,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Some(device) => {
                 device.paused = name == "waveOutPause";
                 device.stream.set_paused(device.paused);
+                0
+            }
+            None => INVALHANDLE,
+        },
+        "waveOutBreakLoop" => match p.winx.waves.find(a[0]) {
+            Some(device) => {
+                device.queue.break_loop();
                 0
             }
             None => INVALHANDLE,

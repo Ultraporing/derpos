@@ -1,4 +1,4 @@
-//! Menu and dialog resources of a loaded module (the `.rsrc` directory of its image), and `LoadMenu`. The image is
+//! Menu, dialog and other resources of a loaded module (the `.rsrc` directory of its image), and `LoadMenu`. The image is
 //! the program's own memory; every offset is checked against the resource directory's size all the same.
 
 pub const RT_MENU: u32 = 4;
@@ -76,6 +76,11 @@ impl Directory {
 
 /// The data of a resource of `module` (0: the program); `name` is MAKEINTRESOURCE or a string.
 pub fn find(module: usize, kind: u32, name: usize) -> Option<*const u8> {
+    find_sized(module, kind as usize, name).map(|(data, _)| data)
+}
+
+/// As `find`, with the size of the data; `kind` may be a string too.
+pub fn find_sized(module: usize, kind: usize, name: usize) -> Option<(*const u8, usize)> {
     // SAFETY: a module handle is the address of its image, whose headers the loader checked
     unsafe {
         let module = if module == 0 { GetModuleHandleW(core::ptr::null()) } else { module };
@@ -94,11 +99,11 @@ pub fn find(module: usize, kind: u32, name: usize) -> Option<*const u8> {
         }
         let directory = Directory { base: image.add(rva as usize), size };
         let below = |target: u32| (target & 0x8000_0000 != 0).then_some(target & 0x7FFF_FFFF);
-        let types = directory.entry(0, Some(kind as usize)).and_then(below)?;
+        let types = directory.entry(0, Some(kind)).and_then(below)?;
         let names = directory.entry(types, Some(name)).and_then(below)?;
         let leaf = directory.entry(names, None)?;
-        let data = directory.dword(leaf)?;
-        (data < image_size).then(|| image.add(data as usize))
+        let (data, size) = (directory.dword(leaf)?, directory.dword(leaf.checked_add(4)?)?);
+        (data.checked_add(size)? <= image_size).then(|| (image.add(data as usize), size as usize))
     }
 }
 

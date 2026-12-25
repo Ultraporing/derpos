@@ -145,6 +145,8 @@ pub fn g_gui_win(r: &mut R) {
     let winpos: Vec<String> = include_str!("windows/winpos.txt").lines().map(|l| format!("expect:{l}")).collect();
     steps.extend(["type:run winstd.exe winpos", "wait:3"]);
     steps.extend(winpos.iter().map(String::as_str));
+    // a worker closes the window by SendMessage: the quit of its procedure ends the loop of the window's thread
+    steps.extend(["type:run winstd.exe sentquit", "wait:3", "expect:sentquit: main quit 3 worker quit false"]);
     // a window the user maximises, restores, resizes by its corner, drags and turns the wheel over
     steps.extend([
         "type:run winstd.exe sizes",

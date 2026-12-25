@@ -135,26 +135,38 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetDesktopWindow" => Done::Return(1),
         "DestroyWindow" => {
             let Some(id) = window_of(p, a[0]) else { return none };
-            let wndproc = crate::gui::native::with(id, |w| w.wndproc);
+            let procedure = crate::gui::native::with(id, |w| (w.wndproc, w.thread));
             crate::gui::native::close(id);
-            match wndproc {
-                Some(wndproc) => p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(1)),
-                None => none,
-            }
+            let Some((wndproc, owner)) = procedure else { return none };
+            let done = p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(1));
+            p.note_sent(&done, owner);
+            done
         }
         "PostQuitMessage" => {
-            p.winx.quit.store((a[0] as u32 as u64) + 1, Ordering::Release);
+            p.post_quit(rsp, a[0] as u32);
             none
         }
         // GetMessageW(&message, window, min, max) waits; PeekMessageW(&message, window, min, max, flags) does not
         "GetMessageW" | "PeekMessageW" => {
             let filter = window_of(p, a[1]);
+            // a window of -1 asks for the messages posted to the thread only
+            let threads_only = a[1] == u64::MAX;
+            let range = (a[2] as u32, a[3] as u32);
+            // PM_REMOVE
+            let remove = name == "GetMessageW" || p.stack_argument(rsp, 0) & 1 != 0;
+            let tid = task::current_tid();
             loop {
-                let found = crate::gui::native::next_message(p.id as u32, filter, cpu::ticks());
+                let asked = a[1] == 0 || threads_only;
+                let posted = asked.then(|| p.winx.thread_messages.get(tid, range, remove)).flatten();
+                let found = match posted.is_some() || threads_only {
+                    true => None,
+                    false => crate::gui::native::next_message(p.id as u32, filter, cpu::ticks()),
+                };
                 let (hwnd, message, wparam, lparam) = match found.as_ref() {
                     Some((id, event)) => (WND_BASE + u64::from(*id), event.message, event.wparam, event.lparam),
-                    None => match p.winx.quit.load(Ordering::Acquire) {
-                        0 => {
+                    None if let Some((message, wparam, lparam)) = posted => (0, message, wparam, lparam),
+                    None => match p.winx.thread_messages.quit(tid) {
+                        None => {
                             if name == "PeekMessageW" {
                                 return none;
                             }
@@ -165,7 +177,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                             task::wait(task::message_key(p.id as u32), 1);
                             continue;
                         }
-                        code => (0, 0x12, code - 1, 0),
+                        Some(code) => (0, 0x12, code as u64, 0),
                     },
                 };
                 let mods = found.as_ref().map_or(0, |f| f.1.mods);
@@ -205,10 +217,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
         }
         "SendMessageW" => {
-            let Some(wndproc) = window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else {
-                return none;
-            };
-            p.call_chain(rsp, &[(wndproc, a)], None)
+            let procedure = window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.wndproc, w.thread)));
+            let Some((wndproc, owner)) = procedure else { return none };
+            let done = p.call_chain(rsp, &[(wndproc, a)], None);
+            p.note_sent(&done, owner);
+            done
         }
         "PostMessageW" => {
             let Some(id) = window_of(p, a[0]) else { return none };
@@ -250,6 +263,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.store_qword(at.wrapping_add(0x48), index);
                 return Done::Enter(function & !dllcalls::CHECKED, at, args);
             }
+            p.sent_returned(at);
             Done::Unwind(if fixed != 0 { result } else { a[0] }, at.wrapping_add(size))
         }
         // DefWindowProcW(window, message, wparam, lparam)
