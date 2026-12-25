@@ -38,6 +38,23 @@ pub struct Child {
     pub top: usize, // the first row shown
 }
 
+/// The kind of a control of the system's classes (in lower case) and whether it is an automatic radio button.
+pub fn control_kind(class: &str, style: u64) -> Option<(u8, bool)> {
+    Some(match class {
+        "button" => match style & 0xF {
+            2 | 3 | 5 | 6 => (CHECKBOX, false),
+            4 => (RADIO, false),
+            9 => (RADIO, true),
+            7 => (GROUP, false),
+            _ => (BUTTON, false),
+        },
+        "static" => (STATIC, false),
+        "edit" => (EDIT, false),
+        "listbox" => (LISTBOX, false),
+        _ => return None,
+    })
+}
+
 /// Handles of controls: this plus the window id times 256 plus the index.
 pub const CHILD_BASE: u64 = 0x4000_0000;
 

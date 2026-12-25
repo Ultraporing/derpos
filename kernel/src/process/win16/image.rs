@@ -3,6 +3,7 @@
 //! and the places patched are limited, and what this loader does not know is refused.
 
 use super::api;
+use super::resources::{self, Resource};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -33,6 +34,7 @@ pub struct Image {
     pub heap: (u32, u32),
     pub stack_size: u16,
     pub heap_size: u16,
+    pub resources: Vec<Resource>,
 }
 
 /// The LDT selector of segment `number` (from 1): in the LDT, ring 3.
@@ -173,7 +175,8 @@ pub fn parse(file: &[u8]) -> Result<Image, &'static str> {
             (start.next_multiple_of(2).min(end) as u32, end as u32)
         }
     };
-    Ok(Image { segments, entry: (cs, ip), stack: (ss, top), data, heap, stack_size, heap_size })
+    let resources = resources::parse(file, ne);
+    Ok(Image { segments, entry: (cs, ip), stack: (ss, top), data, heap, stack_size, heap_size, resources })
 }
 
 /// The names of the imported modules.
