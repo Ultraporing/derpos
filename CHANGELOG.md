@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 32-bit Windows programs can have threads: `CreateThread`, waits on threads, events, mutexes and semaphores, critical sections, per thread `TlsAlloc` and `__declspec(thread)` data, and `DllMain`/TLS callbacks when threads and the process end (#235).
 - DOS programs (#237): the Sound Blaster's MIDI port plays (MPU-401 at 330h in UART mode and the DSP's MIDI output, a small General MIDI synthesizer), and a DPMI program's protected mode handlers of INT 1Ch, 23h and 24h also get these interrupts when real mode code calls them.
 - Desktop follow-ups (#69): the widgets of the explorer, Settings, Task Manager, editor and message boxes take the rat theme's colours; the explorer's and editor's buttons (also in the passphrase and alias boxes) are translated to German and as wide as their text; the places mark every mounted volume, not only the one shown, and a click on one mounted read-write in the background no longer mounts it again read-only. Explorer and editor windows cannot be dragged narrower than their buttons.
 - Windows programs: sound (#236). `PlaySound`/`sndPlaySound` (WAV file, memory, `WAVE` resource; in the background and looped), loops of `waveOut` buffers with `waveOutBreakLoop`, `CALLBACK_THREAD` and `PostThreadMessage`.

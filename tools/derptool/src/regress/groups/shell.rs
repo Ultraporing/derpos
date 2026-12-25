@@ -102,6 +102,8 @@ pub const STICK: Group = Group {
         "32 bit Windows program with a DLL: exports, DllMain, thread local storage, GetProcAddress",
         "32 bit program: mmap follows address hints",
         "32 bit Windows program whose DllMain fails does not start",
+        "32 bit Windows program with threads: waits, critical sections, thread local storage, DllMain",
+        "32 bit Windows program whose thread faults ends as a whole, the system goes on",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

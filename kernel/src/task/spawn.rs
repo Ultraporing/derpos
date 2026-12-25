@@ -133,11 +133,19 @@ pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, pr
     start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2]), None)
 }
 
-/// The first thread of a 32 bit Windows program: FS names the slot that holds `tls` (its environment block, which
-/// the kernel reaches at `teb`).
-pub fn spawn_win32(frame: Frame, root: u64, compat_root: u64, process: usize, tls: u64, teb: u64) -> (Handle, u32) {
+/// A thread of a 32 bit Windows program: FS names the slot that holds `tls` (its environment block, which
+/// the kernel reaches at `teb`). `clear_tid` is the thread's handle, 0 for the first one.
+pub fn spawn_win32(
+    frame: Frame,
+    root: u64,
+    compat_root: u64,
+    process: usize,
+    tls: u64,
+    teb: u64,
+    clear_tid: u64,
+) -> (Handle, u32) {
     let fs = cpu::TLS_ENTRY as u16 * 8 + 3;
-    start_user(frame, root, compat_root, process, 0, 0, teb, (tls, [fs, 0]), None)
+    start_user(frame, root, compat_root, process, 0, clear_tid, teb, (tls, [fs, 0]), None)
 }
 
 /// The thread of a 16 bit Windows program: `ldt` holds its segments, `data` what DS and ES start with.

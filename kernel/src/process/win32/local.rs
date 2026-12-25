@@ -1,11 +1,10 @@
 //! The functions whose 32 bit form differs from the 64 bit one (other structures, pointers written to memory), or
-//! that a program with one thread only needs an answer from.
+//! that only need an answer.
 
 use super::*;
 
-/// sizeof(STARTUPINFOW) and sizeof(CRITICAL_SECTION) of a 32 bit program
+/// sizeof(STARTUPINFOW) of a 32 bit program
 const STARTUP_INFO: usize = 68;
-const CRITICAL_SECTION: usize = 24;
 /// The `TlsAlloc` slots in the thread environment block, and what there is of them.
 const TLS_SLOTS: u64 = 0xE10;
 const TLS_COUNT: u64 = 64;
@@ -27,7 +26,7 @@ fn clear(p: &mut Process, address: u64, length: usize) -> bool {
 fn slots(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> {
     let taken = p.win32.as_ref()?.tls_taken;
     let index = args[0];
-    let slot = BASE + TEB + TLS_SLOTS + index.min(TLS_COUNT - 1) * 4;
+    let slot = task::gs_base() + TLS_SLOTS + index.min(TLS_COUNT - 1) * 4;
     let known = index < TLS_COUNT && taken & 1 << index.min(63) != 0;
     Some(match name {
         "TlsAlloc" => {
@@ -37,7 +36,11 @@ fn slots(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> {
                 return Some(NO_SLOT);
             }
             p.win32.as_mut()?.tls_taken |= 1 << free;
-            p.store_dword(BASE + TEB + TLS_SLOTS + free * 4, 0);
+            // the slot starts empty in every thread
+            let blocks: Vec<u64> = p.win32.as_ref()?.threads.iter().map(|t| t.teb).chain([BASE + TEB]).collect();
+            for teb in blocks {
+                p.store_dword(teb + TLS_SLOTS + free * 4, 0);
+            }
             free
         }
         "TlsFree" | "TlsGetValue" | "TlsSetValue" if !known => {
@@ -62,7 +65,8 @@ fn slots(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> {
 
 /// The answer to `name`, or None for a function of the 64 bit layer. `args` hold the kernel's addresses already.
 pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Result<u64, i32>> {
-    if let Some(answer) = modules::call(p, name, args).or_else(|| slots(p, name, args)) {
+    let answered = modules::call(p, name, args).or_else(|| slots(p, name, args));
+    if let Some(answer) = answered.or_else(|| threads::call(p, name, args)) {
         return Some(Ok(answer));
     }
     Some(Ok(match name {
@@ -72,26 +76,18 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Resul
             }
             0
         }
-        // one thread: nothing to lock
-        "InitializeCriticalSection" => {
-            clear(p, args[0], CRITICAL_SECTION);
-            0
-        }
-        "InitializeCriticalSectionEx" | "InitializeCriticalSectionAndSpinCount" => {
-            clear(p, args[0], CRITICAL_SECTION);
-            1
-        }
-        "TryEnterCriticalSection" => 1,
-        "EnterCriticalSection" | "LeaveCriticalSection" | "DeleteCriticalSection" => 0,
         "InitializeSListHead" => {
             p.store_qword(args[0], 0);
             0
         }
         // the first entry, the list is empty afterwards
         "InterlockedFlushSList" => {
-            let first = p.peek32(args[0]);
-            p.store_qword(args[0], 0);
-            first as u64
+            if args[0] % 8 != 0 || !p.accessible(args[0], 8, true) {
+                return Some(Ok(0));
+            }
+            // SAFETY: aligned, writable memory of the program, checked; its threads push with atomic instructions
+            let header = unsafe { &*(args[0] as *const AtomicU64) };
+            header.swap(0, Ordering::AcqRel) & u32::MAX as u64
         }
         // no handler is kept: an exception ends the program
         "SetUnhandledExceptionFilter" | "UnhandledExceptionFilter" | "IsDebuggerPresent" => 0,

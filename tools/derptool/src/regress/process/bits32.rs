@@ -51,6 +51,9 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32dll.exe",
         "run z32no.exe",
         "run xlibc.elf maps",
+        "run z32thr.exe",
+        "run z32thf.exe",
+        "run z32thr.exe",
     ]
 }
 
@@ -188,6 +191,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "c32: file 10 line 123",
         "c32: gone 1",
         "c32: atexit ran",
+        "c32: threads ok",
         "exit code 7",
     ];
     r.check(
@@ -209,5 +213,22 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "32 bit Windows program whose DllMain fails does not start",
         !o[44].contains("NOT STOPPED") && o[44].contains("exit code -1073741502"),
+    );
+    let threads = [
+        "threads, waits and critical section ok",
+        "suspended thread and ExitThread ok",
+        "DllMain and TLS callbacks of threads ok",
+        "DisableThreadLibraryCalls ok",
+        "bad waits refused",
+        "process detach ok",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program with threads: waits, critical sections, thread local storage, DllMain",
+        threads.iter().all(|w| o[46].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program whose thread faults ends as a whole, the system goes on",
+        o[47].contains("CPU exception 14") && threads.iter().all(|w| o[48].contains(w)),
     );
 }

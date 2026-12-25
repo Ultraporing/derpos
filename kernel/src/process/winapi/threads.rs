@@ -154,7 +154,7 @@ const BLOCK_SIZE: u64 = 0x2000;
 
 /// The bytes of stack a thread can use. A size without STACK_SIZE_PARAM_IS_A_RESERVATION (0x10000) is a commit size,
 /// as on Windows: the reserve stays 1 MiB unless the size is larger. The guard comes on top.
-fn stack_reserve(size: u64, flags: u64) -> u64 {
+pub(in crate::process) fn stack_reserve(size: u64, flags: u64) -> u64 {
     const DEFAULT: u64 = 1 << 20;
     const MAXIMUM: u64 = 64 << 20;
     let size = size.min(MAXIMUM);

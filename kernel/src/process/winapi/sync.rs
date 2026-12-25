@@ -265,7 +265,7 @@ impl Process {
     }
 
     /// The wait functions: for one of the handles, or for all of them.
-    pub(super) fn wait_for(&mut self, handles: &[u64], all: bool, milliseconds: u64) -> u64 {
+    pub(in crate::process) fn wait_for(&mut self, handles: &[u64], all: bool, milliseconds: u64) -> u64 {
         self.wait_objects(handles, all, milliseconds, false)
     }
 

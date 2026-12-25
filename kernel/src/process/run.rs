@@ -77,7 +77,7 @@ pub(super) fn run_with(
         (Some(s), _) => task::spawn_user16(s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data),
         (None, Some(s)) => {
             let frame = Frame::user32(s.entry, s.stack);
-            task::spawn_win32(frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb)
+            task::spawn_win32(frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb, 0)
         }
         (None, None) => match process.compat_root {
             0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),

@@ -8,7 +8,7 @@ use sync::{
 
 impl Process {
     /// The handle of a thread object for a new thread; `suspended` threads wait in `ThreadGate` for `ResumeThread`.
-    pub(super) fn new_thread_object(&mut self, function: u64, suspended: bool) -> u64 {
+    pub(in crate::process) fn new_thread_object(&mut self, function: u64, suspended: bool) -> u64 {
         let handle = self.new_object(THREAD, 1, suspended as u32);
         if handle != 0 {
             unsafe { ((handle + FUNCTION) as *mut u64).write_volatile(function) }
@@ -36,9 +36,23 @@ impl Process {
         (self.object_kind(handle) == Some(THREAD)).then_some(handle)
     }
 
+    /// Where a thread that was created suspended waits for `ResumeThread`. Its handle, or None if it is to end.
+    pub(in crate::process) fn wait_resumed(&mut self) -> Option<u64> {
+        let handle = self.thread_handle(task::clear_tid())?;
+        loop {
+            let suspended = self.word(handle, COUNT).load(Ordering::Acquire);
+            if suspended == 0 {
+                return Some(handle);
+            }
+            if self.futex_wait_until(handle + COUNT, suspended as u64, None) == EINTR || self.interrupted() {
+                return None;
+            }
+        }
+    }
+
     /// The calling thread ends with `code`: it is remembered for `GetExitCodeThread`, and the mutexes it still holds
     /// are abandoned. The state word itself is cleared (and waiters woken) by `thread_exit`.
-    pub(super) fn thread_ends(&mut self, code: u32) {
+    pub(in crate::process) fn thread_ends(&mut self, code: u32) {
         self.drop_apcs();
         // its thread local storage array gets no more modules
         let array = self.peek64(task::gs_base() + 0x58);
@@ -141,16 +155,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         // a suspended thread starts here and goes on to its function when it was resumed
         "ThreadGate" => {
-            let Some(handle) = p.thread_handle(task::clear_tid()) else { return Done::ThreadExit(0) };
-            loop {
-                let suspended = p.word(handle, COUNT).load(Ordering::Acquire);
-                if suspended == 0 {
-                    break;
-                }
-                if p.futex_wait_until(handle + COUNT, suspended as u64, None) == EINTR || p.interrupted() {
-                    return Done::ThreadExit(0);
-                }
-            }
+            let Some(handle) = p.wait_resumed() else { return Done::ThreadExit(0) };
             let function = unsafe { ((handle + FUNCTION) as *const u64).read_volatile() };
             Done::Enter(function, rsp, [a[0], 0, 0, 0])
         }
