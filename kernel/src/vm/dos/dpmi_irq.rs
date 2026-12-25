@@ -111,20 +111,29 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    /// Does a DPMI program have a handler for the real mode software interrupt `vector`, one that is passed up?
-    pub(super) fn passes_up(&self, vector: u8) -> bool {
-        self.dpmi.active && PASSED_UP.contains(&(vector as usize)) && self.pm_handler(vector as usize).is_some()
+    /// Which of the passed up interrupts a real mode call of the program is for: the one it simulates (0300), or the
+    /// one whose real mode vector (the current one or the host's stub) it calls as a procedure (0301, 0302). Such a
+    /// call is how a protected mode handler reaches the old handler, so it must not come back to that handler.
+    pub(super) fn passed_up_call(&mut self, simulated: Option<usize>, target: (u16, u16)) -> Option<usize> {
+        if let Some(vector) = simulated {
+            return PASSED_UP.contains(&vector).then_some(vector);
+        }
+        PASSED_UP.into_iter().find(|&v| {
+            let (ip, cs) = self.vector(v);
+            target == (cs, ip) || target == (BIOS, v as u16 * 4)
+        })
     }
 
     /// Real mode code reached the host's stub of INT 1Ch, 23h or 24h: the program's protected mode handler gets the
     /// general registers and gives its own back; the stub's IRET then returns to the caller with its flags. Nothing
-    /// happens if the code runs on behalf of this vector already (a handler that passed it on).
+    /// happens if the code runs on behalf of this vector already (a handler that passed it on or calls the old one).
     pub(super) fn pass_up(&mut self, vector: usize) {
-        if self.rm_call || self.machine.protected() || !self.passes_up(vector as u8) {
+        if self.rm_call || !self.dpmi.active || self.machine.protected() {
             return;
         }
         let busy = self.dpmi.frames.iter().any(|f| match f {
             Frame::PassedUp { vector: v, .. } | Frame::Reflected { vector: v, .. } => *v == vector,
+            Frame::Call { calls, .. } => *calls == Some(vector),
             _ => false,
         });
         if let (false, Some(handler)) = (busy, self.pm_handler(vector)) {

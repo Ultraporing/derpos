@@ -82,8 +82,7 @@ impl<H: Host> Dos<H> {
                 let switches = match vector {
                     0x20 | 0x27 => true,
                     0x21 => matches!(regs.word(28) >> 8, 0x00 | 0x4B | 0x4C),
-                    // the program's own protected mode handler serves these
-                    _ => self.passes_up(vector),
+                    _ => false,
                 };
                 if cs == BIOS && ip == vector as u16 * 4 && !switches {
                     return self.serve_real(vector, regs, sel, offset);
@@ -111,7 +110,12 @@ impl<H: Host> Dos<H> {
             return self.fail31(NO_STACK);
         }
         let program = self.state();
-        let frame = Frame::Call { program, structure: (sel, offset) };
+        let simulated = match kind {
+            RealCall::Interrupt(vector) => Some(vector as usize),
+            _ => None,
+        };
+        let calls = self.passed_up_call(simulated, target);
+        let frame = Frame::Call { program, structure: (sel, offset), calls };
         if !self.enter_real(frame, target, Some(&regs), at, &stack, Self::call_flags(flags, handler)) {
             self.fail31(NO_STACK);
         }

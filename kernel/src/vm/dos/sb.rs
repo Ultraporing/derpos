@@ -7,6 +7,7 @@
 //! audio stream (or, without a sound card, the clock) asks for them, so the interrupts at the end of every block
 //! come in real time.
 
+use super::midi_synth::Port;
 use super::sb_adpcm::{Adpcm, Packing};
 use super::{Dos, Host};
 use crate::cpu;
@@ -245,6 +246,7 @@ impl<H: Host> Dos<H> {
                     if self.sb.midi_uart {
                         self.midi.synth.silence(); // the reset ends the UART mode and its notes
                     }
+                    self.midi.synth.restart(Port::Dsp);
                     self.sb = Sb { speaker, mixer, listening, microphone, heard, ..Sb::default() };
                     self.sb.output.push_back(0xAA);
                 }
@@ -254,7 +256,7 @@ impl<H: Host> Dos<H> {
             p if p == BASE + 0x5 => self.sb.mixer_write(value),
             p if p == BASE + 0xC => {
                 if self.sb.midi_uart {
-                    self.midi.synth.receive(value);
+                    self.midi.synth.receive(Port::Dsp, value);
                 } else if let Some((command, mut data, got)) = self.sb.pending.take() {
                     data[got] = value;
                     if got + 1 == Sb::arguments(command) {
@@ -268,7 +270,7 @@ impl<H: Host> Dos<H> {
                     self.sb.pending = Some((value, [0; 3], 0));
                 }
                 for byte in core::mem::take(&mut self.sb.midi_out) {
-                    self.midi.synth.receive(byte);
+                    self.midi.synth.receive(Port::Dsp, byte);
                 }
             }
             _ => return false,

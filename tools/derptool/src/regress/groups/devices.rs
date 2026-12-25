@@ -161,6 +161,7 @@ pub const DOS_SOUND: Group = Group {
         "DOS: the Sound Blaster records from the microphone with `dos -m`",
         "DOS: without `dos -m` the Sound Blaster records silence and opens no microphone",
         "DOS: the MIDI port plays notes through the MPU-401 and the DSP (N Hz, N s)",
+        "DOS: MIDI controllers: pedal, all notes off, reset, and each port its own messages (N Hz, N s)",
     ],
     run: g_dos_sound,
 };

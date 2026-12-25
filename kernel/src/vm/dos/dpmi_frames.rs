@@ -41,7 +41,8 @@ pub(super) struct State {
 
 pub(super) enum Frame {
     /// The program called real mode code; the results go into its call structure (selector, offset).
-    Call { program: State, structure: (u16, u32) },
+    /// `calls` names the passed up interrupt whose real mode vector the program calls this way.
+    Call { program: State, structure: (u16, u32), calls: Option<usize> },
     /// An interrupt of protected mode is served by a real mode handler; a software interrupt returns its registers.
     Reflected { program: State, software: bool, vector: usize },
     /// A real mode callback runs: how it goes on is in the call structure the handler gives back.
@@ -244,7 +245,7 @@ impl<H: Host> Dos<H> {
     /// Real mode code that the host called has returned: back to the program.
     pub(super) fn real_return(&mut self) {
         match self.dpmi.frames.pop() {
-            Some(Frame::Call { program, structure: (sel, offset) }) => {
+            Some(Frame::Call { program, structure: (sel, offset), .. }) => {
                 let flags = self.machine.eflags() as u16;
                 let Some(mut regs) = self.call_regs(sel, offset) else {
                     return self.fail_exit("DPMI: the real mode call structure is gone");

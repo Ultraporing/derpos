@@ -2,7 +2,7 @@
 //! in UART mode. What arrives is played by `midi_synth.rs`; so is what the DSP sends (commands 34h-38h, `sb.rs`).
 //! Nothing is received from outside, and the MPU's sequencer of intelligent mode is not there.
 
-use super::midi_synth::Synth;
+use super::midi_synth::{Port, Synth};
 
 const DATA: u16 = 0x330;
 const COMMAND: u16 = 0x331;
@@ -31,13 +31,14 @@ impl Midi {
 
     pub fn port_out(&mut self, port: u16, value: u8) -> bool {
         match port {
-            DATA if self.uart => self.synth.receive(value),
+            DATA if self.uart => self.synth.receive(Port::Mpu, value),
             DATA => {} // data of an intelligent mode command: there is none
             // the UART mode knows the reset only, and does not acknowledge it
             COMMAND if self.uart => {
                 if value == RESET {
                     self.uart = false;
                     self.synth.silence();
+                    self.synth.restart(Port::Mpu);
                 }
             }
             COMMAND => {

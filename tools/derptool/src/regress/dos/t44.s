@@ -61,12 +61,21 @@ start:
   jne fail
   cmpw $1, n1c
   jne fail
-  # 6: so does INT 31h 0300
+  # 6: the old handler called by INT 31h 0300 or as a procedure (0302 at the vector) does not come back to this one
   incb step
   movw $0x001C, %bx
   REAL 0x0300, regs
   jc fail
-  cmpw $2, n1c
+  movw $0x0200, %ax
+  movb $0x1C, %bl
+  int $0x31
+  movw %dx, regs + 42
+  movw %cx, regs + 44
+  REAL 0x0302, regs
+  jc fail
+  movw realseg, %ax
+  movw %ax, regs + 44
+  cmpw $1, n1c
   jne fail
   # 7: a real mode hook in front, and a handler that passes on to the vector it found: each runs once per call
   incb step

@@ -68,13 +68,26 @@ struct Channel {
 
 const CHANNEL: Channel = Channel { program: 0, volume: 100, expression: 127, pan: 64, sustain: false, bend: 0 };
 
-pub struct Synth {
-    voices: [Voice; VOICES],
-    channels: [Channel; 16],
-    /// The running status and the data bytes of the message so far.
+/// Where MIDI bytes come from.
+#[derive(Clone, Copy)]
+pub enum Port {
+    Mpu,
+    Dsp,
+}
+
+/// The running status and the data bytes of the message so far.
+#[derive(Clone, Copy, Default)]
+struct Stream {
     status: u8,
     data: [u8; 2],
     got: usize,
+}
+
+pub struct Synth {
+    voices: [Voice; VOICES],
+    channels: [Channel; 16],
+    /// One parser for each way in (`Port`): their bytes may interleave.
+    streams: [Stream; 2],
     noise: u32,
     age: u32,
     /// A note was struck since the start (the host stream must run).
@@ -86,9 +99,7 @@ impl Default for Synth {
         Synth {
             voices: [Voice::default(); VOICES],
             channels: [CHANNEL; 16],
-            status: 0,
-            data: [0; 2],
-            got: 0,
+            streams: [Stream::default(); 2],
             noise: 1,
             age: 0,
             keyed: false,
@@ -123,25 +134,32 @@ fn instrument(program: u8) -> (Wave, u32, u32) {
 }
 
 impl Synth {
-    /// One byte of the MIDI stream.
-    pub fn receive(&mut self, byte: u8) {
+    /// One byte of the MIDI stream of `port`.
+    pub fn receive(&mut self, port: Port, byte: u8) {
+        let s = &mut self.streams[port as usize];
         match byte {
-            0xF8..=0xFF => {}               // real time messages come in between and change nothing
-            0xF0..=0xF7 => self.status = 0, // system messages: their data is skipped
+            0xF8..=0xFF => {}            // real time messages come in between and change nothing
+            0xF0..=0xF7 => s.status = 0, // system messages: their data is skipped
             0x80..=0xEF => {
-                self.status = byte;
-                self.got = 0;
+                s.status = byte;
+                s.got = 0;
             }
-            _ if self.status == 0 => {}
+            _ if s.status == 0 => {}
             _ => {
-                self.data[self.got] = byte;
-                self.got += 1;
-                if self.got == if matches!(self.status >> 4, 0xC | 0xD) { 1 } else { 2 } {
-                    self.got = 0;
-                    self.message(self.status >> 4, self.status & 15, self.data[0], self.data[1]);
+                s.data[s.got] = byte;
+                s.got += 1;
+                if s.got == if matches!(s.status >> 4, 0xC | 0xD) { 1 } else { 2 } {
+                    s.got = 0;
+                    let Stream { status, data, .. } = *s;
+                    self.message(status >> 4, status & 15, data[0], data[1]);
                 }
             }
         }
+    }
+
+    /// A port starts over: a message that is half there is forgotten.
+    pub fn restart(&mut self, port: Port) {
+        self.streams[port as usize] = Stream::default();
     }
 
     fn message(&mut self, kind: u8, channel: u8, first: u8, second: u8) {
@@ -176,12 +194,28 @@ impl Synth {
                 }
             }
             120 => self.voices.iter_mut().filter(|v| v.channel == channel).for_each(|v| v.on = false),
-            121 => (c.expression, c.bend, c.sustain) = (127, 0, false),
+            121 => self.reset_controllers(channel),
+            // all notes off: as if every key went up, so the pedal still holds them
             123 => {
-                c.sustain = false;
-                self.release(channel, |_| true);
+                let sustain = c.sustain;
+                for v in self.voices.iter_mut().filter(|v| v.on && v.channel == channel) {
+                    v.key_down = false;
+                    v.held &= sustain;
+                }
             }
             _ => {}
+        }
+    }
+
+    /// Expression full, pitch bend centred (sounding notes too) and the pedal up.
+    fn reset_controllers(&mut self, channel: u8) {
+        let c = &mut self.channels[channel as usize];
+        (c.expression, c.bend, c.sustain) = (127, 0, false);
+        self.release(channel, |v| !v.key_down);
+        if channel as usize != DRUMS {
+            for v in self.voices.iter_mut().filter(|v| v.on && v.channel == channel) {
+                v.step = step_of(v.note, 0);
+            }
         }
     }
 
@@ -239,7 +273,6 @@ impl Synth {
     pub fn silence(&mut self) {
         self.voices.iter_mut().for_each(|v| v.on = false);
         self.channels = [CHANNEL; 16];
-        self.status = 0;
     }
 
     /// Adds the voices to the stereo `frames`, scaled by `gain` (per side, 1024 is full).
