@@ -108,7 +108,12 @@ impl Browser {
         if up.contains(x, y) {
             self.up(files);
         } else if unmount.contains(x, y) && self.mounted {
-            self.eject(files);
+            if self.on_system_volume() {
+                self.status = String::from("the system runs from it");
+                super::trace::line("gui: explorer unmount refused: system volume");
+            } else {
+                self.eject(files);
+            }
         } else if browser_list(area).contains(x, y) {
             let n = self.scroll + ((y - browser_list(area).y) / ROW) as usize;
             // the first click selects, a click on the selected row opens it when the

@@ -2,12 +2,14 @@
 //! always in the bar; on a volume mounted read-only the status line says so and Remount offers write access
 //! (after a second press, never silently). Closing with unsaved changes asks first.
 
-use super::draw::{BLACK, Canvas, Rect, WHITE};
+use super::draw::{BLACK, Canvas, Rect, WHITE, button_row, button_width};
 use super::explorer::{BAR, ROW, list_area, remount_writable, visible_rows};
+use super::theme;
 use super::trace;
 use super::widgets::{BAR_WIDTH, Scrollbar, View};
 use crate::files::Files;
 use crate::highlight::{Lang::Plain, color_on_light};
+use crate::i18n::{T, tr};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -168,25 +170,22 @@ impl Viewer {
         self.scroll = self.view(area).wheel(steps);
     }
 
-    fn save_button(area: Rect) -> Rect {
-        Rect::new(area.x + 4, area.y + 3, 48, 20)
-    }
-
-    fn save_as_button(area: Rect) -> Rect {
-        Rect::new(area.x + 56, area.y + 3, 72, 20)
-    }
-
-    fn remount_button(area: Rect) -> Rect {
-        Rect::new(area.x + 132, area.y + 3, 80, 20)
+    /// Save, Save As and, on a read-only volume, Remount: as wide as their texts need.
+    fn bar_buttons(area: Rect) -> [Rect; 3] {
+        let widths = [
+            button_width(48, &[tr(T::Save)]),
+            button_width(72, &[tr(T::SaveAs)]),
+            button_width(80, &[tr(T::Remount), tr(T::Sure)]),
+        ];
+        button_row(area.x + 4, area.y + 3, widths)
     }
 
     /// The three buttons of the question about unsaved changes: Save, Discard, Cancel.
     fn question(area: Rect) -> [Rect; 3] {
-        [
-            Rect::new(area.x + 144, area.y + 3, 48, 20),
-            Rect::new(area.x + 196, area.y + 3, 72, 20),
-            Rect::new(area.x + 272, area.y + 3, 64, 20),
-        ]
+        let start = button_width(144, &[tr(T::Unsaved)]);
+        let widths =
+            [button_width(48, &[tr(T::Save)]), button_width(72, &[tr(T::Discard)]), button_width(64, &[tr(T::Cancel)])];
+        button_row(area.x + start, area.y + 3, widths)
     }
 
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) {
@@ -201,12 +200,12 @@ impl Viewer {
             } else if cancel.contains(x, y) {
                 self.closing = false;
             }
-        } else if Self::save_button(area).contains(x, y) {
+        } else if Self::bar_buttons(area)[0].contains(x, y) {
             self.prompt = None;
             self.save(files);
-        } else if Self::save_as_button(area).contains(x, y) {
+        } else if Self::bar_buttons(area)[1].contains(x, y) {
             self.ask_name();
-        } else if !self.writable && Self::remount_button(area).contains(x, y) {
+        } else if !self.writable && Self::bar_buttons(area)[2].contains(x, y) {
             self.remount(files);
         } else if list_area(area).contains(x, y) {
             let list = list_area(area);
@@ -424,31 +423,34 @@ impl Viewer {
 
     pub fn draw(&self, canvas: &mut Canvas, area: Rect, focus: bool, pointer: (i32, i32)) {
         canvas.fill(area, WHITE);
-        canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
-        let mut left = area.x + 4;
+        canvas.fill(Rect::new(area.x, area.y, area.w, BAR), theme::palette().panel);
+        let mut left;
         if self.closing {
             let [save, discard, cancel] = Self::question(area);
-            canvas.label(area.x + 4, area.y + 5, "Unsaved changes:", 16, BLACK);
-            canvas.button(save, "Save", 0xF0D890);
-            canvas.button(discard, "Discard", 0xF0B0B0);
-            canvas.button(cancel, "Cancel", 0xF0F0F0);
+            canvas.label(area.x + 4, area.y + 5, tr(T::Unsaved), (save.x - area.x - 8) / 8, BLACK);
+            canvas.button(save, tr(T::Save), 0xF0D890);
+            canvas.button(discard, tr(T::Discard), 0xF0B0B0);
+            canvas.button(cancel, tr(T::Cancel), theme::palette().button);
             left = cancel.x + cancel.w + 8;
         } else {
             let can = self.editable && self.writable;
             let save = if self.modified && can {
                 0xF0D890
             } else if can {
-                0xE0E0E0
+                theme::palette().face
             } else {
                 0xD4D4D4
             };
-            canvas.button(Self::save_button(area), "Save", save);
-            canvas.button(Self::save_as_button(area), "Save As", if can { 0xE0E0E0 } else { 0xD4D4D4 });
-            left += 128;
+            canvas.button(Self::bar_buttons(area)[0], tr(T::Save), save);
+            let save_as = Self::bar_buttons(area)[1];
+            canvas.button(save_as, tr(T::SaveAs), if can { theme::palette().face } else { 0xD4D4D4 });
+            left = save_as.x + save_as.w + 4;
             if !self.writable {
-                let label = if self.armed { "Sure?" } else { "Remount" };
-                canvas.button(Self::remount_button(area), label, if self.armed { 0xF0B0B0 } else { 0xF0F0F0 });
-                left += 84;
+                let label = tr(if self.armed { T::Sure } else { T::Remount });
+                let remount = Self::bar_buttons(area)[2];
+                let face = if self.armed { 0xF0B0B0 } else { theme::palette().button };
+                canvas.button(remount, label, face);
+                left = remount.x + remount.w + 4;
             }
         }
         let position = if let Some(typed) = &self.prompt {

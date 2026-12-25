@@ -142,7 +142,8 @@ console cannot be mounted on another). A volume that is missing or refused is re
   wipe and closing a mux pane.
 - A disc that is changed or taken out under the current volume unmounts it (nothing written) and also writes back
   and unmounts the volumes held in the background: a command halfway through must not go on on another volume.
-- The explorer shows the current volume; clicking a place that is held switches to it, Eject unmounts only the
+- The explorer shows the current volume and marks every mounted one in the places (a green stripe); clicking a place
+  that is held switches to it (a read-write one stays read-write), Eject unmounts only the
   shown volume.
 - Rule kept for safety: while anything is mounted, one volume is current. Commands that write the boot partition
   themselves (`settings save`, `user`, `drivers update`, saving an alias) still see "a volume is mounted" and refuse,
@@ -188,7 +189,7 @@ The partition the system was started from (the EFI system partition with the ker
 read-write (`mount DBoot -w`, or the explorer's "Remount read-write..."), and files can be created, edited and
 removed. Two things differ:
 
-- **No eject.** The explorer shows no Eject button for it, and `eject` refuses its drive. Unmounting (`umount`)
+- **No eject.** The explorer shows no Eject button for it and its toolbar Unmount is greyed, and `eject` refuses its drive. Unmounting (`umount`)
   still works; saving settings needs it.
 - **Boot files need a second word.** These changes are refused unless the shell command has `-f`, and the explorer
   asks "Yes, change the boot file ..." first:

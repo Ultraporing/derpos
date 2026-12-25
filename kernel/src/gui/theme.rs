@@ -31,6 +31,16 @@ pub struct Palette {
     pub menu_foot: u32,
     /// The inside of the mouse pointer (its outline stays black).
     pub pointer: u32,
+    /// The programs' own widgets: toolbars and headers, their push buttons, the explorer's places (under the
+    /// pointer, and a system's row), the chosen and every second row of a list. Text on `title_active` is
+    /// `title_text`; widgets use `face`, `face_hover` and `face_on`, dialogs `window`.
+    pub panel: u32,
+    pub button: u32,
+    pub side: u32,
+    pub side_hover: u32,
+    pub side_system: u32,
+    pub row_chosen: u32,
+    pub row_alt: u32,
 }
 
 const CLASSIC: Palette = Palette {
@@ -53,6 +63,13 @@ const CLASSIC: Palette = Palette {
     menu_hover: 0x6080B8,
     menu_foot: 0xD0D0D0,
     pointer: 0xFFFFFF,
+    panel: 0xD8D8D8,
+    button: 0xF0F0F0,
+    side: 0xE6E9EE,
+    side_hover: 0xCCDDF4,
+    side_system: 0xDDE6F0,
+    row_chosen: 0xB8D0F0,
+    row_alt: 0xEEF2F8,
 };
 
 /// Fur greys and browns, the pink of ears, nose and tail.
@@ -76,6 +93,13 @@ const RAT: Palette = Palette {
     menu_hover: 0xC8848E,
     menu_foot: 0xD8CCC0,
     pointer: 0xF8E0E4,
+    panel: 0xD8CCC0,
+    button: 0xEFE6DE,
+    side: 0xE8DED4,
+    side_hover: 0xF0D8DC,
+    side_system: 0xE0D2C8,
+    row_chosen: 0xF0C8CE,
+    row_alt: 0xF6F0EA,
 };
 
 const PALETTES: [&Palette; 2] = [&CLASSIC, &RAT];

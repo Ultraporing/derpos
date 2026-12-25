@@ -11,7 +11,8 @@ mod unlock;
 
 pub(super) use mounts::remount_writable;
 
-use super::draw::{BLACK, Canvas, Rect, WHITE};
+use super::draw::{BLACK, Canvas, Rect, WHITE, button_row, button_width};
+use super::theme;
 use super::trace;
 use super::viewer::Viewer;
 use super::widgets::{BAR_WIDTH, Scrollbar};
@@ -30,8 +31,8 @@ const BROWSER_BAR: i32 = 50; // the file browser has a second row of buttons
 
 /// Buttons in the bar above the list: Up and Unmount (the list scrolls with its scroll bar).
 pub(super) fn buttons(area: Rect) -> [Rect; 2] {
-    let y = area.y + 3;
-    [Rect::new(area.x + 4, y, 40, 20), Rect::new(area.x + 48, y, 72, 20)]
+    let widths = [button_width(40, &[tr(T::Up)]), button_width(72, &[tr(T::Unmount)])];
+    button_row(area.x + 4, area.y + 3, widths)
 }
 
 pub(super) fn list_area(area: Rect) -> Rect {
@@ -52,16 +53,16 @@ fn main_area(area: Rect) -> Rect {
     Rect::new(area.x + SIDEBAR, area.y, area.w - SIDEBAR, area.h)
 }
 
-/// New, Delete, Copy, Paste, Rename.
+/// New, Delete, Copy, Paste, Rename: as wide as their texts in the current language need.
 fn actions(area: Rect) -> [Rect; 5] {
-    let y = area.y + 27;
-    [
-        Rect::new(area.x + 4, y, 56, 20),
-        Rect::new(area.x + 64, y, 64, 20),
-        Rect::new(area.x + 132, y, 48, 20),
-        Rect::new(area.x + 184, y, 56, 20),
-        Rect::new(area.x + 244, y, 64, 20),
-    ]
+    let widths = [
+        button_width(56, &[tr(T::New)]),
+        button_width(64, &[tr(T::Delete), tr(T::Sure)]),
+        button_width(48, &[tr(T::Copy)]),
+        button_width(56, &[tr(T::Paste)]),
+        button_width(64, &[tr(T::Rename)]),
+    ];
+    button_row(area.x + 4, area.y + 27, widths)
 }
 
 pub struct Browser {
@@ -70,6 +71,7 @@ pub struct Browser {
     writable: bool,        // the volume of the folder shown takes writes
     volume_writable: bool, // the current volume does (the places)
     mounted_name: Option<String>,
+    mounted_all: Vec<(String, bool, bool)>, // every mounted volume: id, writable, current
     entries: Vec<DirEntry>,
     places: Places,
     pub notice: Option<(String, String)>, // a message box the desktop shows: title, text
@@ -110,6 +112,7 @@ impl Browser {
             writable: false,
             volume_writable: false,
             mounted_name: None,
+            mounted_all: Vec::new(),
             entries: Vec::new(),
             places: Places::new(),
             notice: None,
@@ -147,6 +150,17 @@ impl Browser {
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
         self.volume_writable = volume.as_ref().is_some_and(|v| v.1);
         self.mounted_name = volume.map(|v| v.0);
+        let all = files.mounted_list();
+        if trace::on() && all != self.mounted_all {
+            let shown: Vec<String> = all
+                .iter()
+                .map(|(id, rw, current)| {
+                    format!("{id}={}{}", if *rw { "rw" } else { "ro" }, if *current { "*" } else { "" })
+                })
+                .collect();
+            trace::line(&format!("gui: places mounted {}", shown.join(", ")));
+        }
+        self.mounted_all = all;
         self.entries.clear();
         if !self.mounted {
             self.path = String::from("/");
@@ -175,6 +189,12 @@ impl Browser {
         // the folder may be on another volume than the current one (a mount point)
         self.writable = self.mounted && files.volume_at(&self.path).is_some_and(|(_, writable)| writable);
         self.scroll = self.scroll.min(self.rows().saturating_sub(1));
+    }
+
+    /// The volume shown is the one the system lives on: the explorer neither ejects nor unmounts it.
+    fn on_system_volume(&self) -> bool {
+        let Some(name) = &self.mounted_name else { return false };
+        self.places.list.iter().any(|p| p.name == *name && p.ident.holds_system())
     }
 
     fn rows(&self) -> usize {
@@ -264,28 +284,29 @@ impl Browser {
 
     fn draw_window(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
         let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
-        let mounted = self.mounted_name.as_deref().map(|name| (name, self.volume_writable));
-        self.places.draw(canvas, side, mounted, pointer);
+        self.places.draw(canvas, side, &self.mounted_all, pointer);
         let area = main_area(area);
         canvas.fill(area, WHITE);
-        canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
+        let theme = theme::palette();
+        canvas.fill(Rect::new(area.x, area.y, area.w, BAR), theme.panel);
         let [up, unmount] = buttons(area);
-        canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), 0xD8D8D8);
-        canvas.button(up, tr(T::Up), 0xF0F0F0);
-        canvas.button(unmount, tr(T::Unmount), 0xF0F0F0);
+        canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), theme.panel);
+        canvas.button(up, tr(T::Up), theme.button);
+        canvas.button(unmount, tr(T::Unmount), if self.on_system_volume() { 0xD4D4D4 } else { theme.button });
         if self.mounted {
             let [new, delete, copy, paste, rename] = actions(area);
             // greyed on a read-only volume
             let ink = |on: u32| if self.writable { on } else { 0xD4D4D4 };
-            canvas.button(rename, "Rename", ink(if self.renaming.is_some() { 0xB8D0F0 } else { 0xF0F0F0 }));
-            canvas.button(new, "New", ink(0xF0F0F0));
+            let renaming = if self.renaming.is_some() { theme.row_chosen } else { theme.button };
+            canvas.button(rename, tr(T::Rename), ink(renaming));
+            canvas.button(new, tr(T::New), ink(theme.button));
             canvas.button(
                 delete,
-                if self.armed { "Sure?" } else { "Delete" },
-                ink(if self.armed { 0xF0B0B0 } else { 0xF0F0F0 }),
+                tr(if self.armed { T::Sure } else { T::Delete }),
+                ink(if self.armed { 0xF0B0B0 } else { theme.button }),
             );
-            canvas.button(copy, "Copy", 0xF0F0F0);
-            canvas.button(paste, "Paste", ink(0xF0F0F0));
+            canvas.button(copy, tr(T::Copy), theme.button);
+            canvas.button(paste, tr(T::Paste), ink(theme.button));
         }
         let prompt = self.renaming.as_ref().map(|(_, name)| format!("New name: {name}_"));
         let title = if let Some(prompt) = &prompt {
@@ -297,7 +318,8 @@ impl Browser {
         } else {
             tr(T::PickPlace)
         };
-        canvas.label(area.x + 128, area.y + 5, title, (area.w - 128 - 56) / 8, BLACK);
+        let left = unmount.x + unmount.w + 8 - area.x;
+        canvas.label(area.x + left, area.y + 5, title, (area.w - left - 56) / 8, BLACK);
 
         let list = browser_list(area);
         let columns = (list.w - 8 - BAR_WIDTH) / 8;
@@ -306,11 +328,11 @@ impl Browser {
         for (row, n) in (self.scroll..self.rows()).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
             let background = if self.selected == Some(n) {
-                0xB8D0F0
+                theme.row_chosen
             } else if row % 2 == 0 {
                 WHITE
             } else {
-                0xEEF2F8
+                theme.row_alt
             };
             canvas.fill(Rect::new(list.x, y, list.w, ROW), background);
             let e = &self.entries[n];

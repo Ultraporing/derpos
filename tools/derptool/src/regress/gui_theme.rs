@@ -49,3 +49,46 @@ pub fn g_gui_theme(r: &mut R) {
         out.contains("allowed: classic or rat") && out.lines().any(|l| l.trim() == "classic"),
     );
 }
+
+/// Two mounted volumes, then the rat theme and German: the explorer marks both volumes, takes the theme's colours
+/// (checked in the screenshot) and its wider German buttons answer where only they reach (#69).
+pub fn g_gui_marks(r: &mut R) {
+    let (ok, out) = r.gui(
+        "gui-marks",
+        None,
+        &[
+            "cmd:mkfs d0p2 --force",
+            "cmd:mount d0p1 -w",
+            "cmd:write note.txt hello",
+            "cmd:mount d0p2 /data -w",
+            "type:gui trace",
+            "expect:gui: places mounted d0p1=rw*, d0p2=rw",
+            "type:settings set desktop_theme rat",
+            "expect:gui: theme rat",
+            "type:locale language de",
+            "wait:2",
+            "move:600,600",
+            "shot:explorer-rat-de",
+            "screen:side:1280x800:E8DED4:2000",
+            "screen:panel:1280x800:D8CCC0:2000",
+            "move:850,210",
+            "click",
+            "move:1180,153", // "Umbenennen" reaches here, "Rename" ends at 1150
+            "click",
+            "expect:gui: explorer renaming",
+            "key:ret",
+            "move:700,186", // the second place: mounted read-write in the background
+            "click",
+            "expect:gui: places mounted d0p2=rw*, d0p1=rw",
+            "type:settings set desktop_theme classic",
+            "type:locale language en",
+            "wait:1",
+            "key:ctrl-alt-q",
+        ],
+    );
+    r.check("desktop explorer: every mounted volume is marked and keeps its write access (#69)", ok);
+    r.check(
+        "desktop explorer: the rat theme colours the widgets and the German buttons fit (#69)",
+        ok && out.contains("gui: explorer renaming"),
+    );
+}

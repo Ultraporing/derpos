@@ -2,6 +2,7 @@
 //! on its own task; the answer is applied here, on the desktop's thread, and saved like every other change.
 
 use super::super::draw::{BLACK, Canvas, Rect};
+use super::super::theme;
 use super::super::trace;
 use super::super::widgets::{Button, Ev, Toggle, Ui, Widget};
 use super::{Env, Page};
@@ -101,7 +102,7 @@ impl Page for Location {
     fn paint(&self, c: &mut Canvas, _ui: &Ui) {
         let a = self.area;
         let width = (a.w / 8).max(0);
-        c.label(a.x, a.y + 2, "Take over from your location", width, 0x1C3F94);
+        c.label(a.x, a.y + 2, "Take over from your location", width, theme::palette().title_active);
         c.label(a.x, a.y + 28, location::NOTICE, width, 0x404040);
         for (n, name) in NAMES.iter().enumerate() {
             c.label(a.x + 50, a.y + FIRST + n as i32 * ROW + 2, name, width - 7, BLACK);

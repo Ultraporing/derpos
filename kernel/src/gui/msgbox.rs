@@ -56,7 +56,7 @@ impl MessageBox {
         let screen = (canvas.width, canvas.height);
         let f = self.frame(screen);
         canvas.fill(Rect::new(f.x + 4, f.y + 4, f.w, f.h), 0x303030);
-        canvas.fill(f, 0xC0C0C0);
+        canvas.fill(f, super::theme::palette().window);
         canvas.frame(f, 0x202020);
         canvas.fill(Rect::new(f.x + 2, f.y + 2, f.w - 4, 22), 0xA02020);
         canvas.label(f.x + 8, f.y + 5, &self.title, (f.w - 40) / 8, WHITE);
@@ -66,6 +66,7 @@ impl MessageBox {
         }
         let ok = self.ok(screen);
         let hover = ok.contains(pointer.0, pointer.1);
-        canvas.button(ok, "OK", if hover && pressed { 0x90A8D0 } else { 0xF0F0F0 });
+        let theme = super::theme::palette();
+        canvas.button(ok, "OK", if hover && pressed { theme.face_on } else { theme.button });
     }
 }

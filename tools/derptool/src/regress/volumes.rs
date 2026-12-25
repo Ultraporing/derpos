@@ -196,6 +196,9 @@ pub fn g_gui_volumes(r: &mut R) {
             "wait:1",
             "move:600,600",
             "shot:explorer-volumes",
+            "move:926,129", // Unmount in the toolbar, greyed on this volume
+            "click",
+            "expect:gui: explorer unmount refused: system volume",
             "key:ctrl-alt-q",
             "wait:1",
             "cmd:alias",

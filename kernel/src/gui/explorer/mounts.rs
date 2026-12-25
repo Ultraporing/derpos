@@ -83,8 +83,10 @@ impl Browser {
         if crate::session::require(crate::session::Right::Mount).is_err() {
             return self.say("Login required", String::from("Log in before mounting a volume."));
         }
-        // the tick box counts for one mount only: the next foreign disk is read-only again
-        let writable = core::mem::take(&mut self.places.read_write);
+        // the tick box counts for one mount only: the next foreign disk is read-only again. A volume that is
+        // mounted read-write in the background is shown as it is, not mounted again read-only.
+        let held_writable = self.mounted_all.iter().any(|(id, writable, _)| id == name && *writable);
+        let writable = core::mem::take(&mut self.places.read_write) || held_writable;
         let (mounted, gone) = files.keeping_points(name, |files| match writable {
             true => mount_writable(files, name),
             false => files.mount_volume(name, false).map_err(|e| e.message()),
