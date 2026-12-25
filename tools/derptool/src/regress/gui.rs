@@ -263,6 +263,56 @@ pub fn g_gui_win(r: &mut R) {
         ],
     );
     r.check("desktop: a 16 bit Windows program opens a window and runs its message loop", ok);
+    // its menu and controls: the menu opens a dialog, typing and Space fill it, Enter presses OK; a click on the button
+    // opens it again, Escape cancels; the menu's Exit ends the program
+    let (ok, _) = r.gui(
+        "gui-win16-dialog",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui trace",
+            "wait:2",
+            "type:run znedlg.exe",
+            "expect:gui: program window",
+            "wait:2",
+            "shot:win16-menu",
+            "key:alt-f",
+            "new:gui: menu opened",
+            "key:o",
+            "expect:win16: dialog returned -1",
+            "expect:win16: text 1024",
+            "expect:win16: close refused",
+            "wait:2",
+            "key:ret",
+            "expect:win16: calm",
+            "expect:win16: nested returned 5",
+            "expect:win16: dialog open 4660",
+            "wait:2",
+            "key:a",
+            "key:b",
+            "key:tab",
+            "key:spc",
+            "wait:1",
+            "shot:win16-dialog",
+            "key:ret",
+            "expect:win16: ok name=ab check=1 list=1",
+            "expect:win16: dialog returned 42",
+            "move:170,167",
+            "click",
+            "expect:win16: button 103",
+            "new:win16: dialog open 4660",
+            "wait:2",
+            "key:esc",
+            "expect:win16: dialog returned 9",
+            "wait:1",
+            "key:alt-f",
+            "new:gui: menu opened",
+            "key:x",
+            "expect:win16: menu destroyed",
+            "expect:exit code 7",
+        ],
+    );
+    r.check("desktop: a 16 bit Windows program's menu, button, modal dialog and controls", ok);
     menus::check(r, &udisk);
     keys::check(r, &udisk);
 }

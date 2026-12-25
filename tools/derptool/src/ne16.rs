@@ -2,8 +2,11 @@
 //! segment, relocations, imports by ordinal), so that no 16 bit toolchain and no file of Microsoft's is needed.
 
 mod apps;
+mod dialogs;
+mod resources;
 
 pub use apps::{startup, use_after_free, window};
+pub use dialogs::{code_write, damaged_resources, dialog, formats};
 
 /// Iterations of the loop that the timer has to interrupt many times.
 const SPINS: u32 = 20_000_000;
@@ -31,6 +34,8 @@ struct Program {
     fails: Vec<usize>,
     /// Offsets in the code segment that the entry table names.
     entries: Vec<u16>,
+    /// Type, id and data of each resource.
+    resources: Vec<(u16, u16, Vec<u8>)>,
 }
 
 impl Program {
@@ -171,6 +176,10 @@ impl Program {
         for (at, value) in [(0x1C, 2), (0x1E, MODULES.len() as u16), (0x32, 4)] {
             set(&mut out, at, value);
         }
+        let resource_table = self.resource_table(&mut out);
+        set(&mut out, 0x24, (resource_table - NE) as u16);
+        let resources_end = (out.len() - NE) as u16;
+        set(&mut out, 0x26, resources_end);
         set(&mut out, 0x04, (entry_table - NE) as u16);
         set(&mut out, 0x06, entry_length as u16);
         set(&mut out, 0x22, (segment_table - NE) as u16);
@@ -190,6 +199,7 @@ impl Program {
             out.extend_from_slice(data);
             out.extend_from_slice(extra);
         }
+        self.resource_data(&mut out, resource_table);
         out
     }
 }
