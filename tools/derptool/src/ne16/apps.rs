@@ -31,7 +31,7 @@ impl Program {
         self.call(Target::Import(GDI, ordinal));
     }
 
-    fn push(&mut self, value: u16) {
+    pub(super) fn push(&mut self, value: u16) {
         self.word(&[0x68], value);
     }
 
@@ -39,7 +39,7 @@ impl Program {
         self.word(&[0xFF, 0x36], address);
     }
 
-    fn store_ax(&mut self, address: u16) {
+    pub(super) fn store_ax(&mut self, address: u16) {
         self.word(&[0xA3], address);
     }
 
@@ -51,12 +51,12 @@ impl Program {
     }
 
     /// A conditional jump forward; `land` sets its distance.
-    fn jump(&mut self, condition: u8) -> usize {
+    pub(super) fn jump(&mut self, condition: u8) -> usize {
         self.put(&[0x0F, condition, 0, 0]);
         self.code.len() - 2
     }
 
-    fn land(&mut self, at: usize) {
+    pub(super) fn land(&mut self, at: usize) {
         let distance = (self.code.len() - (at + 2)) as u16;
         self.code[at..at + 2].copy_from_slice(&distance.to_le_bytes());
     }

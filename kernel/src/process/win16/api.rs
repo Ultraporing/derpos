@@ -31,7 +31,10 @@ pub(super) const fn function(
 }
 
 fn functions() -> impl Iterator<Item = &'static Function> {
-    kernel::API.iter().chain(memory::API).chain(user::API).chain(gdi::API)
+    [kernel::API, memory::API, user::API, messages::API, gdi::API, format::API, resources::API, menus::API]
+        .into_iter()
+        .chain([controls::API, dialog::API])
+        .flatten()
 }
 
 /// Imports that are numbers, not functions.
@@ -85,8 +88,9 @@ fn missing(module: &[u8], name: Name) -> &'static str {
     "the program imports a function DerpOS does not provide"
 }
 
-/// The code of the thunk segment. A thunk is 16 bytes: the call, its `retf`, and where a function that had a window
-/// procedure run returns a value of its own (`Call::enter`): `pop ax; xor dx, dx; jmp` to the `retf`.
+/// The code of the thunk segment. A thunk is 16 bytes: the call, its `retf`, and where a window procedure run by the
+/// function returns to (`Call::enter`): `pop ax; xor dx, dx; jmp` to the `retf` for a value of the function's own, or
+/// `mov bx, ax; jmp` to the start for a function that is called again.
 pub fn thunks() -> Vec<u8> {
     let count = functions().count();
     let mut code = alloc::vec![0xCCu8; count * THUNK_BYTES];
@@ -102,6 +106,9 @@ pub fn thunks() -> Vec<u8> {
             0x31, 0xD2,                                         // xor dx, dx
             0xEB, 0xF8,                                         // jmp to the retf
         ];
+        if f.module == "USER" && dialog::loops(f.ordinal) {
+            thunk[11..].copy_from_slice(&[0x89, 0xC3, 0xEB, 0xF1, 0xCC]); // mov bx, ax; jmp to the mov eax
+        }
         // DOS3Call: the DOS call itself, then the plain return
         if f.module == "KERNEL" && f.ordinal == kernel::DOS3CALL {
             thunk[..11].copy_from_slice(&[0xCD, 0x21, 0xCB, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90]);
@@ -128,6 +135,18 @@ pub(super) struct Enter {
     pub message: (u16, u16, u16, u32),
     /// What the call returns afterwards; None: what the procedure returns.
     pub result: Option<u16>,
+    /// The function is called again when the procedure has returned, with its result in BX.
+    pub again: bool,
+}
+
+impl Enter {
+    pub fn new(procedure: Far, message: (u16, u16, u16, u32), result: Option<u16>) -> Enter {
+        Enter { procedure, message, result, again: false }
+    }
+
+    pub fn again(procedure: Far, message: (u16, u16, u16, u32)) -> Enter {
+        Enter { procedure, message, result: None, again: true }
+    }
 }
 
 /// A call that is being served: the program and its stack.
@@ -202,8 +221,8 @@ impl Call<'_> {
     }
 
     /// Lets the program's procedure handle a message before the call returns.
-    pub fn enter(&mut self, procedure: Far, message: (u16, u16, u16, u32), result: Option<u16>) {
-        self.enter = Some(Enter { procedure, message, result });
+    pub fn enter(&mut self, enter: Enter) {
+        self.enter = Some(enter);
     }
 }
 

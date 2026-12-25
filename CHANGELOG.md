@@ -3,6 +3,7 @@
 ## Unreleased
 
 - XFS writing (#271): version 5 volumes with blocks of 1 and 2 KiB are written too (directory blocks of 4 KiB, also ones Linux spread over separate blocks). Checked with `xfs_repair -n` and Linux mounts, also replaying the log after sampled power cuts.
+- 16-bit Windows programs (#239, part): controls (button, static, edit, list box), menus, modal dialogs from resources (`DialogBox`), `LoadString` and `wsprintf`.
 - DOS programs (#237): the Sound Blaster's MIDI port plays (MPU-401 at 330h in UART mode and the DSP's MIDI output, a small General MIDI synthesizer), and a DPMI program's protected mode handlers of INT 1Ch, 23h and 24h also get these interrupts when real mode code calls them.
 - Desktop follow-ups (#69): the widgets of the explorer, Settings, Task Manager, editor and message boxes take the rat theme's colours; the explorer's and editor's buttons (also in the passphrase and alias boxes) are translated to German and as wide as their text; the places mark every mounted volume, not only the one shown, and a click on one mounted read-write in the background no longer mounts it again read-only. Explorer and editor windows cannot be dragged narrower than their buttons.
 - Windows programs: sound (#236). `PlaySound`/`sndPlaySound` (WAV file, memory, `WAVE` resource; in the background and looped), loops of `waveOut` buffers with `waveOutBreakLoop`, `CALLBACK_THREAD` and `PostThreadMessage`.
