@@ -20,6 +20,21 @@ const OWNER: u64 = 12;
 const NO_MEMORY: u32 = 8;
 const INVALID: u32 = 87;
 
+/// What the threads of a program share in the kernel.
+#[derive(Default)]
+pub(super) struct Shared {
+    /// The loader lock: its owner and how often it took it.
+    loader: AtomicU32,
+    depth: AtomicU32,
+    /// The thread that ends the process; the others are stopped.
+    exiting: AtomicU32,
+    /// The threads that are on their way out (changed under the process's lock).
+    ending: Vec<u32>,
+}
+
+/// How long the ending thread waits for the others to stop.
+const PARK: u64 = 2 * cpu::TIMER_HZ;
+
 /// A thread the program made.
 pub(super) struct Thread {
     /// Its environment block, at the kernel's address: the start of its mapping.
@@ -61,18 +76,22 @@ impl Process {
                 return 0;
             }
         };
-        let made = self.start_thread32(&templates, size, function as u32, parameter as u32, flags);
+        let made = self.start_thread32(&templates, size, function as u32, parameter as u32, flags, id_address);
         if let Some(w) = self.win32.as_mut() {
             w.tls = templates;
         }
-        let Some((handle, tid)) = made else {
+        made.unwrap_or_else(|| {
             self.set_error(NO_MEMORY);
-            return 0;
-        };
-        if id_address != 0 {
-            self.store_dword(id_address, tid);
+            0
+        })
+    }
+
+    /// The ids of the process and of the thread whose environment block lies at the kernel's address `teb`.
+    pub(in crate::process) fn name_thread(&mut self, teb: u64, tid: u32) {
+        // through the frames: the first thread is named by the shell's thread, which has other page tables
+        for (offset, value) in [(0x20, self.id), (0x24, tid)] {
+            let _ = self.copy_in(teb + offset, &value.to_le_bytes(), true, false);
         }
-        handle
     }
 
     fn start_thread32(
@@ -82,7 +101,8 @@ impl Process {
         function: u32,
         parameter: u32,
         flags: u64,
-    ) -> Option<(u64, u32)> {
+        id_address: u64,
+    ) -> Option<u64> {
         let stack = stack_reserve(size, flags);
         let tls_room = start::tls_room(templates).next_multiple_of(PAGE);
         // block, thread local storage, a page that stays closed, stack
@@ -103,18 +123,20 @@ impl Process {
             return None;
         };
         let entry = self.win32.as_ref()?.thread_start;
+        let tid = task::reserve_tid();
+        self.name_thread(teb, tid);
+        if id_address != 0 {
+            self.store_dword(id_address, tid);
+        }
         let frame = Frame::user32(entry as u64, esp);
         let pointer = self as *mut Process as usize;
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
         self.win32.as_mut()?.threads.push(Thread { teb, length });
-        let (thread, tid) = task::spawn_win32(frame, self.root, self.compat_root, pointer, tls, teb, handle);
+        let (thread, _) = task::spawn_win32(frame, self.root, self.compat_root, pointer, tls, teb, handle, tid);
         self.own.targets.add(tid, thread.clone());
         self.own.threads.lock().push(thread);
-        // its own id, and the process's; the thread has not passed its gate yet or does not mind
-        self.store_dword(teb + 0x20, self.id);
-        self.store_dword(teb + 0x24, tid);
-        Some((handle, tid))
+        Some(handle)
     }
 
     /// The memory of a new thread; returns its stack pointer.
@@ -145,7 +167,12 @@ impl Process {
     /// The calling thread, not the first one's place, ends with `code`: its handle is signalled, its mutexes are
     /// abandoned and its memory goes back.
     pub(super) fn end_thread32(&mut self, code: u32) {
-        crate::gui::native::close_thread(self.id as u32, task::current_tid());
+        let tid = task::current_tid();
+        self.unlock_loader(true);
+        if let Some(w) = self.win32.as_mut() {
+            w.shared.ending.retain(|&t| t != tid);
+        }
+        crate::gui::native::close_thread(self.id as u32, tid);
         self.thread_ends(code);
         let teb = task::gs_base();
         if let Some(w) = self.win32.as_mut()
@@ -155,6 +182,82 @@ impl Process {
             self.unmap(thread.teb, thread.length / PAGE);
         }
         self.thread_exit(false, code as i32);
+    }
+
+    fn shared32(&self) -> Option<&Shared> {
+        self.win32.as_ref().map(|w| &w.shared)
+    }
+
+    /// Takes the loader lock, which the `DllMain` and TLS callback calls run under; waits without the process's lock.
+    pub(super) fn lock_loader(&mut self) {
+        let tid = task::current_tid();
+        let mut tries = 0u32;
+        while let Some(s) = self.shared32() {
+            let taken = s.loader.compare_exchange(0, tid, Ordering::Acquire, Ordering::Relaxed);
+            if taken.is_ok() || taken == Err(tid) {
+                s.depth.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            if self.interrupted() {
+                return;
+            }
+            tries = tries.saturating_add(1);
+            if tries < 50 { task::yield_now() } else { task::sleep(1) }
+        }
+    }
+
+    /// Gives the loader lock back once, or `all` of it.
+    pub(super) fn unlock_loader(&mut self, all: bool) {
+        let tid = task::current_tid();
+        let Some(s) = self.shared32().filter(|s| s.loader.load(Ordering::Relaxed) == tid) else { return };
+        if all || s.depth.load(Ordering::Relaxed) <= 1 {
+            s.depth.store(0, Ordering::Relaxed);
+            s.loader.store(0, Ordering::Release);
+        } else {
+            s.depth.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The calling thread is about to end: 0 if it first tells the DLLs, 1 if it is the last one, so that the process
+    /// ends, 2 if it is on its way already.
+    pub(super) fn leaving(&mut self) -> u64 {
+        let tid = task::current_tid();
+        let live = self.own.live.load(Ordering::Acquire) as usize;
+        let Some(w) = self.win32.as_mut() else { return 2 };
+        if w.shared.ending.contains(&tid) {
+            return 2;
+        }
+        w.shared.ending.push(tid);
+        u64::from(live <= w.shared.ending.len())
+    }
+
+    /// The calling thread ends the process. The first to do so stops the other threads, takes over what they held and
+    /// gets 1: it makes the detach calls. 0 if it asked before (from such a call), None if another thread was first,
+    /// so that this one is to end. Runs without the process's lock.
+    pub(super) fn claim_exit(&mut self) -> Option<u64> {
+        let tid = task::current_tid();
+        let claimed = self.shared32()?.exiting.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Acquire);
+        if let Err(first) = claimed {
+            return (first == tid).then_some(0);
+        }
+        let deadline = cpu::ticks() + PARK;
+        while self.own.live.load(Ordering::Acquire) > 1 && cpu::ticks() < deadline && !self.interrupted() {
+            task::sleep(1);
+        }
+        self.own.lock();
+        self.abandon_mutexes(|owner| owner != tid);
+        if let Some(s) = self.shared32() {
+            s.depth.store(1, Ordering::Relaxed);
+            s.loader.store(tid, Ordering::Release);
+        }
+        self.own.unlock();
+        Some(1)
+    }
+
+    /// Is another thread ending the process, so that this one has to stop?
+    pub(in crate::process) fn stopped32(&self) -> bool {
+        let first = self.shared32().map_or(0, |s| s.exiting.load(Ordering::Acquire));
+        first != 0 && first != task::current_tid()
     }
 
     /// One try to enter the section at `address`; None if that is no section.
@@ -172,6 +275,12 @@ impl Process {
             }
             Err(held) if held == tid => {
                 recursion.fetch_add(1, Ordering::Relaxed);
+                true
+            }
+            // the owner was stopped by the end of the process: nobody else would ever leave
+            Err(_) if self.shared32().is_some_and(|s| s.exiting.load(Ordering::Acquire) == tid) => {
+                owner.store(tid, Ordering::Relaxed);
+                recursion.store(1, Ordering::Relaxed);
                 true
             }
             Err(_) => false,

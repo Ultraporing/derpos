@@ -5,9 +5,14 @@ use super::table::FUNCTIONS;
 use super::*;
 use alloc::collections::BTreeMap;
 
-/// The calls of the program's own code (`start.rs`): a thread ends, a new thread waits while it is suspended.
+/// The calls of the program's own code (`start.rs`): a thread ends, a new thread waits while it is suspended, the
+/// loader lock, a thread is about to end, the process is about to end.
 pub(super) const THREAD_END: u32 = u32::MAX;
 pub(super) const THREAD_GATE: u32 = u32::MAX - 1;
+pub(super) const LOADER_LOCK: u32 = u32::MAX - 2;
+pub(super) const LOADER_UNLOCK: u32 = u32::MAX - 3;
+pub(super) const THREAD_LEAVES: u32 = u32::MAX - 4;
+pub(super) const EXIT_CLAIM: u32 = u32::MAX - 5;
 /// The number of the first stub of a function that is missing.
 pub(super) const MISSING: u32 = 0x1_0000;
 /// Different functions that are not there, over the program and all its DLLs.

@@ -109,6 +109,8 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("Z32TDL.DLL", crate::pe32::thread_library()),
         ("Z32THR.EXE", crate::pe32::threads()),
         ("Z32THF.EXE", crate::pe32::thread_fault()),
+        ("Z32LST.EXE", crate::pe32::last_thread()),
+        ("Z32PRK.EXE", crate::pe32::stopped_threads()),
     ]
     .into_iter()
     .map(|(name, bytes)| {

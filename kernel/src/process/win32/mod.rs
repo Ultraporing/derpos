@@ -33,6 +33,7 @@ pub(super) struct Win32 {
     thread_start: u32,
     /// The threads the program made that have not ended.
     threads: Vec<threads::Thread>,
+    shared: threads::Shared,
 }
 
 /// How the first thread starts.
@@ -56,8 +57,7 @@ const PARAMETERS: u64 = 0x800;
 /// Where `set_arguments` of the 64 bit layer puts the wide command line (`winapi`: `SCRATCH`).
 const SCRATCH: u64 = 0x1_2000;
 const FRAME: u64 = 0x1_4000;
-/// Flags the code around the program reads: the process is ending, and by module at `QUIET` which `DllMain` wants to
-/// hear nothing of threads.
+/// Flags the code around the program reads: by module at `QUIET`, which `DllMain` wants to hear nothing of threads.
 const NOTIFY: u64 = 0x1_5000;
 const QUIET: u32 = 8;
 const LINE: u64 = FRAME + 0x800;
@@ -130,7 +130,8 @@ impl Process {
         let (missing, modules) = (loader.stubs.names, loader.modules);
         let (tls, thread_start, threads) = (templates, entries.thread, Vec::new());
         let image = image.base;
-        self.win32 = Some(Win32 { missing, image, modules, tls_taken: 0, tls, thread_start, threads });
+        let shared = Default::default();
+        self.win32 = Some(Win32 { missing, image, modules, tls_taken: 0, tls, thread_start, threads, shared });
         let descriptor = cpu::UserDesc { entry: u32::MAX, base: TEB as u32, limit: 0xFFF, flags: 0x41 };
         let tls = descriptor.descriptor().ok_or("no segment for the thread environment block")?;
         Ok(Start { entry: entries.main as u64, stack: stack - 4, tls, teb: BASE + TEB })
@@ -167,8 +168,8 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
     let number = frame.saved[14] as u32;
     let esp = frame.rsp as u32 as u64;
     cpu::sti();
-    let waits =
-        number == stubs::THREAD_GATE || table::FUNCTIONS.get(number as usize).is_some_and(|f| FREE.contains(&f.name));
+    let waits = matches!(number, stubs::THREAD_GATE | stubs::LOADER_LOCK | stubs::EXIT_CLAIM)
+        || table::FUNCTIONS.get(number as usize).is_some_and(|f| FREE.contains(&f.name));
     if !waits {
         own.lock();
     }
@@ -177,6 +178,17 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
             process.wait_resumed();
             Ok(0)
         }
+        stubs::LOADER_LOCK => {
+            process.lock_loader();
+            Ok(0)
+        }
+        stubs::LOADER_UNLOCK => {
+            process.unlock_loader(false);
+            Ok(0)
+        }
+        stubs::THREAD_LEAVES => Ok(process.leaving()),
+        // a thread that comes second is stopped on the way back
+        stubs::EXIT_CLAIM => Ok(process.claim_exit().unwrap_or(0)),
         stubs::THREAD_END => {
             let code = process.peek32(BASE + esp + 4);
             process.end_thread32(code);

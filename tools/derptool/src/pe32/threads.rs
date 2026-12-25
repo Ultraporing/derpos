@@ -67,21 +67,50 @@ impl Program {
 /// `Z32TDL.DLL`: counts by reason what `DllMain` and a TLS callback hear, has a `__declspec(thread)` value, and says
 /// when the process ends.
 pub fn thread_library() -> Vec<u8> {
-    let mut p = Program::new(&[]);
+    let mut p = Program::new(&[("KERNEL32.dll", "Sleep"), ("KERNEL32.dll", "EnterCriticalSection")]);
     p.dll = true;
     let (main, callback_count, index) = (p.space(16), p.space(16), p.space(4));
+    let (inside, overlap, counter, section) = (p.space(4), p.space(4), p.space(4), p.space(4));
     // DllMain(module, reason, reserved): counts[reason] += 1
     p.put(&[0x8B, 0x44, 0x24, 0x08]); // mov eax, [esp+8]
     p.address(&[0xFF, 0x04, 0x85], main); // inc dword [main + eax * 4]
     p.put(&[0x85, 0xC0]); // test eax, eax
     let attached = p.forward(&[0x0F, 0x85]);
-    p.put(&[0x53]); // EBX belongs to the caller
+    p.put(&[0x53, 0x56]); // EBX and ESI belong to the caller
     p.push(-11i32 as u32);
     p.call("GetStdHandle");
     p.put(&[0x89, 0xC3]);
     p.print("process detach ok\r\n");
-    p.put(&[0x5B]);
+    // what `watch` named: the other threads stand still, and a critical section one of them holds is to be had
+    p.address(&[0x83, 0x3D], counter); // cmp dword [counter], 0
+    p.put(&[0x00]);
+    let unwatched = p.forward(&[0x0F, 0x84]);
+    p.address(&[0xA1], counter);
+    p.put(&[0x8B, 0x30]); // mov esi, [eax]
+    p.with("Sleep", &[30]);
+    p.address(&[0xA1], counter);
+    p.put(&[0x39, 0x30]); // cmp [eax], esi
+    p.expect_equal();
+    p.print("other threads stopped\r\n");
+    p.address(&[0xFF, 0x35], section);
+    p.call("EnterCriticalSection");
+    p.print("orphaned section taken\r\n");
+    p.land(unwatched);
+    p.put(&[0x5E, 0x5B]);
     p.land(attached);
+    // thread attach and detach calls never run into each other
+    p.put(&[0x83, 0x7C, 0x24, 0x08, 0x02]); // cmp dword [esp+8], 2
+    let process = p.forward(&[0x0F, 0x82]);
+    p.address(&[0xFF, 0x05], inside);
+    p.address(&[0x83, 0x3D], inside);
+    p.put(&[0x01]);
+    let alone = p.forward(&[0x0F, 0x84]);
+    p.address(&[0xC7, 0x05], overlap);
+    p.put(&1u32.to_le_bytes());
+    p.land(alone);
+    p.with("Sleep", &[10]);
+    p.address(&[0xFF, 0x0D], inside);
+    p.land(process);
     p.number(&[0xB8], 1);
     p.put(&[0xC2, 0x0C, 0x00]);
     let callback = p.function();
@@ -97,13 +126,29 @@ pub fn thread_library() -> Vec<u8> {
     p.put(&[0x8B, 0x44, 0x24, 0x04]);
     p.address(&[0x8B, 0x04, 0x85], callback_count);
     p.put(&[0xC3]);
+    let overlapped = p.function();
+    p.address(&[0xA1], overlap);
+    p.put(&[0xC3]);
+    // watch(&counter, &section), cdecl
+    let watch = p.function();
+    p.put(&[0x8B, 0x44, 0x24, 0x04]);
+    p.address(&[0xA3], counter);
+    p.put(&[0x8B, 0x44, 0x24, 0x08]);
+    p.address(&[0xA3], section);
+    p.put(&[0xC3]);
     // the address of this thread's value
     let value = p.function();
     p.number(&[0x64, 0xA1], 0x2C);
     p.address(&[0x8B, 0x0D], index);
     p.put(&[0x8B, 0x04, 0x88, 0xC3]); // mov eax, [eax+ecx*4]
     p.thread_data(callback, index);
-    p.export_table(&[("mains", Ok(mains)), ("callbacks", Ok(callbacks)), ("value", Ok(value))]);
+    p.export_table(&[
+        ("mains", Ok(mains)),
+        ("callbacks", Ok(callbacks)),
+        ("value", Ok(value)),
+        ("overlapped", Ok(overlapped)),
+        ("watch", Ok(watch)),
+    ]);
     p.file(false)
 }
 
@@ -127,6 +172,9 @@ const EXTRA: &[(&str, &str)] = &[
     ("KERNEL32.dll", "TlsSetValue"),
     ("KERNEL32.dll", "TlsGetValue"),
     ("KERNEL32.dll", "DisableThreadLibraryCalls"),
+    ("KERNEL32.dll", "GetCurrentThreadId"),
+    (DLL, "overlapped"),
+    (DLL, "watch"),
     (DLL, "mains"),
     (DLL, "callbacks"),
     (DLL, "value"),
@@ -145,6 +193,9 @@ pub fn threads() -> Vec<u8> {
     // a worker(number): waits for the start, adds ROUNDS times under the section, keeps its own values
     let worker = p.function();
     p.put(&[0x8B, 0x7C, 0x24, 0x04]); // mov edi, [esp+4]
+    p.call("GetCurrentThreadId");
+    p.put(&[0x64, 0x39, 0x05, 0x24, 0, 0, 0]); // cmp fs:[24h], eax
+    p.expect_equal();
     p.on("WaitForSingleObject", go, &[INFINITE]);
     p.expect(0);
     p.on("TlsGetValue", slot, &[]);
@@ -193,6 +244,9 @@ pub fn threads() -> Vec<u8> {
     p.call("GetStdHandle");
     p.put(&[0x89, 0xC3]); // mov ebx, eax
     p.keep(output);
+    p.call("GetCurrentThreadId");
+    p.put(&[0x64, 0x39, 0x05, 0x24, 0, 0, 0]);
+    p.expect_equal();
     p.address(&[0x68], section);
     p.call("InitializeCriticalSection");
     for event in [go, never] {
@@ -236,6 +290,10 @@ pub fn threads() -> Vec<u8> {
     p.expect_equal();
     p.print("threads, waits and critical section ok\r\n");
 
+    // CreateThread gave an id
+    p.address(&[0x83, 0x3D], id);
+    p.put(&[0x00, 0x0F, 0x95, 0xC0, 0x0F, 0xB6, 0xC0]); // eax = id != 0
+    p.expect(1);
     // a suspended thread runs only after ResumeThread, and ends by ExitThread
     p.thread(suspended, 0, 4, more, id);
     p.with("Sleep", &[50]);
@@ -260,6 +318,8 @@ pub fn threads() -> Vec<u8> {
             p.expect(count);
         }
     }
+    p.call("overlapped");
+    p.expect(0);
     p.print("DllMain and TLS callbacks of threads ok\r\n");
     let name = p.text(DLL);
     p.address(&[0x68], name);
@@ -301,5 +361,44 @@ pub fn thread_fault() -> Vec<u8> {
     p.on("WaitForSingleObject", handle, &[INFINITE]);
     p.with("Sleep", &[INFINITE]);
     p.put(&[0xC3]);
+    p.file(false)
+}
+
+/// The first thread ends while another one runs; that one is the last, and its end is the end of the process.
+pub fn last_thread() -> Vec<u8> {
+    let mut p = Program::new(EXTRA);
+    let (handle, id) = (p.space(4), p.space(4));
+    let begin = p.forward(&[0xE9]);
+    let worker = p.function();
+    p.with("Sleep", &[50]);
+    p.number(&[0xB8], 7);
+    p.put(&[0xC2, 0x04, 0x00]);
+    p.land(begin);
+    p.thread(worker, 0, 0, handle, id);
+    p.with("ExitThread", &[3]);
+    p.file(false)
+}
+
+/// Ends while a thread runs on, inside a critical section, which the DLL's process detach then asks for.
+pub fn stopped_threads() -> Vec<u8> {
+    let mut p = Program::new(EXTRA);
+    let (section, counter, handle, id) = (p.space(24), p.space(4), p.space(4), p.space(4));
+    let begin = p.forward(&[0xE9]);
+    let worker = p.function();
+    p.address(&[0x68], section);
+    p.call("EnterCriticalSection");
+    let again = p.code.len();
+    p.address(&[0xFF, 0x05], counter); // inc dword [counter]
+    p.put(&[0xEB, 0x100u32.wrapping_sub((p.code.len() + 2 - again) as u32) as u8]); // jmp again
+    p.land(begin);
+    p.address(&[0x68], section);
+    p.call("InitializeCriticalSection");
+    p.thread(worker, 0, 0, handle, id);
+    p.with("Sleep", &[100]);
+    p.address(&[0x68], section);
+    p.address(&[0x68], counter);
+    p.call("watch");
+    p.put(&[0x83, 0xC4, 0x08]);
+    p.with("ExitProcess", &[7]);
     p.file(false)
 }

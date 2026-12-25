@@ -326,8 +326,9 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   semaphores, critical sections, `Sleep`, `SwitchToThread`, `TlsAlloc` and thread priorities (kept, not used). Each
   thread has its own environment block, `__declspec(thread)` data, last error and stack with a guard page; at most 64
   run at once. DLLs and TLS callbacks hear of threads starting and ending, `DisableThreadLibraryCalls` is honoured,
-  and `ExitProcess` or the return of the entry point gives them the process detach call. Unlike Windows, the other
-  threads are not stopped before that call.
+  one at a time under a loader lock. `ExitProcess`, the return of the entry point and the end of the last thread
+  give them the process detach call, after the other threads are stopped; critical sections and mutexes those held
+  do not block it.
 - An exception (`RaiseException`, a C++ `throw`, a fault) ends the program, whichever thread it is in.
 - Not yet: loading a DLL while the program runs, exception handlers, APCs, thread pools, child processes, overlapped
   I/O, windows. FS points to the thread environment block with the usual first fields. Tested with programs made for

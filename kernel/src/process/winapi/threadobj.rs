@@ -62,11 +62,16 @@ impl Process {
             self.word(handle, EXIT_CODE).store(code, Ordering::Release);
         }
         let tid = task::current_tid();
+        self.abandon_mutexes(|owner| owner == tid);
+    }
+
+    /// The mutexes whose owner is `gone` are free again, and say so to the next one.
+    pub(in crate::process) fn abandon_mutexes(&mut self, gone: impl Fn(u32) -> bool) {
         let held: Vec<u64> = {
             let mut held = self.winx.waitable.held.lock();
-            let mine = held.iter().filter(|(t, _)| *t == tid).map(|(_, h)| *h).collect();
-            held.retain(|(t, _)| *t != tid);
-            mine
+            let theirs = held.iter().filter(|(t, _)| gone(*t)).map(|(_, h)| *h).collect();
+            held.retain(|(t, _)| !gone(*t));
+            theirs
         };
         for mutex in held {
             if self.object_kind(mutex) == Some(MUTEX) {

@@ -3,7 +3,7 @@
 //! thread.
 
 use super::image::{Image, Tls};
-use super::stubs::{THREAD_END, THREAD_GATE};
+use super::stubs::{EXIT_CLAIM, LOADER_LOCK, LOADER_UNLOCK, THREAD_END, THREAD_GATE, THREAD_LEAVES};
 use super::table::FUNCTIONS;
 use super::*;
 
@@ -81,6 +81,17 @@ impl Code<'_> {
         self.put(&[0xFF, 0xD0, 0x89, 0xDC]); // call eax; mov esp, ebx
     }
 
+    /// A conditional jump forward; `land` sets where to.
+    fn forward(&mut self, opcode: &[u8]) -> usize {
+        self.number(opcode, 0);
+        self.0.len()
+    }
+
+    fn land(&mut self, from: usize) {
+        let distance = (self.0.len() - from) as u32;
+        self.0[from - 4..from].copy_from_slice(&distance.to_le_bytes());
+    }
+
     /// A stub that jumps to `target` instead of calling the kernel.
     fn patch(&mut self, name: &str, prefix: &[u8], target: u32) {
         let Some(number) = FUNCTIONS.iter().position(|f| f.name == name) else { return };
@@ -106,29 +117,35 @@ pub(super) struct Entries {
 pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
     let mut c = Code(stubs);
 
-    // ExitProcess(code), once: the detach calls, then the kernel
+    // ExitProcess(code): the first thread to ask makes the detach calls, then the kernel
     let exit_process = c.here();
     c.put(&[0x8B, 0x74, 0x24, 0x04]); // mov esi, [esp+4]
-    c.number(&[0x80, 0x3D], NOTIFY as u32); // cmp byte [exiting], 0
-    c.put(&[0x00, 0x0F, 0x85]); // jne past the calls
-    let skip = c.0.len();
-    c.put(&[0; 4]);
-    c.number(&[0xC6, 0x05], NOTIFY as u32); // mov byte [exiting], 1
-    c.put(&[0x01, 0x89, 0xE3]); // and mov ebx, esp
+    c.system(EXIT_CLAIM);
+    c.put(&[0x85, 0xC0]); // test eax, eax
+    let again = c.forward(&[0x0F, 0x84]);
+    c.put(&[0x89, 0xE3]); // mov ebx, esp
     for call in calls.iter().rev() {
         c.call(call, PROCESS_DETACH, 1);
     }
-    let distance = (c.0.len() - skip - 4) as u32;
-    c.0[skip..skip + 4].copy_from_slice(&distance.to_le_bytes());
+    c.land(again);
     c.put(&[0x56, 0x6A, 0x00]); // push esi; push 0
     c.system(0); // ExitProcess
 
-    // ExitThread(code): the detach calls, then the kernel
+    // ExitThread(code): the last thread ends the process; else the detach calls, then the kernel
     let exit_thread = c.here();
     c.put(&[0x8B, 0x74, 0x24, 0x04, 0x89, 0xE3]); // mov esi, [esp+4]; mov ebx, esp
+    c.system(THREAD_LEAVES);
+    c.put(&[0x83, 0xF8, 0x01, 0x0F, 0x84]); // cmp eax, 1; je exit_process
+    let next = c.here() + 4;
+    c.put(&exit_process.wrapping_sub(next).to_le_bytes());
+    c.put(&[0x83, 0xF8, 0x02]); // cmp eax, 2
+    let leaving = c.forward(&[0x0F, 0x84]);
+    c.system(LOADER_LOCK);
     for call in calls.iter().rev() {
         c.call(call, THREAD_DETACH, 0);
     }
+    c.system(LOADER_UNLOCK);
+    c.land(leaving);
     c.put(&[0x56, 0x6A, 0x00]);
     c.system(THREAD_END);
 
@@ -136,9 +153,11 @@ pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
     let thread = c.here();
     c.system(THREAD_GATE);
     c.put(&[0x89, 0xE3]); // mov ebx, esp
+    c.system(LOADER_LOCK);
     for call in calls {
         c.call(call, THREAD_ATTACH, 0);
     }
+    c.system(LOADER_UNLOCK);
     c.put(&[0x58, 0xFF, 0xD0, 0x50, 0x6A, 0x00]); // pop eax; call eax; push eax; push 0
     c.jump(exit_thread);
 
@@ -146,6 +165,7 @@ pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
     if !calls.is_empty() {
         main = c.here();
         c.put(&[0x89, 0xE3]); // mov ebx, esp
+        c.system(LOADER_LOCK);
         for call in calls {
             c.call(call, PROCESS_ATTACH, 0);
             if call.main.is_some() {
@@ -156,6 +176,7 @@ pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
                 c.system(0);
             }
         }
+        c.system(LOADER_UNLOCK);
         c.number(&[0xB8], entry);
         c.put(&[0xFF, 0xE0]); // jmp eax
     }
