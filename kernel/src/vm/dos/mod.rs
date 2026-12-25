@@ -24,6 +24,8 @@ pub mod fileio;
 mod int21;
 mod keys;
 mod load;
+mod midi;
+mod midi_synth;
 mod misc21;
 mod mouse;
 mod opl;
@@ -176,6 +178,7 @@ pub struct Dos<H: Host> {
     audio: audio::Audio,
     opl: opl::Opl,
     sb: sb::Sb,
+    midi: midi::Midi,
     dma: dma::Dma,
     /// The current directory below the root of the program's volume, with '/' and without a leading one.
     cwd: String,
@@ -215,6 +218,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         audio: audio::Audio::default(),
         opl: opl::Opl::new(),
         sb: sb::Sb::default(),
+        midi: midi::Midi::default(),
         dma: dma::Dma::default(),
         cwd: String::new(),
         cursor: (0, 0),

@@ -4,14 +4,20 @@
 //! An interrupt goes to the program's protected mode handler if it set one, whatever mode the guest is in (from real
 //! mode through `interrupt_enter`); otherwise to the real mode vector if the program or a resident part of it changed
 //! that. INT 1Ch, which the BIOS calls for every timer tick, follows the same rule.
+//!
+//! Software interrupts that real mode code calls stay in real mode, except the three DPMI names: INT 1Ch, 23h (Ctrl+C)
+//! and 24h (critical error) reach the program's protected mode handler (`pass_up`).
 
 use super::dpmi::{HOST_CODE, IRQ_BASE, STUBS};
 use super::dpmi_exc::is_code;
-use super::timer::{DEFAULT_8, DEFAULT_IRET};
+use super::dpmi_frames::Frame;
+use super::timer::{DEFAULT_1C, DEFAULT_8, DEFAULT_IRET};
 use super::{BIOS, Dos, Host};
 
 const INTERRUPT_FLAG: u16 = 0x200;
 const USER_TICK: usize = 0x1C;
+/// The real mode software interrupts that reach a protected mode handler; their default vectors are stubs of the host.
+const PASSED_UP: [usize; 3] = [USER_TICK, 0x23, 0x24];
 
 impl<H: Host> Dos<H> {
     /// The gate of the interrupt `vector` as the program sees it (the hardware interrupts 8-15 are moved).
@@ -91,7 +97,7 @@ impl<H: Host> Dos<H> {
         }
         if let Some((sel, offset)) = self.pm_handler(USER_TICK) {
             self.chain(sel, offset);
-        } else if self.vector(USER_TICK) != (DEFAULT_IRET, BIOS) {
+        } else if self.vector(USER_TICK) != (DEFAULT_1C, BIOS) {
             self.reflect(vector, false);
         }
     }
@@ -99,8 +105,30 @@ impl<H: Host> Dos<H> {
     /// The program calls a software interrupt the host does not serve, or passes one on: a real mode handler gets it
     /// with the program's registers and gives its own back; without one nothing happens.
     pub(super) fn reflect_software(&mut self, vector: usize) {
-        if self.vector(vector) != (DEFAULT_IRET, BIOS) {
+        let default = if PASSED_UP.contains(&vector) { vector as u16 * 4 } else { DEFAULT_IRET };
+        if self.vector(vector) != (default, BIOS) {
             self.reflect(vector, true);
+        }
+    }
+
+    /// Does a DPMI program have a handler for the real mode software interrupt `vector`, one that is passed up?
+    pub(super) fn passes_up(&self, vector: u8) -> bool {
+        self.dpmi.active && PASSED_UP.contains(&(vector as usize)) && self.pm_handler(vector as usize).is_some()
+    }
+
+    /// Real mode code reached the host's stub of INT 1Ch, 23h or 24h: the program's protected mode handler gets the
+    /// general registers and gives its own back; the stub's IRET then returns to the caller with its flags. Nothing
+    /// happens if the code runs on behalf of this vector already (a handler that passed it on).
+    pub(super) fn pass_up(&mut self, vector: usize) {
+        if self.rm_call || self.machine.protected() || !self.passes_up(vector as u8) {
+            return;
+        }
+        let busy = self.dpmi.frames.iter().any(|f| match f {
+            Frame::PassedUp { vector: v, .. } | Frame::Reflected { vector: v, .. } => *v == vector,
+            _ => false,
+        });
+        if let (false, Some(handler)) = (busy, self.pm_handler(vector)) {
+            self.software_enter(handler, vector);
         }
     }
 

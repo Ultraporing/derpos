@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- DOS programs (#237): the Sound Blaster's MIDI port plays (MPU-401 at 330h in UART mode and the DSP's MIDI output, a small General MIDI synthesizer), and a DPMI program's protected mode handlers of INT 1Ch, 23h and 24h also get these interrupts when real mode code calls them.
 - Windows programs: sound (#236). `PlaySound`/`sndPlaySound` (WAV file, memory, `WAVE` resource; in the background and looped), loops of `waveOut` buffers with `waveOutBreakLoop`, `CALLBACK_THREAD` and `PostThreadMessage`.
 - Windows programs: keyboard navigation (#240). Menus by F10, Alt and mnemonics; accelerator tables; Tab, arrows,
   Space, Enter and mnemonics in dialogs and message boxes; `EnableWindow`, and a modal dialog or message box disables

@@ -140,6 +140,8 @@ pub const DOS_DPMI: Group = Group {
         "DOS: DPMI raw mode switches work for a 32 bit program",
         "DOS: VESA scan line length, display start, palette and protected mode interface",
         "DOS: VESA modes larger than the screen of the text console are not offered and refused",
+        "DOS: real mode INT 1Ch, 23h and 24h reach the protected mode handlers of a DPMI program",
+        "DOS: real mode INT 1Ch, 23h and 24h reach the handlers of a 32 bit DPMI program",
     ],
     run: g_dos_dpmi,
 };
@@ -158,6 +160,7 @@ pub const DOS_SOUND: Group = Group {
         "DOS: the mixer's FM volume silences the AdLib",
         "DOS: the Sound Blaster records from the microphone with `dos -m`",
         "DOS: without `dos -m` the Sound Blaster records silence and opens no microphone",
+        "DOS: the MIDI port plays notes through the MPU-401 and the DSP (N Hz, N s)",
     ],
     run: g_dos_sound,
 };

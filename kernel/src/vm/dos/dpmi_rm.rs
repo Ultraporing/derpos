@@ -82,7 +82,8 @@ impl<H: Host> Dos<H> {
                 let switches = match vector {
                     0x20 | 0x27 => true,
                     0x21 => matches!(regs.word(28) >> 8, 0x00 | 0x4B | 0x4C),
-                    _ => false,
+                    // the program's own protected mode handler serves these
+                    _ => self.passes_up(vector),
                 };
                 if cs == BIOS && ip == vector as u16 * 4 && !switches {
                     return self.serve_real(vector, regs, sel, offset);

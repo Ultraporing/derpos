@@ -75,7 +75,7 @@ impl<H: Host> Dos<H> {
     pub(super) fn audio_pump(&mut self) {
         self.sb_input_pump();
         // a recording needs no output stream: the clock paces it
-        if self.opl.keyed || (self.sb.playing && !self.sb.recording) {
+        if self.opl.keyed || self.midi.synth.keyed || (self.sb.playing && !self.sb.recording) {
             self.audio_try_start();
         }
         let wanted = if self.audio.started {
@@ -110,6 +110,8 @@ impl<H: Host> Dos<H> {
             self.audio.phase = 0;
         }
         self.sb_render(&mut frames);
+        // the card's mixer calls registers 34h/35h the MIDI volume, the AdLib's and the synthesizer's alike
+        self.midi.synth.render(&mut frames, fm);
         if self.audio.started {
             self.host.audio_push(&frames);
         }

@@ -21,6 +21,8 @@ pub fn g_dos_sound(r: &mut R) {
     let _ = fs::write(&t41, T41);
     let t42 = r.work.join("t42.com");
     let _ = fs::write(&t42, T42);
+    let t45 = r.work.join("t45.com");
+    let _ = fs::write(&t45, T45);
     let t43 = r.work.join("t43.com");
     let _ = fs::write(&t43, [MUTE_FM, T22].concat());
     r.tool_ok(
@@ -34,6 +36,7 @@ pub fn g_dos_sound(r: &mut R) {
             format!("T41.COM={}", t41.display()),
             format!("T42.COM={}", t42.display()),
             format!("T43.COM={}", t43.display()),
+            format!("T45.COM={}", t45.display()),
         ],
     );
     let wav = r.work.join("out.wav");
@@ -94,11 +97,22 @@ pub fn g_dos_sound(r: &mut R) {
         skip || o[2].contains("exit code 41") && m.is_some_and(|m| (m.0 - 1000.0).abs() < 120.0 && m.1 > 1.2),
     );
     let _ = fs::remove_file(&wav);
-    let o = r.boot(extra_sb, steps!["virt", "mount d0p1", "dos T43.COM"]);
+    let o = r.boot(extra_sb.clone(), steps!["virt", "mount d0p1", "dos T43.COM"]);
     let skip = !o[0].contains("nested paging: yes");
     r.check(
         "DOS: the mixer's FM volume silences the AdLib",
         skip || o[2].contains("dos T43.COM") && wav.exists() && measure_first(&wav).is_none(),
+    );
+    let _ = fs::remove_file(&wav);
+    let o = r.boot(extra_sb, steps!["virt", "mount d0p1", "dos T45.COM"]);
+    let skip = !o[0].contains("nested paging: yes");
+    let m = if wav.exists() { measure_first(&wav) } else { None };
+    let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
+    // two notes of about 0.44 s back to back: one path alone would be half as long
+    r.check(
+        &format!("DOS: the MIDI port plays notes through the MPU-401 and the DSP{seen}"),
+        skip || o[2].contains("exit code 45")
+            && m.is_some_and(|m| (m.0 - 988.0).abs() < 60.0 && m.1 > 0.7 && m.1 < 1.5),
     );
     // a codec with a microphone input whose "none" backend delivers silence
     let mut extra = r.ide("dos-sound.img", false);

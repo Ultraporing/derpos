@@ -43,11 +43,13 @@ pub(super) enum Frame {
     /// The program called real mode code; the results go into its call structure (selector, offset).
     Call { program: State, structure: (u16, u32) },
     /// An interrupt of protected mode is served by a real mode handler; a software interrupt returns its registers.
-    Reflected { program: State, software: bool },
+    Reflected { program: State, software: bool, vector: usize },
     /// A real mode callback runs: how it goes on is in the call structure the handler gives back.
     Callback,
     /// A hardware interrupt of real mode code is served by the protected mode handler; `eoi`: the host ends it.
     Interrupt { interrupted: State, eoi: bool },
+    /// A software interrupt of real mode code that a protected mode handler serves.
+    PassedUp { interrupted: State, vector: usize },
 }
 
 /// The real mode call structure of DPMI (50 bytes), as a copy.
@@ -254,7 +256,7 @@ impl<H: Host> Dos<H> {
                 }
                 self.carry(false);
             }
-            Some(Frame::Reflected { program, software }) => {
+            Some(Frame::Reflected { program, software, .. }) => {
                 let result = self.state();
                 self.set_state(&program);
                 if software {
@@ -377,6 +379,12 @@ impl<H: Host> Dos<H> {
         self.enter_handler(Frame::Interrupt { interrupted, eoi }, target, INTERRUPT_RET)
     }
 
+    /// Calls the program's handler for a software interrupt of real mode code; `false` if there is no room for it.
+    pub(super) fn software_enter(&mut self, target: (u16, u32), vector: usize) -> bool {
+        let interrupted = self.state();
+        self.enter_handler(Frame::PassedUp { interrupted, vector }, target, INTERRUPT_RET)
+    }
+
     pub(super) fn interrupt_return(&mut self) {
         match self.dpmi.frames.pop() {
             Some(Frame::Interrupt { interrupted, eoi }) => {
@@ -384,6 +392,11 @@ impl<H: Host> Dos<H> {
                 if eoi {
                     self.pic_eoi();
                 }
+            }
+            Some(Frame::PassedUp { interrupted, .. }) => {
+                let result = self.state();
+                self.set_state(&interrupted);
+                self.set_general(result.general);
             }
             _ => self.fail_exit("DPMI: a return from an interrupt that was none"),
         }
@@ -394,7 +407,7 @@ impl<H: Host> Dos<H> {
         let (ip, cs) = self.vector(vector);
         let program = self.state();
         let stack = Self::real_return_frame(Some(2));
-        self.enter_real(Frame::Reflected { program, software }, (cs, ip), None, self.real_stack(), &stack, 0)
+        self.enter_real(Frame::Reflected { program, software, vector }, (cs, ip), None, self.real_stack(), &stack, 0)
     }
 
     /// The flags real mode code of a call starts with: those of the structure, interrupts and tracing off for handlers.
