@@ -1,9 +1,9 @@
-//! The code of its own that a 32 bit program runs around its calls: `DllMain` and the TLS callbacks when the program
-//! and its threads start and end, the first instructions of a new thread, and the `__declspec(thread)` data of each
+//! The code of its own that a 32 bit program runs around its calls: the `DllMain` and TLS callback calls that the
+//! kernel lists (`notify.rs`), the first instructions of a new thread, and the `__declspec(thread)` data of each
 //! thread.
 
 use super::image::{Image, Tls};
-use super::stubs::{EXIT_CLAIM, LOADER_LOCK, LOADER_UNLOCK, THREAD_END, THREAD_GATE, THREAD_LEAVES};
+use super::stubs::*;
 use super::table::FUNCTIONS;
 use super::*;
 
@@ -12,33 +12,15 @@ pub(super) const TLS_AREA: u64 = 0x3E00_0000;
 const TLS_ROOM: u64 = 4 << 20;
 /// The most modules with thread local storage.
 const TLS_MODULES: usize = 64;
-/// STATUS_DLL_INIT_FAILED
-const INIT_FAILED: u32 = 0xC000_0142;
-/// The `DllMain` reasons.
-const PROCESS_DETACH: u8 = 0;
-const PROCESS_ATTACH: u8 = 1;
-const THREAD_ATTACH: u8 = 2;
-const THREAD_DETACH: u8 = 3;
-
-/// A function to call for a module, as `DllMain(module, reason, reserved)`.
-pub(super) struct Call {
-    function: u32,
-    module: u32,
-    /// A `DllMain`, by the module's place among the DLLs: its failure at the start ends the program, and
-    /// `DisableThreadLibraryCalls` keeps it from hearing of threads.
-    main: Option<u32>,
-}
-
-/// The calls of one image: its TLS callbacks and then its entry point, if it is the DLL number `dll`.
-pub(super) fn calls_of(image: &Image, dll: Option<usize>, calls: &mut Vec<Call>) {
-    let callbacks = image.tls.iter().flat_map(|t| &t.callbacks);
-    calls.extend(callbacks.map(|&function| Call { function, module: image.base, main: None }));
-    if let Some(index) = dll
-        && image.entry != 0
-    {
-        calls.push(Call { function: image.entry, module: image.base, main: Some(index as u32) });
-    }
-}
+/// The functions that load and free DLLs, with their number of arguments.
+const LOADING: &[(&str, u8)] = &[
+    ("LoadLibraryA", 1),
+    ("LoadLibraryW", 1),
+    ("LoadLibraryExA", 3),
+    ("LoadLibraryExW", 3),
+    ("GetProcAddress", 2),
+    ("FreeLibrary", 1),
+];
 
 /// The code being made; it lies at `STUBS`.
 struct Code<'a>(&'a mut Vec<u8>);
@@ -68,17 +50,35 @@ impl Code<'_> {
         self.put(&[0xCD, 0x80]);
     }
 
-    /// One call; EBX holds the stack pointer, which is put back.
-    fn call(&mut self, call: &Call, reason: u8, reserved: u8) {
-        let threads = matches!(reason, THREAD_ATTACH | THREAD_DETACH);
-        if let Some(index) = call.main.filter(|_| threads) {
-            self.number(&[0x80, 0x3D], NOTIFY as u32 + QUIET + index); // cmp byte [quiet], 0
-            self.put(&[0x00, 0x75, 18]); // jne over the 18 bytes of the call
-        }
-        self.put(&[0x6A, reserved, 0x6A, reason]);
-        self.number(&[0x68], call.module);
-        self.number(&[0xB8], call.function);
-        self.put(&[0xFF, 0xD0, 0x89, 0xDC]); // call eax; mov esp, ebx
+    fn call_at(&mut self, target: u32) {
+        let next = self.here() + 5;
+        self.number(&[0xE8], target.wrapping_sub(next));
+    }
+
+    /// The function that makes the calls of the list the kernel was just told to make, and returns its result in EAX.
+    fn drive(&mut self) -> u32 {
+        let drive = self.here();
+        self.put(&[0x53, 0x83, 0xEC, 0x10, 0x89, 0xE3]); // push ebx; sub esp, 16; mov ebx, esp
+        let top = self.here();
+        self.system(NEXT_CALL);
+        self.put(&[0x85, 0xC0]); // test eax, eax
+        let done = self.forward(&[0x0F, 0x84]);
+        // the kernel wrote the function and its three arguments: pop eax; call eax; mov esp, ebx; mov [esp], eax
+        self.put(&[0x58, 0xFF, 0xD0, 0x89, 0xDC, 0x89, 0x04, 0x24]);
+        self.jump(top);
+        self.land(done);
+        self.put(&[0x8B, 0x44, 0x24, 0x04, 0x83, 0xC4, 0x10, 0x5B, 0xC3]); // eax = [esp+4]; add esp, 16; pop ebx; ret
+        drive
+    }
+
+    /// Under the loader lock: the kernel makes a list (`number`), whose calls are made. EAX is its result.
+    fn listed(&mut self, number: u32, drive: u32) {
+        self.system(LOADER_LOCK);
+        self.system(number);
+        self.call_at(drive);
+        self.put(&[0x50]); // push eax
+        self.system(LOADER_UNLOCK);
+        self.put(&[0x58]); // pop eax
     }
 
     /// A conditional jump forward; `land` sets where to.
@@ -112,10 +112,11 @@ pub(super) struct Entries {
     pub thread: u32,
 }
 
-/// Appends to the stubs what runs around the program: the attach calls before `entry`, and the ways a thread starts,
-/// a thread ends and the process ends. `calls` are in the order of attaching.
-pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
+/// Appends to the stubs what runs around the program: the start before `entry`, the ways a thread starts, a thread
+/// ends and the process ends, and what loads and frees DLLs.
+pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
     let mut c = Code(stubs);
+    let drive = c.drive();
 
     // ExitProcess(code): the first thread to ask makes the detach calls, then the kernel
     let exit_process = c.here();
@@ -123,28 +124,21 @@ pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
     c.system(EXIT_CLAIM);
     c.put(&[0x85, 0xC0]); // test eax, eax
     let again = c.forward(&[0x0F, 0x84]);
-    c.put(&[0x89, 0xE3]); // mov ebx, esp
-    for call in calls.iter().rev() {
-        c.call(call, PROCESS_DETACH, 1);
-    }
+    c.call_at(drive);
     c.land(again);
     c.put(&[0x56, 0x6A, 0x00]); // push esi; push 0
     c.system(0); // ExitProcess
 
     // ExitThread(code): the last thread ends the process; else the detach calls, then the kernel
     let exit_thread = c.here();
-    c.put(&[0x8B, 0x74, 0x24, 0x04, 0x89, 0xE3]); // mov esi, [esp+4]; mov ebx, esp
+    c.put(&[0x8B, 0x74, 0x24, 0x04]); // mov esi, [esp+4]
     c.system(THREAD_LEAVES);
     c.put(&[0x83, 0xF8, 0x01, 0x0F, 0x84]); // cmp eax, 1; je exit_process
     let next = c.here() + 4;
     c.put(&exit_process.wrapping_sub(next).to_le_bytes());
     c.put(&[0x83, 0xF8, 0x02]); // cmp eax, 2
     let leaving = c.forward(&[0x0F, 0x84]);
-    c.system(LOADER_LOCK);
-    for call in calls.iter().rev() {
-        c.call(call, THREAD_DETACH, 0);
-    }
-    c.system(LOADER_UNLOCK);
+    c.listed(BEGIN_DETACH, drive);
     c.land(leaving);
     c.put(&[0x56, 0x6A, 0x00]);
     c.system(THREAD_END);
@@ -152,33 +146,30 @@ pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
     // a new thread: wait while suspended, the attach calls, its function, and the end with what that returns
     let thread = c.here();
     c.system(THREAD_GATE);
-    c.put(&[0x89, 0xE3]); // mov ebx, esp
-    c.system(LOADER_LOCK);
-    for call in calls {
-        c.call(call, THREAD_ATTACH, 0);
-    }
-    c.system(LOADER_UNLOCK);
+    c.listed(BEGIN_ATTACH, drive);
     c.put(&[0x58, 0xFF, 0xD0, 0x50, 0x6A, 0x00]); // pop eax; call eax; push eax; push 0
     c.jump(exit_thread);
 
-    let mut main = entry;
-    if !calls.is_empty() {
-        main = c.here();
-        c.put(&[0x89, 0xE3]); // mov ebx, esp
-        c.system(LOADER_LOCK);
-        for call in calls {
-            c.call(call, PROCESS_ATTACH, 0);
-            if call.main.is_some() {
-                // test eax, eax; jnz over; the program ends without another word
-                c.put(&[0x85, 0xC0, 0x75, 14]);
-                c.number(&[0x68], INIT_FAILED);
-                c.put(&[0x6A, 0x00]);
-                c.system(0);
-            }
-        }
-        c.system(LOADER_UNLOCK);
-        c.number(&[0xB8], entry);
-        c.put(&[0xFF, 0xE0]); // jmp eax
+    let main = c.here();
+    c.listed(BEGIN_START, drive);
+    c.number(&[0xB8], entry);
+    c.put(&[0xFF, 0xE0]); // jmp eax
+
+    // the stack is as the caller left it when the kernel reads the arguments
+    for &(name, arguments) in LOADING {
+        let Some(number) = FUNCTIONS.iter().position(|f| f.name == name) else { continue };
+        let at = c.here();
+        c.listed(number as u32, drive);
+        c.put(&[0xC2, arguments * 4, 0]); // ret n
+        c.patch(name, &[], at);
+    }
+    // (module, code): the DLL goes, then the thread ends as with ExitThread(code)
+    if let Some(number) = FUNCTIONS.iter().position(|f| f.name == "FreeLibraryAndExitThread") {
+        let at = c.here();
+        c.listed(number as u32, drive);
+        c.put(&[0x8B, 0x44, 0x24, 0x08, 0x50, 0x6A, 0x00]); // mov eax, [esp+8]; push eax; push 0
+        c.jump(exit_thread);
+        c.patch("FreeLibraryAndExitThread", &[], at);
     }
 
     // what the entry point returns to ends the process with EAX
@@ -187,49 +178,52 @@ pub(super) fn code(stubs: &mut Vec<u8>, calls: &[Call], entry: u32) -> Entries {
     c.0[4..8].copy_from_slice(&exit_process.wrapping_sub(next).to_le_bytes());
     c.patch("ExitProcess", &[], exit_process);
     c.patch("ExitThread", &[], exit_thread);
-    // (module, code): mov eax, [esp+8]; push eax; push 0
-    c.patch("FreeLibraryAndExitThread", &[0x8B, 0x44, 0x24, 0x08, 0x50, 0x6A, 0x00], exit_thread);
     Entries { main, thread }
 }
 
-/// The `__declspec(thread)` data of the images that have any, as each thread gets it, and its index written into the
-/// image. The images must not be in the program's memory yet.
-pub(super) fn tls_templates(images: &mut [&mut Image]) -> Result<Vec<Vec<u8>>, &'static str> {
+/// Takes a place among the `__declspec(thread)` data for an image that has any, and writes its number into the image,
+/// which must not be in the program's memory yet.
+pub(super) fn tls_template(
+    templates: &mut Vec<Option<Vec<u8>>>,
+    image: &mut Image,
+) -> Result<Option<usize>, &'static str> {
     const BROKEN: &str = "the thread local storage of the program is too big";
-    let mut templates = Vec::new();
-    let mut total = (TLS_MODULES * 4) as u64;
-    for image in images.iter_mut() {
-        let Some(Tls { data, zero, index_at, .. }) = &image.tls else { continue };
-        let length = data.len() as u64 + *zero as u64;
-        total += length.max(1).next_multiple_of(16);
-        if templates.len() >= TLS_MODULES || total > TLS_ROOM {
-            return Err(BROKEN);
-        }
-        let mut block = data.clone();
-        block.resize(length as usize, 0);
-        let index_at = *index_at as usize;
-        image.data[index_at..index_at + 4].copy_from_slice(&(templates.len() as u32).to_le_bytes());
-        templates.push(block);
+    let Some(Tls { data, zero, index_at, .. }) = &image.tls else { return Ok(None) };
+    let length = data.len() as u64 + *zero as u64;
+    let slot = templates.iter().position(Option::is_none).unwrap_or(templates.len());
+    if slot >= TLS_MODULES || tls_room(templates) + length.max(1).next_multiple_of(16) > TLS_ROOM {
+        return Err(BROKEN);
     }
-    Ok(templates)
+    let mut block = data.clone();
+    block.resize(length as usize, 0);
+    let index_at = *index_at as usize;
+    image.data[index_at..index_at + 4].copy_from_slice(&(slot as u32).to_le_bytes());
+    if slot == templates.len() {
+        templates.push(Some(block));
+    } else {
+        templates[slot] = Some(block);
+    }
+    Ok(Some(slot))
 }
 
 /// The room the array and the blocks of one thread take.
-pub(super) fn tls_room(templates: &[Vec<u8>]) -> u64 {
-    let blocks: u64 = templates.iter().map(|t| (t.len() as u64).max(1).next_multiple_of(16)).sum();
+pub(super) fn tls_room(templates: &[Option<Vec<u8>>]) -> u64 {
+    let blocks: u64 = templates.iter().flatten().map(|t| (t.len() as u64).max(1).next_multiple_of(16)).sum();
     (TLS_MODULES * 4) as u64 + blocks
 }
 
 impl Process {
-    /// Puts a thread's array and blocks at `at`, in mapped writable memory (`at` and the result are addresses of the
-    /// program); returns the array's address, 0 if there is none.
-    pub(super) fn place_tls(&mut self, templates: &[Vec<u8>], at: u64) -> Result<u32, &'static str> {
+    /// Puts a thread's array and blocks at `at`, in memory the loader may map (`at` and the result are addresses of
+    /// the program); returns the array's address.
+    pub(super) fn place_tls(&mut self, templates: &[Option<Vec<u8>>], at: u64) -> Result<u32, &'static str> {
+        self.copy_in(BASE + at, &[0; TLS_MODULES * 4], true, false)?;
         let mut block_at = at + (TLS_MODULES * 4) as u64;
         for (index, block) in templates.iter().enumerate() {
+            let Some(block) = block else { continue };
             self.copy_in(BASE + block_at, block, true, false)?;
             self.copy_in(BASE + at + index as u64 * 4, &(block_at as u32).to_le_bytes(), true, false)?;
             block_at += (block.len() as u64).max(1).next_multiple_of(16);
         }
-        Ok(if templates.is_empty() { 0 } else { at as u32 })
+        Ok(at as u32)
     }
 }

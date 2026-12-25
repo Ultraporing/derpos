@@ -320,8 +320,12 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   Windows only the C runtimes are taken, from `\Windows\SysWOW64` (`msvcrt` and `ucrtbase` from there first), so a
   program built with `cl /MD` can run. Exports by name, number and forwarder, `DllMain` at the start (one that fails
   stops the start), its calls when threads and the process end, TLS callbacks and `__declspec(thread)` data work.
-  `GetModuleHandle`, `LoadLibrary` and `GetProcAddress` know only the DLLs already loaded and `kernel32`: a DLL
-  cannot be loaded later.
+- `LoadLibrary`/`LoadLibraryEx`, `GetProcAddress` (also forwarders, which load their DLL) and `FreeLibrary` work
+  while the program runs, with `DllMain`, TLS callbacks and `__declspec(thread)` data, also for threads that are there
+  already. A name is looked for beside the program, then among the installed C runtimes, then in the current folder; a
+  path means that file (`LOAD_WITH_ALTERED_SEARCH_PATH`: what it needs is looked for in its folder first). A
+  `DllMain` that returns FALSE makes the load fail with 1114, a file that is no 32-bit DLL with 193. The last
+  `FreeLibrary` detaches the DLL and what only it needed and gives their memory back.
 - Threads: `CreateThread` (also suspended), `ExitThread`, waits on one or several threads, events, mutexes and
   semaphores, critical sections, `Sleep`, `SwitchToThread`, `TlsAlloc` and thread priorities (kept, not used). Each
   thread has its own environment block, `__declspec(thread)` data, last error and stack with a guard page; at most 64
@@ -330,7 +334,7 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   give them the process detach call, after the other threads are stopped; critical sections and mutexes those held
   do not block it.
 - An exception (`RaiseException`, a C++ `throw`, a fault) ends the program, whichever thread it is in.
-- Not yet: loading a DLL while the program runs, exception handlers, APCs, thread pools, child processes, overlapped
+- Not yet: exception handlers, APCs, thread pools, child processes, overlapped
   I/O, windows. FS points to the thread environment block with the usual first fields. Tested with programs made for
   this repository, one of them (by hand) a `cl /MD` program with a DLL.
 

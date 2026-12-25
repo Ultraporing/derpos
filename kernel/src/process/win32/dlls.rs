@@ -9,7 +9,7 @@ use alloc::collections::BTreeSet;
 use alloc::format;
 
 /// Where DLLs are placed: past every place of a program, below the thread local storage and the stubs.
-const AREA: core::ops::Range<u64> = 0x3000_0000..0x3E00_0000;
+pub(super) const AREA: core::ops::Range<u64> = 0x3000_0000..0x3E00_0000;
 const MODULES: usize = 64;
 /// DLLs needing DLLs: deeper ones are not loaded.
 const DEPTH: u32 = 8;
@@ -28,20 +28,39 @@ pub(super) struct Module {
     pub size: u32,
     /// Sorted by name.
     pub exports: Vec<image::Export>,
+    /// `DllMain`, 0 if there is none, and the TLS callbacks.
+    pub entry: u32,
+    pub callbacks: Vec<u32>,
+    /// The bases of the DLLs it imports from or forwards to.
+    pub needs: Vec<u32>,
+    /// How often the program asked for it with `LoadLibrary`, and whether it came with the program and stays.
+    pub refs: u32,
+    pub pinned: bool,
+    /// Its attach calls are listed, one of them was made, it hears of no threads, it is on its way out.
+    pub queued: bool,
+    pub started: bool,
+    pub quiet: bool,
+    pub dying: bool,
+    /// Its place in the thread local storage array.
+    pub tls: Option<usize>,
+    /// What it took of the budget for names and exports.
+    pub cost: (usize, usize),
 }
 
-pub(super) struct Loader<'a> {
+#[derive(Default)]
+pub(super) struct Loader {
     pub modules: Vec<Module>,
-    /// Of the modules, in the same order.
-    pub images: Vec<Image>,
-    /// The order of initialization: what a DLL needs comes before it.
-    pub order: Vec<usize>,
+    /// What is loaded but not yet in the program's memory, by base.
+    pub images: Vec<(u32, Image)>,
+    /// The bases in the order of initialization: what a DLL needs comes before it.
+    pub order: Vec<u32>,
     pub stubs: Stubs,
-    fetch: Fetch<'a>,
-    folder: String,
-    next: u64,
-    absent: BTreeSet<String>,
-    budget: Budget,
+    /// How much of the stubs' code is in the program's memory.
+    pub placed: usize,
+    /// Where what a DLL needs is looked for, with their separators.
+    pub folders: Vec<String>,
+    pub absent: BTreeSet<String>,
+    pub budget: Budget,
 }
 
 /// The name of a module without folder and extension; the C runtime's API sets are all one file.
@@ -50,17 +69,20 @@ pub(super) fn stem(name: &str) -> String {
     if name.starts_with("api-ms-win-crt-") {
         return String::from("ucrtbase");
     }
-    String::from(name.strip_suffix(".dll").unwrap_or(&name))
+    let name = name.strip_suffix('.').unwrap_or(&name);
+    String::from(name.strip_suffix(".dll").unwrap_or(name))
 }
 
-/// The file of the module `name`, whose stem is `stem`.
-fn file_name(name: &str, stem: &str) -> String {
+/// The file of the module `name`, whose stem is `stem`: `.dll` if it has no extension, a dot at the end stands for
+/// "none".
+pub(super) fn file_name(name: &str, stem: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let lower = name.to_ascii_lowercase();
-    if lower.strip_suffix(".dll").unwrap_or(&lower) != stem {
-        // an API set of the C runtime
+    if lower.starts_with("api-ms-win-crt-") {
         format!("{stem}.dll")
-    } else if name.contains('.') {
+    } else if let Some(bare) = name.strip_suffix('.') {
+        String::from(bare)
+    } else if name.contains('.') && (lower.ends_with(".dll") || lower.strip_suffix(".dll").unwrap_or(&lower) == stem) {
         String::from(name)
     } else {
         format!("{name}.dll")
@@ -73,94 +95,225 @@ pub(super) fn is_kernel(stem: &str) -> bool {
 }
 
 /// Part of Windows: never a file, whatever lies beside the program.
-fn is_system(stem: &str) -> bool {
+pub(super) fn is_system(stem: &str) -> bool {
     SYSTEM_DLLS.contains(&stem) || stem.starts_with("api-ms-")
 }
 
-impl<'a> Loader<'a> {
-    pub(super) fn new(program: &str, fetch: Fetch<'a>) -> Loader<'a> {
+/// The files the module `stem` may be, in the order of the search.
+pub(super) fn candidates(folders: &[String], file: &str, stem: &str) -> Vec<String> {
+    let installed = format!("/@syswow64/{stem}.dll");
+    // the name as the import has it: a volume may tell upper case from lower case
+    let mut list: Vec<String> = folders.iter().map(|folder| format!("{folder}{file}")).collect();
+    match stem {
+        // a copy planted beside a program must not replace the system's two C runtimes
+        "msvcrt" | "ucrtbase" => list.insert(0, installed),
+        _ if RUNTIME_DLLS.contains(&stem) => list.push(installed),
+        _ => {}
+    }
+    list
+}
+
+impl Loader {
+    pub(super) fn new(program: &str) -> Loader {
         let folder = String::from(program.rfind(['/', '\\']).map_or("", |end| &program[..=end]));
-        let (modules, images, order, absent) = Default::default();
-        let (stubs, next, budget) = (Stubs::new(), AREA.start, Budget::default());
-        Loader { modules, images, order, stubs, fetch, folder, next, absent, budget }
+        Loader { stubs: Stubs::new(), folders: alloc::vec![folder], ..Loader::default() }
     }
 
-    /// The address of the function `name` (`#n`: by number) of the module `dll`; a stub that ends the program when it
-    /// is called if there is none.
-    pub(super) fn resolve(&mut self, dll: &str, name: &str, depth: u32) -> Result<u32, &'static str> {
+    /// The module of this stem that is not on its way out.
+    pub(super) fn find(&self, stem: &str) -> Option<usize> {
+        self.modules.iter().position(|m| m.stem == stem && !m.dying)
+    }
+
+    pub(super) fn index(&self, base: u32) -> Option<usize> {
+        self.modules.iter().position(|m| m.base == base)
+    }
+
+    fn need(&mut self, by: Option<usize>, target: usize) {
+        let base = self.modules[target].base;
+        if let Some(m) = by.filter(|&i| i != target).map(|i| &mut self.modules[i])
+            && !m.needs.contains(&base)
+        {
+            m.needs.push(base);
+        }
+    }
+
+    /// The module of `dll`, loaded now if it is not yet; None if it is the system's or there is no file of it.
+    fn module(&mut self, dll: &str, depth: u32, fetch: Fetch<'_>) -> Result<Option<usize>, &'static str> {
+        let stem = stem(dll);
+        if is_system(&stem) {
+            return Ok(None);
+        }
+        if let Some(index) = self.find(&stem) {
+            return Ok(Some(index));
+        }
+        let plain = !stem.is_empty() && !stem.starts_with('.') && !stem.contains(':');
+        if !plain || self.absent.contains(&stem) {
+            return Ok(None);
+        }
+        let list = candidates(&self.folders, &file_name(dll, &stem), &stem);
+        let found = self.load(&stem, &list, depth, fetch)?;
+        if found.is_none() && self.absent.len() < ABSENT {
+            self.absent.insert(stem);
+        }
+        Ok(found)
+    }
+
+    /// The address of the function `name` (`#n`: by number) of the module `dll`, which the module number `by` needs;
+    /// a stub that ends the program when it is called if there is none.
+    pub(super) fn resolve(
+        &mut self,
+        dll: &str,
+        name: &str,
+        depth: u32,
+        by: Option<usize>,
+        fetch: Fetch<'_>,
+    ) -> Result<u32, &'static str> {
         let (mut dll, mut name) = (String::from(dll), String::from(name));
         for hop in 0..=FORWARDS {
             let stem = stem(&dll);
-            let index = match is_system(&stem) {
-                true => None,
-                false => self.load(&stem, &file_name(&dll, &stem), depth + hop)?,
-            };
-            let Some(index) = index else {
+            let Some(index) = self.module(&dll, depth + hop, &mut *fetch)? else {
                 return match Stubs::function(&stem, &name) {
                     Some(address) => Ok(address),
                     None => self.stubs.missing(&stem, &name),
                 };
             };
-            let module = &self.modules[index];
-            let found = module.exports.binary_search_by(|e| e.name.cmp(&name)).ok();
-            match found.map(|at| &module.exports[at].target) {
-                Some(Target::Rva(rva)) => return Ok(module.base + rva),
-                Some(Target::Forward(to)) if hop < FORWARDS => match to.rsplit_once('.') {
-                    // a forwarder names its module without the extension, which may hold dots itself
-                    Some((to_dll, to_name)) => (dll, name) = (format!("{to_dll}.dll"), String::from(to_name)),
-                    None => return self.stubs.missing(&stem, &name),
-                },
+            self.need(by, index);
+            match self.export_of(index, &name) {
+                Some(Ok(address)) => return Ok(address),
+                Some(Err((to_dll, to_name))) if hop < FORWARDS => (dll, name) = (to_dll, to_name),
                 _ => return self.stubs.missing(&stem, &name),
             }
         }
         self.stubs.missing(&stem(&dll), &name)
     }
 
-    /// The module of a DLL file, loaded now if it is not yet; None if there is no such file.
-    fn load(&mut self, stem: &str, file: &str, depth: u32) -> Result<Option<usize>, &'static str> {
-        if let Some(index) = self.modules.iter().position(|m| m.stem == stem) {
-            return Ok(Some(index));
+    /// The export `name` of module number `index`: its address, or the DLL and name it is forwarded to.
+    fn export_of(&self, index: usize, name: &str) -> Option<Result<u32, (String, String)>> {
+        let module = &self.modules[index];
+        let at = module.exports.binary_search_by(|e| e.name.as_str().cmp(name)).ok()?;
+        match &module.exports[at].target {
+            Target::Rva(rva) => Some(Ok(module.base + rva)),
+            // a forwarder names its module without the extension, which may hold dots itself
+            Target::Forward(to) => to.rsplit_once('.').map(|(d, n)| Err((format!("{d}.dll"), String::from(n)))),
         }
-        let plain = !stem.is_empty() && !stem.starts_with('.') && !stem.contains(':');
-        if !plain || depth > DEPTH || self.modules.len() >= MODULES || self.absent.contains(stem) {
-            return Ok(None);
-        }
-        // the name as the import has it: a volume may tell upper case from lower case
-        let beside = format!("{}{file}", self.folder);
-        let installed = format!("/@syswow64/{stem}.dll");
-        let candidates = match stem {
-            // a copy planted beside a program must not replace the system's two C runtimes
-            "msvcrt" | "ucrtbase" => [Some(installed), Some(beside)],
-            _ if RUNTIME_DLLS.contains(&stem) => [Some(beside), Some(installed)],
-            _ => [Some(beside), None],
-        };
-        let found = candidates.into_iter().flatten().find_map(|path| (self.fetch)(&path).map(|file| (path, file)));
-        let Some((path, file)) = found else {
-            if self.absent.len() < ABSENT {
-                self.absent.insert(String::from(stem));
+    }
+
+    /// `GetProcAddress` of module number `index`; a forwarder loads its DLL, as on Windows.
+    pub(super) fn export(&mut self, mut index: usize, name: &str, fetch: Fetch<'_>) -> Result<u32, &'static str> {
+        let mut name = String::from(name);
+        for _ in 0..=FORWARDS {
+            match self.export_of(index, &name) {
+                Some(Ok(address)) => return Ok(address),
+                Some(Err((dll, function))) => {
+                    let Some(target) = self.module(&dll, 1, &mut *fetch)? else {
+                        return Ok(Stubs::function(&stem(&dll), &function).unwrap_or(0));
+                    };
+                    self.need(Some(index), target);
+                    (index, name) = (target, function);
+                }
+                None => return Ok(0),
             }
+        }
+        Ok(0)
+    }
+
+    /// Room for `size` bytes among the DLLs: the lowest that is free.
+    fn room(&self, size: u64) -> Option<u64> {
+        let mut used: Vec<(u64, u64)> =
+            self.modules.iter().map(|m| (m.base as u64, m.base as u64 + m.size as u64)).collect();
+        used.sort_unstable();
+        let mut at = AREA.start;
+        for (start, end) in used {
+            if at + size <= start {
+                break;
+            }
+            at = at.max(end.next_multiple_of(0x1_0000));
+        }
+        (at + size <= AREA.end).then_some(at)
+    }
+
+    /// Loads the first of the files that is there as the module `stem`; None if there is none.
+    pub(super) fn load(
+        &mut self,
+        stem: &str,
+        list: &[String],
+        depth: u32,
+        fetch: Fetch<'_>,
+    ) -> Result<Option<usize>, &'static str> {
+        if depth > DEPTH || self.modules.len() >= MODULES {
+            return Ok(None);
+        }
+        let Some((path, file)) = list.iter().find_map(|path| fetch(path).map(|file| (path.clone(), file))) else {
             return Ok(None);
         };
-        let mut image = image::load_dll(&file, self.next as u32, &mut self.budget)?;
-        let size = image.data.len() as u64;
-        let next = self.next + size.next_multiple_of(0x1_0000);
-        if next > AREA.end {
-            return Err("the DLLs of the program are too big");
-        }
-        self.next = next;
+        const BIG: &str = "the DLLs of the program are too big";
+        // the size only chooses the place: the file is checked as it is loaded
+        let size = image::size_of(&file).filter(|&s| s <= image::IMAGE_LIMIT).ok_or("not a PE32 DLL")?;
+        let base = self.room(size).ok_or(BIG)?;
+        let before = (self.budget.exports, self.budget.names);
+        // a file that is refused takes nothing of the budget
+        let mut image = image::load_dll(&file, base as u32, &mut self.budget)
+            .inspect_err(|_| (self.budget.exports, self.budget.names) = before)?;
+        drop(file);
         let exports = core::mem::take(&mut image.exports);
         let imports = core::mem::take(&mut image.imports);
-        let module = Module { stem: String::from(stem), path, base: image.base, size: size as u32, exports };
+        let module = Module {
+            stem: String::from(stem),
+            path,
+            base: image.base,
+            size: image.data.len() as u32,
+            exports,
+            entry: image.entry,
+            callbacks: image.tls.as_ref().map_or_else(Vec::new, |t| t.callbacks.clone()),
+            needs: Vec::new(),
+            refs: 0,
+            pinned: false,
+            queued: false,
+            started: false,
+            quiet: false,
+            dying: false,
+            tls: None,
+            cost: (before.0 - self.budget.exports, before.1 - self.budget.names),
+        };
         // listed before what it needs is loaded: DLLs may need each other
-        let index = self.modules.len();
+        let (index, at, base) = (self.modules.len(), self.images.len(), image.base);
         self.modules.push(module);
-        self.images.push(image);
+        self.images.push((base, image));
         for import in &imports {
-            let address = self.resolve(&import.dll, &import.name, depth + 1)?;
+            let address = self.resolve(&import.dll, &import.name, depth + 1, Some(index), &mut *fetch)?;
             let slot = import.slot as usize;
-            self.images[index].data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());
+            self.images[at].1.data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());
         }
-        self.order.push(index);
+        self.order.push(base);
         Ok(Some(index))
+    }
+
+    /// Takes back what a load that failed had added: the modules past `modules` and `order` of the order.
+    pub(super) fn rollback(&mut self, modules: usize, order: usize) {
+        for m in self.modules.drain(modules.min(self.modules.len())..) {
+            self.budget.exports += m.cost.0;
+            self.budget.names += m.cost.1;
+        }
+        self.order.truncate(order);
+        self.images.clear();
+        self.forget_needs();
+    }
+
+    /// Removes the modules at these bases.
+    pub(super) fn remove(&mut self, gone: &[u32]) {
+        for m in self.modules.iter().filter(|m| gone.contains(&m.base)) {
+            self.budget.exports += m.cost.0;
+            self.budget.names += m.cost.1;
+        }
+        self.modules.retain(|m| !gone.contains(&m.base));
+        self.order.retain(|b| !gone.contains(b));
+        self.forget_needs();
+    }
+
+    fn forget_needs(&mut self) {
+        let there: Vec<u32> = self.modules.iter().map(|m| m.base).collect();
+        for m in &mut self.modules {
+            m.needs.retain(|b| there.contains(b));
+        }
     }
 }

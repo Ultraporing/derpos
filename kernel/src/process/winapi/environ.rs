@@ -211,7 +211,7 @@ impl Process {
     }
 
     /// A path of the program for the file server: relative names start in the current folder if it was set.
-    pub(super) fn user_path(&mut self, path: &str, asking: bool) -> String {
+    pub(in crate::process) fn user_path(&mut self, path: &str, asking: bool) -> String {
         let relative = !path.starts_with(['/', '\\']) && !path.get(1..2).is_some_and(|c| c == ":");
         match &self.winx.cwd {
             Some(cwd) if relative => {
