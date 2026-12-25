@@ -78,17 +78,28 @@ impl Txn<'_> {
             let fork = &inode.raw[inode.data_fork()];
             return short(fork.get(..inode.size() as usize).ok_or(BAD_DIR)?);
         }
-        let size = self.fs.block_size;
+        // geometry() allows directory blocks of 4 KiB only
+        let per_block = 1u64 << self.fs.dir_blk_log;
+        let unit = self.fs.block_size * per_block;
         let (list, _) = self.data_extents(inode)?;
         let mut out = Directory { parent: 0, entries: Vec::new() };
-        let blocks = inode.size() / size;
+        let blocks = inode.size() / unit;
         if blocks > 1 << 14 {
             return Err("XFS directory too big");
         }
-        for offset in 0..blocks {
-            let Some(e) = list.iter().find(|e| e.start <= offset && offset < e.start + e.count) else { continue };
-            let position = self.fs.block_offset(e.block + (offset - e.start))?;
-            let block = self.read(position, size as usize)?;
+        let mapped = |offset: u64| {
+            let e = list.iter().find(|e| e.start <= offset && offset < e.start + e.count)?;
+            Some(e.block + (offset - e.start))
+        };
+        for index in 0..blocks {
+            let parts: Vec<u64> = (index * per_block..(index + 1) * per_block).filter_map(mapped).collect();
+            if parts.is_empty() {
+                continue;
+            }
+            if parts.len() as u64 != per_block {
+                return Err(BAD_DIR);
+            }
+            let (position, block) = self.directory_block(&parts)?;
             let end = match &block[..4] {
                 b"XDD3" => block.len(),
                 b"XDB3" => {
@@ -109,6 +120,22 @@ impl Txn<'_> {
         Ok(out)
     }
 
+    /// One directory block from its filesystem blocks (wherever Linux put them): the position of the first and the
+    /// content.
+    fn directory_block(&self, parts: &[u64]) -> Result<(u64, Vec<u8>)> {
+        let size = self.fs.block_size as usize;
+        let position = self.fs.block_offset(*parts.first().ok_or(BAD_DIR)?)?;
+        // a block in one piece is staged and read as a whole
+        if parts.windows(2).all(|w| w[0] + 1 == w[1]) {
+            return Ok((position, self.read(position, size * parts.len())?));
+        }
+        let mut data = Vec::with_capacity(size * parts.len());
+        for &part in parts {
+            data.extend_from_slice(&self.read(self.fs.block_offset(part)?, size)?);
+        }
+        Ok((position, data))
+    }
+
     /// Writes the entries of `directory` as the content of `inode`.
     pub fn store_directory(&mut self, inode: &mut Dinode, directory: &Directory) -> Result<()> {
         if directory.entries.len() > MAX_ENTRIES {
@@ -119,7 +146,8 @@ impl Txn<'_> {
             _ => self.data_extents(inode)?,
         };
         let layout = Layout {
-            block: self.fs.block_size as usize,
+            block: (self.fs.block_size << self.fs.dir_blk_log) as usize,
+            fsblock: self.fs.block_size as usize,
             fork: inode.data_fork().len(),
             uuid: &self.geo.uuid,
             inode: inode.number,
@@ -159,7 +187,8 @@ impl Txn<'_> {
         Ok(())
     }
 
-    /// Stages the blocks, each where it was or in a new one; what stays in `mapped` is no longer needed.
+    /// Stages the directory blocks, each where it was (if in one piece there) or in a new run of blocks; what stays
+    /// in `mapped` is no longer needed.
     fn place_directory(
         &mut self,
         owner: u64,
@@ -168,12 +197,20 @@ impl Txn<'_> {
     ) -> Result<Vec<Extent>> {
         let mut list: Vec<Extent> = Vec::new();
         let mut near = (owner >> self.fs.inop_blk_log) >> self.fs.ag_blk_log << self.fs.ag_blk_log;
+        let per_block = 1u64 << self.fs.dir_blk_log;
         for mut block in blocks {
-            let fsblock = match mapped.remove(&block.offset) {
-                Some(b) => b,
-                None => self.alloc(near, 1, owner, block.offset)?.0,
+            let offsets = block.offset..block.offset + per_block;
+            let old: Vec<u64> = offsets.clone().filter_map(|at| mapped.get(&at).copied()).collect();
+            let in_one_piece = old.len() as u64 == per_block && old.windows(2).all(|w| w[0] + 1 == w[1]);
+            let fsblock = if in_one_piece {
+                offsets.for_each(|at| {
+                    mapped.remove(&at);
+                });
+                old[0]
+            } else {
+                self.alloc_run(near, per_block as u32, owner, block.offset)?
             };
-            near = fsblock + 1;
+            near = fsblock + per_block;
             let position = self.fs.block_offset(fsblock)?;
             put64(&mut block.data, block.address_at, position / 512);
             // keep the log position of a block that was one of this kind
@@ -185,8 +222,8 @@ impl Txn<'_> {
             stamp(&mut block.data, block.crc_at);
             self.stage(position, block.data);
             match list.last_mut() {
-                Some(e) if e.start + e.count == block.offset && e.block + e.count == fsblock => e.count += 1,
-                _ => list.push(Extent { start: block.offset, block: fsblock, count: 1, unwritten: false }),
+                Some(e) if e.start + e.count == block.offset && e.block + e.count == fsblock => e.count += per_block,
+                _ => list.push(Extent { start: block.offset, block: fsblock, count: per_block, unwritten: false }),
             }
         }
         if list.windows(2).any(|w| w[0].start >= w[1].start) {

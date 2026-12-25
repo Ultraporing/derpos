@@ -452,6 +452,37 @@ jobs:
           sudo umount mnt
           xfs_repair -n after.img
           cd "$RUNNER_TEMP" && rm -rf xfs-write
+      # directory blocks of four filesystem blocks, extent lists in B+trees much earlier
+      - name: Write files on XFS with 1 KiB blocks
+        run: |
+          mkdir -p "$RUNNER_TEMP/xfs-1k" && cd "$RUNNER_TEMP/xfs-1k"
+          truncate -s 512M fs.img
+          mkfs.xfs -q -b size=1024 fs.img
+          mkdir mnt
+          sudo mount -o loop fs.img mnt
+          sudo chown "$USER" mnt
+          "$DT" fixture xfs-write mnt
+          mkdir mnt/many
+          for i in $(seq 1000 2499); do echo "$i" > "mnt/many/a-rather-long-name-in-a-big-folder-$i"; done
+          sync
+          sudo umount mnt
+          xfs_repair -n fs.img
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/xfs-1k/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
+            'cmd:cp new.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp mid.bin regrow.bin' 'cmd:cp toobig.bin tiny.txt' \
+            'cmd:mkdir made' 'cmd:mkdir made/inner' 'cmd:write made/inner/note.txt hello' 'cmd:mv made/inner/note.txt made/note.txt' 'cmd:rm made/inner' \
+            'cmd:write many/derpos-new x' 'cmd:rm many/a-rather-long-name-in-a-big-folder-1007' 'cmd:ls many | wc -l' 'expect:1500' \
+            'cmd:umount' 'wait:1'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          xfs_repair -n after.img
+          sudo mount -o loop after.img mnt
+          "$DT" verify xfs-verify mnt
+          [ "$(cat mnt/many/derpos-new)" = x ] && [ "$(ls mnt/many | wc -l)" = 1500 ]
+          sudo rm -r mnt/many mnt/made
+          sudo umount mnt
+          xfs_repair -n after.img
+          cd "$RUNNER_TEMP" && rm -rf xfs-1k
 
   # DerpOS reads btrfs made by mkfs.btrfs (compressed files, big directories, a subvolume) and HFS+ made by
   # mkfs.hfsplus; it writes ext4 (1 KiB and 4 KiB blocks) and checks the result with e2fsck.

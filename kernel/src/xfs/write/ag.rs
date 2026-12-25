@@ -343,6 +343,29 @@ impl Txn<'_> {
         Err("XFS: no space left")
     }
 
+    /// Allocates exactly `count` blocks in one piece, near `near`: a directory block of several filesystem blocks is
+    /// written as one run.
+    pub fn alloc_run(&mut self, near: u64, count: u32, owner: u64, offset: u64) -> Result<u64> {
+        let (first, hint) = (near >> self.fs.ag_blk_log, (near & ((1 << self.fs.ag_blk_log) - 1)) as u32);
+        let groups = self.fs.ag_count;
+        for i in 0..groups {
+            let no = (first + i) % groups;
+            let bits = self.fs.ag_blk_log;
+            let ag = self.ag(no)?;
+            if ag.free_blocks < ag.length as u64 / 32 + 16 + count as u64 {
+                continue;
+            }
+            let whole = |found: &(u32, u32)| found.1 == count;
+            // block 0 is never free: without the hint the smallest extent that holds them all is taken
+            let near = if i == 0 { ag.find(hint, count, 1).filter(whole) } else { None };
+            if let Some((start, _)) = near.or_else(|| ag.find(0, count, 1).filter(whole)) {
+                ag.take(start, count, owner, offset)?;
+                return Ok((no << bits) | start as u64);
+            }
+        }
+        Err("XFS: no space, or the free space is too fragmented for this folder")
+    }
+
     /// Queues blocks to be freed when the transaction is written.
     pub fn free(&mut self, fsblock: u64, count: u32, owner: u64, offset: u64) -> Result<()> {
         let (no, block) = (fsblock >> self.fs.ag_blk_log, fsblock & ((1 << self.fs.ag_blk_log) - 1));

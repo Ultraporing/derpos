@@ -19,7 +19,7 @@ pub struct Entry {
     pub ftype: u8,
 }
 
-/// One block of the image: the file block, the content and where its checksum goes.
+/// One directory block of the image: its first file block, the content and where its checksum goes.
 pub struct DirBlock {
     pub offset: u64,
     pub data: Vec<u8>,
@@ -34,7 +34,10 @@ pub enum Image {
 }
 
 pub struct Layout<'a> {
+    /// Bytes of a directory block.
     pub block: usize,
+    /// Bytes of a filesystem block: file positions of blocks count in these.
+    pub fsblock: usize,
     /// Room in the data fork of the inode.
     pub fork: usize,
     pub uuid: &'a [u8; 16],
@@ -135,6 +138,13 @@ fn put_hashes(data: &mut [u8], at: usize, hashes: &[(u32, u32)]) {
     }
 }
 
+impl Layout<'_> {
+    /// Filesystem blocks of one directory block.
+    fn per_block(&self) -> u64 {
+        (self.block / self.fsblock) as u64
+    }
+}
+
 fn single_block(layout: &Layout, all: &[Entry]) -> Option<DirBlock> {
     let names: usize = all.iter().map(|e| entry_size(e.name.len())).sum();
     let tail = all.len() * 8 + 8;
@@ -171,7 +181,7 @@ fn data_blocks(layout: &Layout, all: &[Entry]) -> (Vec<DirBlock>, Vec<u16>, Hash
         }
         unused(&mut data, at, layout.block);
         best.push((layout.block - at) as u16);
-        blocks.push(DirBlock { offset: index as u64, data, crc_at: 4, address_at: 8 });
+        blocks.push(DirBlock { offset: index as u64 * layout.per_block(), data, crc_at: 4, address_at: 8 });
     }
     hashes.sort_unstable();
     (blocks, best, hashes)
@@ -188,7 +198,7 @@ fn hash_block(layout: &Layout, magic: u16, count: usize, offset: u64) -> DirBloc
 }
 
 fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<Vec<DirBlock>> {
-    let first = LEAF_OFFSET / layout.block as u64;
+    let (first, step) = (LEAF_OFFSET / layout.fsblock as u64, layout.per_block());
     let mut out = Vec::new();
     // one leaf block with the free index at its end
     if LEAF_HEADER + hashes.len() * 8 + best.len() * 2 + 4 <= layout.block {
@@ -208,23 +218,23 @@ fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<V
         return Err("XFS: the folder has too many entries for DerpOS");
     }
     // with several leaves, a node in front of them leads to each by its highest hash
-    let base = first + u64::from(count > 1);
+    let base = first + if count > 1 { step } else { 0 };
     let mut node = hash_block(layout, 0x3EBE, count, first);
     put16(&mut node.data, 58, 1);
     let (mut next, mut leaves) = (0, Vec::new());
     for i in 0..count {
         let take = hashes.len() / count + usize::from(i < hashes.len() % count);
-        let mut leaf = hash_block(layout, 0x3DFF, take, base + i as u64);
+        let mut leaf = hash_block(layout, 0x3DFF, take, base + i as u64 * step);
         put_hashes(&mut leaf.data, LEAF_HEADER, &hashes[next..next + take]);
         if i + 1 < count {
-            put32(&mut leaf.data, 0, (base + i as u64 + 1) as u32);
+            put32(&mut leaf.data, 0, (base + (i as u64 + 1) * step) as u32);
         }
         if i > 0 {
-            put32(&mut leaf.data, 4, (base + i as u64 - 1) as u32);
+            put32(&mut leaf.data, 4, (base + (i as u64 - 1) * step) as u32);
         }
         next += take;
         put32(&mut node.data, LEAF_HEADER + i * 8, hashes[next - 1].0);
-        put32(&mut node.data, LEAF_HEADER + i * 8 + 4, (base + i as u64) as u32);
+        put32(&mut node.data, LEAF_HEADER + i * 8 + 4, (base + i as u64 * step) as u32);
         leaves.push(leaf);
     }
     if count > 1 {
@@ -241,7 +251,7 @@ fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<V
         for (j, &free) in part.iter().enumerate() {
             put16(&mut data, DATA_HEADER + j * 2, free);
         }
-        let offset = FREE_OFFSET / layout.block as u64 + i as u64;
+        let offset = FREE_OFFSET / layout.fsblock as u64 + i as u64 * step;
         out.push(DirBlock { offset, data, crc_at: 4, address_at: 8 });
     }
     Ok(out)
@@ -265,15 +275,19 @@ pub fn build(layout: &Layout, entries: &[Entry]) -> Result<Image> {
 
 /// The name hash and the formats a folder goes through as it grows.
 pub fn selftest() -> bool {
-    let layout = Layout { block: 4096, fork: 336, uuid: &[7; 16], inode: 131, parent: 128 };
-    let formats = |count: u32| {
+    let formats = |fsblock: usize, count: u32| {
+        let layout = Layout { block: 4096, fsblock, fork: 336, uuid: &[7; 16], inode: 131, parent: 128 };
         let entries: Vec<Entry> = (0..count)
             .map(|i| Entry { name: alloc::format!("name{i:05}").into_bytes(), inode: 200 + i as u64, ftype: 1 })
             .collect();
         match build(&layout, &entries) {
             Ok(Image::Short(_)) => Some((0, 0, 0)),
             Ok(Image::Blocks { blocks, size }) => {
-                let at = |from: u64| blocks.iter().filter(|b| b.offset >= from / 4096).count();
+                // every directory block starts a whole number of directory blocks into the file
+                if blocks.iter().any(|b| b.offset % layout.per_block() != 0) {
+                    return None;
+                }
+                let at = |from: u64| blocks.iter().filter(|b| b.offset >= from / fsblock as u64).count();
                 Some((size / 4096, at(LEAF_OFFSET) - at(FREE_OFFSET), at(FREE_OFFSET)))
             }
             Err(_) => None,
@@ -281,8 +295,10 @@ pub fn selftest() -> bool {
     };
     hash(b".") == 0x2e
         && hash(b"..") == 0x172e
-        && formats(3) == Some((0, 0, 0))
-        && formats(50) == Some((1, 0, 0))
-        && formats(300) == Some((2, 1, 0))
-        && matches!(formats(2000), Some((_, 5, 1)))
+        && [1024, 4096].into_iter().all(|bs| {
+            formats(bs, 3) == Some((0, 0, 0))
+                && formats(bs, 50) == Some((1, 0, 0))
+                && formats(bs, 300) == Some((2, 1, 0))
+                && matches!(formats(bs, 2000), Some((_, 5, 1)))
+        })
 }

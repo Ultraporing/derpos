@@ -96,6 +96,11 @@ pub fn find(disk: &mut Disk, fs: &str) -> Vec<Sealed> {
             (4096, Kind::Xfs(64)),
             (4096, Kind::Xfs(4)),
             (4096, Kind::Xfs(12)),
+            // the trees of volumes with smaller blocks
+            (1024, Kind::Xfs(52)),
+            (1024, Kind::Xfs(64)),
+            (2048, Kind::Xfs(52)),
+            (2048, Kind::Xfs(64)),
         ],
         _ => &[],
     };
