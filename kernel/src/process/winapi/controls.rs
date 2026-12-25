@@ -3,30 +3,13 @@
 
 use super::*;
 use crate::gui::native;
-use crate::gui::native_children::{self as children, BUTTON, CHECKBOX, EDIT, GROUP, LISTBOX, RADIO, STATIC};
+use crate::gui::native_children::{self as children, control_kind};
 
 const LB_ERR: u64 = u64::MAX;
 
-/// Kind and whether it is an automatic radio button, by class and style.
-fn kind(class: &str, style: u64) -> Option<(u8, bool)> {
-    Some(match class {
-        "button" => match style & 0xF {
-            2 | 3 | 5 | 6 => (CHECKBOX, false),
-            4 => (RADIO, false),
-            9 => (RADIO, true),
-            7 => (GROUP, false),
-            _ => (BUTTON, false),
-        },
-        "static" => (STATIC, false),
-        "edit" => (EDIT, false),
-        "listbox" => (LISTBOX, false),
-        _ => return None,
-    })
-}
-
 /// `CreateWindowExW` of a control class below a window; None if the class is not one of the system's.
 pub(super) fn create(p: &mut Process, rsp: u64, a: [u64; 4], class: &str, parent: u32) -> Option<Done> {
-    let (kind, auto) = kind(class, a[3])?;
+    let (kind, auto) = control_kind(class, a[3])?;
     let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
     let (width, height) = (a_stack(p, rsp, 2), a_stack(p, rsp, 3));
     let text = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };

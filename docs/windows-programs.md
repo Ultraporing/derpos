@@ -254,9 +254,18 @@ goes on at the procedure on the program's own stack, which returns into the call
   date and time, version, PSP, end (4Ch).
 - `USER` and `GDI`: top level windows on the desktop, a message loop, window procedures, painting with `TextOut`,
   rectangles, lines and solid brushes, timers, `MessageBox`.
-- Not there yet: controls and child windows, menus, dialogs, resources, `wsprintf`, fonts and bitmaps, mouse capture,
-  searching folders, segments larger than 64 KiB, NE libraries. A program that needs one of these is refused or
-  stopped. Only test programs of this repository have been run, in QEMU without KVM, which ignores segment limits:
+- Controls: `BUTTON` (check boxes, radio buttons and group boxes too), `STATIC`, `EDIT` and `LISTBOX` as children of a
+  window, with `WM_COMMAND`, `SetDlgItemText`, `GetDlgItemInt`, `SendDlgItemMessage`, check marks and `EnableWindow`;
+  they are the Windows layer's controls.
+- Menus (from the class, `CreateWindow`, `LoadMenu` or `CreateMenu`/`AppendMenu`) with `CheckMenuItem`,
+  `EnableMenuItem` and `GetSubMenu`; `LoadString`; `wsprintf` and `wvsprintf`.
+- Modal dialogs: `DialogBox`, `DialogBoxParam` and `EndDialog` from a dialog template, with Tab, the arrows, Enter,
+  Escape and mnemonics. A dialog unit is 2 by 2 pixels. The kernel reads menus, dialog templates and string tables
+  from the file when it loads it (256 resources, 256 KiB).
+- Not there yet: `CreateDialog` (modeless dialogs), a dialog's own menu or window class, `FindResource` and
+  `LoadResource`, icons, cursors and accelerators, `TrackPopupMenu`, moving or hiding controls, combo boxes and
+  scroll bars, fonts and bitmaps, mouse capture, searching folders, segments larger than 64 KiB, NE libraries. A program
+  that needs one of these is refused or stopped. Only test programs of this repository have been run, in QEMU without KVM, which ignores segment limits:
   real Windows 3.x programs are likely to need more.
 
 ## Exceptions and unwinding

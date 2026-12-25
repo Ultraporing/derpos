@@ -1,19 +1,22 @@
 //! USER: window classes, windows on the desktop (those of the Windows layer, `gui/native.rs`), the message loop,
 //! painting, timers and message boxes. Handles are small numbers of the kernel's own tables.
 
-use super::api::{Call, Far, Function, function};
+use super::api::{Call, Enter, Far, Function, function};
+use super::dialog::Modal;
+use super::resources::{self, Name};
 use super::*;
-use crate::gui::native::{self, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_PAINT, WM_QUIT, WM_TIMER};
+use super::{controls, menus};
+use crate::gui::native::{self, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_PAINT};
+use crate::gui::native_children as children;
 
 pub(super) const API: &[Function] = &[
     function("USER", 1, "MESSAGEBOX", 12, message_box),
     function("USER", 5, "INITAPP", 2, one),
-    function("USER", 6, "POSTQUITMESSAGE", 2, post_quit),
     function("USER", 10, "SETTIMER", 10, set_timer),
     function("USER", 12, "KILLTIMER", 4, kill_timer),
     function("USER", 13, "GETTICKCOUNT", 0, tick_count),
-    function("USER", 22, "SETFOCUS", 2, zero),
     function("USER", 33, "GETCLIENTRECT", 6, client_rect),
+    function("USER", 22, "SETFOCUS", 2, set_focus),
     function("USER", 37, "SETWINDOWTEXT", 6, set_window_text),
     function("USER", 39, "BEGINPAINT", 6, begin_paint),
     function("USER", 40, "ENDPAINT", 6, one),
@@ -25,21 +28,16 @@ pub(super) const API: &[Function] = &[
     function("USER", 68, "RELEASEDC", 4, one),
     function("USER", 104, "MESSAGEBEEP", 2, zero),
     function("USER", 107, "DEFWINDOWPROC", 10, default_procedure),
-    function("USER", 108, "GETMESSAGE", 10, get_message),
-    function("USER", 109, "PEEKMESSAGE", 12, peek_message),
-    function("USER", 110, "POSTMESSAGE", 10, post_message),
-    function("USER", 111, "SENDMESSAGE", 10, send_message),
     function("USER", 113, "TRANSLATEMESSAGE", 4, zero),
-    function("USER", 114, "DISPATCHMESSAGE", 4, dispatch_message),
     function("USER", 124, "UPDATEWINDOW", 2, update_window),
     function("USER", 125, "INVALIDATERECT", 8, invalidate),
     function("USER", 173, "LOADCURSOR", 6, one),
     function("USER", 174, "LOADICON", 6, one),
 ];
 
-const HWND: u16 = 0x0100;
+pub(super) const HWND: u16 = 0x0100;
 pub(super) const HDC: u16 = 0x0200;
-/// Window classes and windows one program may have; a window's slot is not used again.
+/// Window classes and windows one program may have; only a dialog's slot is used again.
 const CLASSES: usize = 64;
 const SLOTS: usize = 64;
 /// `CW_USEDEFAULT` of 16 bit Windows.
@@ -49,31 +47,65 @@ pub(super) struct Class {
     name: Vec<u8>,
     procedure: Far,
     background: Option<u32>,
+    menu: Option<Name>,
 }
 
 /// What USER and GDI keep for a program.
 #[derive(Default)]
 pub(super) struct Windows {
     classes: Vec<Class>,
-    /// By handle: the desktop's window and its procedure.
+    /// By handle: the desktop's window (0: free) and its procedure.
     slots: Vec<(u32, Far)>,
     pub brushes: Vec<u32>,
-    quit: Option<u16>,
+    pub quit: Option<u16>,
+    /// The menus of the Windows layer by handle (0: free).
+    pub menus: Vec<u64>,
+    /// The controls by handle.
+    pub controls: Vec<controls::Control>,
+    /// The modal dialogs that are open, the innermost last.
+    pub modals: Vec<Modal>,
 }
 
 impl Windows {
     /// The desktop's window of a window handle.
     pub fn window(&self, handle: u16) -> Option<(u32, Far)> {
-        self.slots.get(handle.checked_sub(HWND)? as usize).copied()
+        self.slots.get(handle.checked_sub(HWND)? as usize).copied().filter(|s| s.0 != 0)
     }
 
     /// The desktop's window of a device context.
     pub fn context(&self, handle: u16) -> Option<u32> {
-        Some(self.slots.get(handle.checked_sub(HDC)? as usize)?.0)
+        Some(self.slots.get(handle.checked_sub(HDC)? as usize)?.0).filter(|&id| id != 0)
     }
 
-    fn handle_of(&self, id: u32) -> u16 {
+    pub fn handle_of(&self, id: u32) -> u16 {
         self.slots.iter().position(|s| s.0 == id).map_or(0, |n| HWND + n as u16)
+    }
+
+    /// A handle for the desktop's window `id`; None if the program has had its share.
+    pub fn add(&mut self, id: u32, procedure: Far) -> Option<u16> {
+        let n = match self.slots.iter().position(|s| s.0 == 0) {
+            Some(n) => {
+                self.slots[n] = (id, procedure);
+                n
+            }
+            None if self.slots.len() < SLOTS => {
+                self.slots.push((id, procedure));
+                self.slots.len() - 1
+            }
+            None => return None,
+        };
+        Some(HWND + n as u16)
+    }
+
+    /// Frees the handle of a window that is gone.
+    pub fn remove(&mut self, handle: u16) {
+        if let Some(slot) = handle.checked_sub(HWND).and_then(|n| self.slots.get_mut(n as usize)) {
+            slot.0 = 0;
+        }
+    }
+
+    pub fn is_dialog(&self, handle: u16) -> bool {
+        self.modals.iter().any(|m| m.handle() == handle)
     }
 }
 
@@ -91,7 +123,7 @@ fn window(call: &mut Call, at: u32) -> Option<Option<(u32, Far)>> {
     Some(call.process.win16.as_ref()?.windows.window(handle))
 }
 
-fn tick_count(_: &mut Call) -> Option<u32> {
+pub(super) fn tick_count(_: &mut Call) -> Option<u32> {
     Some((cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32)
 }
 
@@ -112,15 +144,22 @@ fn register_class(call: &mut Call) -> Option<u32> {
     if windows.classes.len() >= CLASSES {
         return Some(0);
     }
+    let menu = far(18);
+    let menu = match menu == Far::default() {
+        true => None,
+        false => Some(resources::name_at(call, menu)?),
+    };
+    let windows = &mut call.process.win16.as_mut()?.windows;
     let background = gdi::background(windows, word(16));
-    windows.classes.push(Class { name, procedure: far(2), background });
+    windows.classes.push(Class { name, procedure: far(2), background, menu });
     Some(0xC000 + windows.classes.len() as u32 - 1)
 }
 
-/// CreateWindow(class, title, style, x, y, width, height, parent, menu, instance, parameter): top level windows only.
-/// The procedure gets WM_CREATE before the call returns.
+/// CreateWindow(class, title, style, x, y, width, height, parent, menu, instance, parameter): top level windows, and
+/// controls of the system's classes below them. A top level window's procedure gets WM_CREATE before the call returns.
 fn create_window(call: &mut Call) -> Option<u32> {
     let parameter = call.long(0)?;
+    let menu = call.word(6)?;
     let (parent, height, width) = (call.word(8)?, call.word(10)? as i16, call.word(12)? as i16);
     let (y, x, style) = (call.word(14)? as i16, call.word(16)? as i16, call.long(18)?);
     let (title_at, class_at) = (call.far(22)?, call.far(26)?);
@@ -134,17 +173,27 @@ fn create_window(call: &mut Call) -> Option<u32> {
         call.print(b"\nthis Windows program needs the desktop: start it after 'gui'\n");
         return Some(0);
     }
+    if parent != 0 {
+        let Some(name) = name else { return Some(0) };
+        let Some((id, _)) = call.process.win16.as_ref()?.windows.window(parent) else { return Some(0) };
+        let class: alloc::string::String = name.iter().map(|&b| b as char).collect();
+        let rect = (x as i32, y as i32, (width as i32).max(1), (height as i32).max(1));
+        return Some(controls::create(call, id, &class, style, menu, rect, title) as u32);
+    }
     let owner = call.process.id;
     let windows = &call.process.win16.as_ref()?.windows;
     let class = match &name {
         Some(name) => windows.classes.iter().find(|c| c.name == *name),
         None => windows.classes.get(class_at.offset.wrapping_sub(0xC000) as usize),
     };
-    let Some((procedure, background)) = class.map(|c| (c.procedure, c.background)) else { return Some(0) };
-    // children and controls are not there yet
-    if parent != 0 || windows.slots.len() >= SLOTS {
+    let Some((procedure, background, class_menu)) = class.map(|c| (c.procedure, c.background, c.menu.as_ref())) else {
         return Some(0);
-    }
+    };
+    // the program's menu, else the class's
+    let class_menu = class_menu.filter(|_| menu == 0).map(|m| match m {
+        Name::Number(n) => Name::Number(*n),
+        Name::Text(t) => Name::Text(t.clone()),
+    });
     let style = crate::gui::native_place::effective(style);
     let (border, top) = crate::gui::native_place::insets(style);
     let (width, height) = if width == DEFAULT || height == DEFAULT {
@@ -162,9 +211,17 @@ fn create_window(call: &mut Call) -> Option<u32> {
             (w.place.x, w.place.y) = (x as i32 + border, y as i32 + top);
         }
     });
+    let menu = class_menu.map_or(menu, |name| menus::load(call, &name));
     let win16 = call.process.win16.as_mut()?;
-    win16.windows.slots.push((id, procedure));
-    let handle = HWND + win16.windows.slots.len() as u16 - 1;
+    let Some(handle) = win16.windows.add(id, procedure) else {
+        native::close(id);
+        return Some(0);
+    };
+    let bar = menus::native(call, menu);
+    if bar != 0 {
+        crate::gui::native_place::set_menu(id, bar);
+    }
+    let win16 = call.process.win16.as_mut()?;
     // CREATESTRUCT: parameter, instance, menu, parent, height, width, y, x, style, name, class, extended style
     let at = Far { segment: win16.scratch, offset: 0 };
     let mut create = [0u8; 34];
@@ -178,7 +235,7 @@ fn create_window(call: &mut Call) -> Option<u32> {
         create[n..n + 4].copy_from_slice(&((far.segment as u32) << 16 | far.offset as u32).to_le_bytes());
     }
     call.write(at, &create)?;
-    call.enter(procedure, (handle, WM_CREATE as u16, 0, (at.segment as u32) << 16), Some(handle));
+    call.enter(Enter::new(procedure, (handle, WM_CREATE as u16, 0, (at.segment as u32) << 16), Some(handle)));
     Some(handle as u32)
 }
 
@@ -187,7 +244,7 @@ fn destroy(call: &mut Call, handle: u16, result: u16) -> Option<u32> {
     let Some((id, procedure)) = call.process.win16.as_ref()?.windows.window(handle) else { return Some(0) };
     if native::peek(id, |_| ()).is_some() {
         native::close(id);
-        call.enter(procedure, (handle, WM_DESTROY as u16, 0, 0), Some(result));
+        call.enter(Enter::new(procedure, (handle, WM_DESTROY as u16, 0, 0), Some(result)));
     }
     Some(result as u32)
 }
@@ -212,7 +269,7 @@ fn default_procedure(call: &mut Call) -> Option<u32> {
 }
 
 /// The paint is taken: the class background is erased where asked for.
-fn paint(w: &mut native::Native) {
+pub(super) fn paint(w: &mut native::Native) {
     w.paint = false;
     if core::mem::take(&mut w.erase)
         && let Some(color) = w.background
@@ -221,97 +278,11 @@ fn paint(w: &mut native::Native) {
     }
 }
 
-fn post_quit(call: &mut Call) -> Option<u32> {
-    let code = call.word(0)?;
-    call.process.win16.as_mut()?.windows.quit = Some(code);
-    Some(0)
-}
-
-/// The next message: (window handle, message, wparam, lparam); with `wait` it sleeps until there is one.
-fn next_message(call: &mut Call, only: u16, wait: bool) -> Option<Option<(u16, u16, u16, u32)>> {
-    let owner = call.process.id;
-    let filter = call.process.win16.as_ref()?.windows.window(only).map(|w| w.0);
-    loop {
-        if let Some((id, event)) = native::next_message(owner, filter, cpu::ticks()) {
-            let handle = call.process.win16.as_ref()?.windows.handle_of(id);
-            return Some(Some((handle, event.message as u16, event.wparam as u16, event.lparam as u32)));
-        }
-        if let Some(code) = call.process.win16.as_ref()?.windows.quit {
-            return Some(Some((0, WM_QUIT as u16, code, 0)));
-        }
-        if !wait {
-            return Some(None);
-        }
-        // Ctrl+C: the program is ended when the call returns
-        if call.process.interrupted() {
-            return Some(Some((0, WM_QUIT as u16, 0, 0)));
-        }
-        call.process.own.unlock();
-        task::wait(task::message_key(owner), 1);
-        call.process.own.lock();
-    }
-}
-
-/// MSG: window, message, wparam (words), lparam, time, pointer (two words each).
-fn put_message(call: &mut Call, at: Far, (handle, message, wparam, lparam): (u16, u16, u16, u32)) -> Option<()> {
-    let mut data = [0u8; 18];
-    for (n, value) in [(0, handle), (2, message), (4, wparam)] {
-        data[n..n + 2].copy_from_slice(&value.to_le_bytes());
-    }
-    data[6..10].copy_from_slice(&lparam.to_le_bytes());
-    data[10..14].copy_from_slice(&tick_count(call)?.to_le_bytes());
-    call.write(at, &data)
-}
-
-fn get_message(call: &mut Call) -> Option<u32> {
-    let (only, at) = (call.word(4)?, call.far(6)?);
-    let message = next_message(call, only, true)??;
-    put_message(call, at, message)?;
-    Some((message.1 as u32 != WM_QUIT) as u32)
-}
-
-fn peek_message(call: &mut Call) -> Option<u32> {
-    let (only, at) = (call.word(6)?, call.far(8)?);
-    let Some(message) = next_message(call, only, false)? else { return Some(0) };
-    put_message(call, at, message)?;
-    Some(1)
-}
-
-fn dispatch_message(call: &mut Call) -> Option<u32> {
-    let at = call.far(0)?;
-    let data: [u8; 10] = call.read(at)?;
-    let word = |n: usize| u16::from_le_bytes([data[n], data[n + 1]]);
-    let (handle, message, wparam) = (word(0), word(2), word(4));
-    let lparam = u32::from_le_bytes([data[6], data[7], data[8], data[9]]);
-    let Some((_, mut procedure)) = call.process.win16.as_ref()?.windows.window(handle) else { return Some(0) };
-    // a timer with a function calls that one
-    if message as u32 == WM_TIMER && lparam != 0 {
-        procedure = Far::from(lparam);
-    }
-    call.enter(procedure, (handle, message, wparam, lparam), None);
-    Some(0)
-}
-
-fn send_message(call: &mut Call) -> Option<u32> {
-    let (lparam, wparam, message, handle) = (call.long(0)?, call.word(4)?, call.word(6)?, call.word(8)?);
-    if let Some((_, procedure)) = call.process.win16.as_ref()?.windows.window(handle) {
-        call.enter(procedure, (handle, message, wparam, lparam), None);
-    }
-    Some(0)
-}
-
-fn post_message(call: &mut Call) -> Option<u32> {
-    let (lparam, wparam, message) = (call.long(0)?, call.word(4)?, call.word(6)?);
-    let Some((id, _)) = window(call, 8)? else { return Some(0) };
-    native::post(id, message as u32, wparam as u64, lparam as u64);
-    Some(1)
-}
-
 fn update_window(call: &mut Call) -> Option<u32> {
     let handle = call.word(0)?;
     let Some((id, procedure)) = call.process.win16.as_ref()?.windows.window(handle) else { return Some(0) };
     if native::peek(id, |w| w.paint) == Some(true) {
-        call.enter(procedure, (handle, WM_PAINT as u16, 0, 0), Some(1));
+        call.enter(Enter::new(procedure, (handle, WM_PAINT as u16, 0, 0), Some(1)));
     }
     Some(1)
 }
@@ -362,9 +333,17 @@ fn get_dc(call: &mut Call) -> Option<u32> {
 
 fn set_window_text(call: &mut Call) -> Option<u32> {
     let at = call.far(0)?;
-    let title = call.text(at)?;
-    if let Some((id, _)) = window(call, 4)? {
-        native::with(id, |w| w.title = title);
+    let title = controls::text_of(call, at)?;
+    let handle = call.word(4)?;
+    controls::set_text(call, handle, title)
+}
+
+/// SetFocus of a control: it gets the keys of its window.
+fn set_focus(call: &mut Call) -> Option<u32> {
+    let handle = call.word(0)?;
+    if let Some((window, control)) = controls::native_of(call, handle) {
+        let index = children::children(window).iter().position(|(c, ..)| c.handle == control);
+        native::with(window, |w| w.focus = index);
     }
     Some(0)
 }

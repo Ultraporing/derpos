@@ -6,11 +6,17 @@
 //! is served as a DOS call (`dos.rs`).
 
 mod api;
+mod controls;
+mod dialog;
 mod dos;
+mod format;
 mod gdi;
 mod image;
 mod kernel;
 mod memory;
+mod menus;
+mod messages;
+mod resources;
 mod user;
 
 pub(super) use image::is_ne;
@@ -46,6 +52,8 @@ pub(super) struct Win16 {
     /// The LDT indexes of the global blocks.
     globals: BTreeSet<usize>,
     windows: user::Windows,
+    /// Menus, dialog templates and string tables of the program's file.
+    resources: Vec<resources::Resource>,
 }
 
 /// How the first thread starts.
@@ -58,7 +66,7 @@ pub(super) struct Start {
 
 /// Checks of the local heap, for `selftest`.
 pub(super) fn selftest() -> bool {
-    memory::selftest()
+    memory::selftest() && format::selftest()
 }
 
 impl Process {
@@ -92,6 +100,7 @@ impl Process {
             local: memory::Local::new(image.heap),
             globals: BTreeSet::new(),
             windows: user::Windows::default(),
+            resources: image.resources,
         });
         let path = String::from(arguments.first().copied().unwrap_or_default()).replace('/', "\\");
         // the environment: variables, an empty string, then the number of strings after it and the program's path
@@ -186,8 +195,8 @@ fn enter(process: &mut Process, frame: &mut Frame, thunk: u16, e: api::Enter) ->
     let mut words = Vec::new();
     words.extend(e.result);
     let thunks = frame.cs as u16;
-    // the thunk's `retf`, or the stub behind it that returns the value kept
-    let back = thunk.checked_add(if e.result.is_some() { 11 } else { 8 })?;
+    // the thunk's `retf`, or the stub behind it: it returns the value kept or calls the function again
+    let back = thunk.checked_add(if e.result.is_some() || e.again { 11 } else { 8 })?;
     words.extend([window, message, wparam, (lparam >> 16) as u16, lparam as u16, thunks, back]);
     // as pushed: the last word is at the lowest address
     let data: Vec<u8> = words.iter().rev().flat_map(|w| w.to_le_bytes()).collect();
