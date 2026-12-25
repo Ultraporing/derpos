@@ -55,6 +55,11 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run zneres.exe",
         "run znecode.exe",
         "echo alive",
+        "run z32thr.exe",
+        "run z32thf.exe",
+        "run z32thr.exe",
+        "run z32lst.exe",
+        "run z32prk.exe",
     ]
 }
 
@@ -192,6 +197,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "c32: file 10 line 123",
         "c32: gone 1",
         "c32: atexit ran",
+        "c32: threads ok",
         "exit code 7",
     ];
     r.check(
@@ -231,5 +237,31 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
             && o[48].contains("about to try")
             && !o[48].contains("NOT STOPPED")
             && o[49].contains("alive"),
+    );
+    let threads = [
+        "threads, waits and critical section ok",
+        "suspended thread and ExitThread ok",
+        "DllMain and TLS callbacks of threads ok",
+        "DisableThreadLibraryCalls ok",
+        "bad waits refused",
+        "process detach ok",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program with threads: waits, critical sections, thread local storage, DllMain",
+        threads.iter().all(|w| o[50].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program whose thread faults ends as a whole, the system goes on",
+        o[51].contains("CPU exception 14") && threads.iter().all(|w| o[52].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program: the end of its last thread ends the process with the DLL detach calls",
+        o[53].matches("process detach ok").count() == 1 && o[53].contains("exit code 7"),
+    );
+    let stopped = ["process detach ok", "other threads stopped", "orphaned section taken", "exit code 7"];
+    r.check(
+        "32 bit Windows program: the other threads stop before the DLL detach calls, their sections do not hang it",
+        stopped.iter().all(|w| o[54].contains(w)),
     );
 }

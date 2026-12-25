@@ -13,6 +13,7 @@ mod modules;
 mod start;
 mod stubs;
 mod table;
+mod threads;
 
 pub(super) use image::is_pe32;
 
@@ -26,6 +27,13 @@ pub(super) struct Win32 {
     modules: Vec<dlls::Module>,
     /// The indices of `TlsAlloc` that are taken.
     tls_taken: u64,
+    /// The `__declspec(thread)` data each thread gets a copy of.
+    tls: Vec<Vec<u8>>,
+    /// The code a new thread starts with.
+    thread_start: u32,
+    /// The threads the program made that have not ended.
+    threads: Vec<threads::Thread>,
+    shared: threads::Shared,
 }
 
 /// How the first thread starts.
@@ -49,6 +57,9 @@ const PARAMETERS: u64 = 0x800;
 /// Where `set_arguments` of the 64 bit layer puts the wide command line (`winapi`: `SCRATCH`).
 const SCRATCH: u64 = 0x1_2000;
 const FRAME: u64 = 0x1_4000;
+/// Flags the code around the program reads: by module at `QUIET`, which `DllMain` wants to hear nothing of threads.
+const NOTIFY: u64 = 0x1_5000;
+const QUIET: u32 = 8;
 const LINE: u64 = FRAME + 0x800;
 /// The stubs, and the stack above.
 const STUBS: u64 = 0x3F00_0000;
@@ -72,27 +83,23 @@ impl Process {
             let slot = import.slot as usize;
             image.data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());
         }
-        let tls_array = {
+        let templates = {
             // the program's thread local storage comes first, as on Windows
             let mut all: Vec<&mut image::Image> = core::iter::once(&mut image).chain(&mut loader.images).collect();
-            self.load_tls(&mut all)?
+            start::tls_templates(&mut all)?
         };
         let mut calls = Vec::new();
         for &index in &loader.order {
-            start::calls_of(&loader.images[index], true, &mut calls);
+            start::calls_of(&loader.images[index], Some(index), &mut calls);
         }
-        start::calls_of(&image, false, &mut calls);
+        start::calls_of(&image, None, &mut calls);
         let mut code = core::mem::take(&mut loader.stubs.code);
-        let mut entry = image.entry;
-        if !calls.is_empty() {
-            entry = STUBS as u32 + code.len() as u32;
-            code.extend_from_slice(&start::code(entry, &calls, image.entry));
-        }
+        let entries = start::code(&mut code, &calls, image.entry);
         self.copy_in(BASE + STUBS, &code, false, true)?;
         for loaded in core::iter::once(&image).chain(&loader.images) {
             self.place_image(loaded)?;
         }
-        for page in [TEB, PEB, SCRATCH, FRAME] {
+        for page in [TEB, PEB, SCRATCH, FRAME, NOTIFY] {
             self.map(BASE + page, true, false)?;
         }
         let mut at = STACK_TOP - STACK_SIZE;
@@ -103,13 +110,9 @@ impl Process {
         // the entry point may return: that ends the program with what is in EAX
         let stack = (STACK_TOP - 32) & !15;
         self.copy_in(BASE + stack - 4, &(STUBS as u32).to_le_bytes(), true, false)?;
-        // the thread environment block: exception list, stack, itself, the process block
-        for (offset, value) in [(0, u32::MAX as u64), (4, STACK_TOP), (8, STACK_TOP - STACK_SIZE)] {
-            self.copy_in(BASE + TEB + offset, &(value as u32).to_le_bytes(), true, false)?;
-        }
-        self.copy_in(BASE + TEB + 0x18, &(TEB as u32).to_le_bytes(), true, false)?;
-        self.copy_in(BASE + TEB + 0x30, &(PEB as u32).to_le_bytes(), true, false)?;
-        self.copy_in(BASE + TEB + 0x2C, &tls_array.to_le_bytes(), true, false)?;
+        let tls_array = self.place_tls(&templates, start::TLS_AREA)?;
+        let block = threads::Block { tls_array, stack_top: STACK_TOP, stack_low: STACK_TOP - STACK_SIZE };
+        self.write_teb(TEB, block)?;
         self.copy_in(BASE + PEB + 8, &image.base.to_le_bytes(), true, false)?;
         // the process parameters, all zero: the C runtime reads their flags when it ends
         self.copy_in(BASE + PEB + 0x10, &((PEB + PARAMETERS) as u32).to_le_bytes(), true, false)?;
@@ -125,10 +128,13 @@ impl Process {
         self.map_limit = BASE + STACK_TOP - STACK_SIZE - PAGE;
         self.gs_base = BASE + TEB;
         let (missing, modules) = (loader.stubs.names, loader.modules);
-        self.win32 = Some(Win32 { missing, image: image.base, modules, tls_taken: 0 });
+        let (tls, thread_start, threads) = (templates, entries.thread, Vec::new());
+        let image = image.base;
+        let shared = Default::default();
+        self.win32 = Some(Win32 { missing, image, modules, tls_taken: 0, tls, thread_start, threads, shared });
         let descriptor = cpu::UserDesc { entry: u32::MAX, base: TEB as u32, limit: 0xFFF, flags: 0x41 };
         let tls = descriptor.descriptor().ok_or("no segment for the thread environment block")?;
-        Ok(Start { entry: entry as u64, stack: stack - 4, tls, teb: BASE + TEB })
+        Ok(Start { entry: entries.main as u64, stack: stack - 4, tls, teb: BASE + TEB })
     }
 
     /// The headers and then the sections, each with its rights.
@@ -149,24 +155,67 @@ impl Process {
     }
 }
 
+/// Functions that may wait: they run without the process's lock, or no other thread could end the wait.
+const FREE: &[&str] =
+    &["Sleep", "SwitchToThread", "EnterCriticalSection", "WaitForSingleObject", "WaitForMultipleObjects"];
+
 /// `int 0x80` from a 32 bit Windows program: a function of its stubs. None if the thread is not one of such a program.
 /// Interrupts are off; true if the thread has ended.
 pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
     let process = current().filter(|p| p.win32.is_some())?;
-    // the process outlives this call: `run` waits for its thread
+    // the process outlives this call: `run` waits for all its threads
     let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
+    let number = frame.saved[14] as u32;
+    let esp = frame.rsp as u32 as u64;
     cpu::sti();
-    own.lock();
-    let outcome = calls::call(process, frame.saved[14] as u32, frame.rsp as u32 as u64, frame.saved[12]);
-    own.unlock();
-    cpu::cli();
+    let waits = matches!(number, stubs::THREAD_GATE | stubs::LOADER_LOCK | stubs::EXIT_CLAIM)
+        || table::FUNCTIONS.get(number as usize).is_some_and(|f| FREE.contains(&f.name));
+    if !waits {
+        own.lock();
+    }
+    let outcome = match number {
+        stubs::THREAD_GATE => {
+            process.wait_resumed();
+            Ok(0)
+        }
+        stubs::LOADER_LOCK => {
+            process.lock_loader();
+            Ok(0)
+        }
+        stubs::LOADER_UNLOCK => {
+            process.unlock_loader(false);
+            Ok(0)
+        }
+        stubs::THREAD_LEAVES => Ok(process.leaving()),
+        // a thread that comes second is stopped on the way back
+        stubs::EXIT_CLAIM => Ok(process.claim_exit().unwrap_or(0)),
+        stubs::THREAD_END => {
+            let code = process.peek32(BASE + esp + 4);
+            process.end_thread32(code);
+            own.unlock();
+            cpu::cli();
+            task::exit_user();
+            return Some(true);
+        }
+        _ => calls::call(process, number, esp),
+    };
     Some(match outcome {
         Ok(result) => {
+            if !waits {
+                own.unlock();
+            }
+            cpu::cli();
             frame.saved[14] = result as u32 as u64;
             killed(frame)
         }
         Err(code) => {
-            end(code);
+            if waits {
+                own.lock();
+            }
+            process.thread_exit(true, code);
+            own.unlock();
+            cpu::cli();
+            task::exit_user();
             true
         }
     })

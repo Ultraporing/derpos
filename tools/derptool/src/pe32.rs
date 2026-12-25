@@ -10,7 +10,9 @@ const SIZE: u32 = 0x4000;
 const HEADERS: usize = 0x200;
 
 mod dll;
+mod threads;
 pub use dll::{failing_dll, failing_program, library, library_user};
+pub use threads::{last_thread, stopped_threads, thread_fault, thread_library, threads};
 
 const KERNEL32: &[&str] = &[
     "ExitProcess",

@@ -125,7 +125,18 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> 
             let path = p.installation().windows_name(&path);
             p.cut_name(path, args[1], args[2], true)
         }
-        "FreeLibrary" | "DisableThreadLibraryCalls" => 1,
+        "FreeLibrary" => 1,
+        "DisableThreadLibraryCalls" => {
+            let index = p.win32.as_ref()?.modules.iter().position(|m| m.base as u64 == args[0]);
+            if let Some(index) = index {
+                let flag = BASE + NOTIFY + (QUIET + index as u32) as u64;
+                if p.accessible(flag, 1, true) {
+                    // SAFETY: one writable byte of the program, checked
+                    unsafe { (flag as *mut u8).write_volatile(1) }
+                }
+            }
+            index.is_some() as u64
+        }
         _ => return None,
     })
 }

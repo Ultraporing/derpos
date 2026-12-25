@@ -5,18 +5,18 @@ use super::{BASE, DATA, Program, TEXT};
 
 impl Program {
     /// Code from here on is the function `name` of the DLL.
-    fn function(&self) -> u32 {
+    pub(super) fn function(&self) -> u32 {
         TEXT + self.code.len() as u32
     }
 
     /// A value in the data that is an address of the image.
-    fn pointer(&mut self, at: usize, address: u32) {
+    pub(super) fn pointer(&mut self, at: usize, address: u32) {
         self.set(at, address);
         self.data_fixes.push(at);
     }
 
     /// The thread local storage: a block of the number 5 and 4 zero bytes, and a callback.
-    fn thread_data(&mut self, callback: u32, index: u32) {
+    pub(super) fn thread_data(&mut self, callback: u32, index: u32) {
         let template = self.space(4);
         self.set((template - BASE - DATA) as usize, 5);
         let callbacks = self.space(8);
@@ -31,7 +31,7 @@ impl Program {
     }
 
     /// The export directory: `functions` are numbered from 1, a `Err` one is forwarded.
-    fn export_table(&mut self, functions: &[(&str, Result<u32, &str>)]) {
+    pub(super) fn export_table(&mut self, functions: &[(&str, Result<u32, &str>)]) {
         let start = self.space(40);
         let count = functions.len();
         let addresses = self.space(count * 4) - BASE - DATA;

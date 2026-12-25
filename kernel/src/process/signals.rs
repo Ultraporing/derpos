@@ -77,6 +77,7 @@ impl Process {
         self.shared.kill.load(Ordering::Acquire)
             || self.own.exiting.load(Ordering::Acquire)
             || self.replaced()
+            || self.stopped32()
             || self.waking_signals() != 0
     }
 
@@ -221,7 +222,8 @@ pub(super) fn killed_for(process: Option<&mut Process>, frame: &mut Frame, after
         return true;
     }
     // another thread ended the program, or replaces it with another one
-    if p.own.exiting.load(Ordering::Acquire) || p.replaced() {
+    // or a 32 bit Windows program ends, and this is not the thread that ends it
+    if p.own.exiting.load(Ordering::Acquire) || p.replaced() || p.stopped32() {
         p.thread_exit(false, 0);
         task::exit_user();
         return true;
