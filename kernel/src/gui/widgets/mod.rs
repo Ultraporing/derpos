@@ -33,12 +33,26 @@ pub use toggle::Toggle;
 pub use tooltip::tooltip;
 
 use super::draw::{BLACK, Canvas, Rect};
+use super::theme;
 use crate::text;
 
-pub const FACE: u32 = 0xE0E0E0;
-pub const HOVER: u32 = 0xF4F4F4;
-pub const PRESSED: u32 = 0x90A8D0;
-pub const SELECTED: u32 = 0x1C3F94;
+/// The face of a widget, under the pointer and while pressed, and the chosen entry: the desktop theme's colours.
+pub fn face() -> u32 {
+    theme::palette().face
+}
+
+pub fn hover() -> u32 {
+    theme::palette().face_hover
+}
+
+pub fn pressed() -> u32 {
+    theme::palette().face_on
+}
+
+pub fn selected() -> u32 {
+    theme::palette().title_active
+}
+
 pub const EDGE: u32 = 0x404040;
 pub const FIELD: u32 = 0xFFFFFF;
 pub const OFF_FACE: u32 = 0xD0D0D0;

@@ -3,6 +3,7 @@
 //! shows and the hardware clock mode. Everything goes through `settings`, `clock` and `timeapi`.
 
 use super::super::draw::{BLACK, Canvas, Rect};
+use super::super::theme;
 use super::super::trace;
 use super::super::widgets::{Button, Dropdown, Ev, Segmented, SpinButton, Toggle, Ui, Widget, big_text};
 use super::timezone::{self, Out, ZonePicker};
@@ -26,7 +27,6 @@ enum View {
 }
 
 const GRAY: u32 = 0x404040;
-const BLUE: u32 = 0x1C3F94;
 /// Rows of the main view, from the top of the page.
 const CLOCK_Y: i32 = 32;
 const DATE_Y: i32 = 84;
@@ -420,7 +420,7 @@ impl Page for DateTime {
         match self.view {
             View::Picker => self.picker.paint(c, timezone::now(), local::zone_index()),
             View::Main => {
-                big_text(c, a.x, a.y + CLOCK_Y, &self.big, 3, BLUE);
+                big_text(c, a.x, a.y + CLOCK_Y, &self.big, 3, theme::palette().title_active);
                 label(c, a.x, a.y + DATE_Y, &self.day_line);
                 for (y, text) in self.rows() {
                     label(c, a.x + 50, a.y + y, text);
@@ -428,7 +428,7 @@ impl Page for DateTime {
                 label(c, a.x + 50 + 32 * 8, a.y + ROW0 + 30, "(no location service)");
                 label(c, a.x, a.y + ROW0 + 62, "Set the date and time manually");
                 label(c, a.x, a.y + ZONE_CAP, "Time zone");
-                c.label(a.x, a.y + SYNC_HEAD, "Synchronise your clock", 24, BLUE);
+                c.label(a.x, a.y + SYNC_HEAD, "Synchronise your clock", 24, theme::palette().title_active);
                 let status = timeapi::sync_status();
                 let last = match (&status.last_ok, &status.error, status.busy) {
                     (_, _, true) => String::from("Asking the time server ..."),
@@ -440,7 +440,7 @@ impl Page for DateTime {
                 label(c, a.x, a.y + SERVER_Y + 4, "Time server:");
             }
             View::Manual => {
-                c.label(a.x, a.y + 4, "Change date and time", 24, BLUE);
+                c.label(a.x, a.y + 4, "Change date and time", 24, theme::palette().title_active);
                 label(c, a.x, a.y + 44, "Date");
                 label(c, a.x, a.y + 80, "Time");
                 label(c, a.x + 70 + 84 + 3, a.y + 44, "-");
@@ -450,7 +450,7 @@ impl Page for DateTime {
             }
             View::Format => {
                 label(c, a.x, a.y + 48, "Time format");
-                c.label(a.x, a.y + 84, "Clock in the taskbar", 24, BLUE);
+                c.label(a.x, a.y + 84, "Clock in the taskbar", 24, theme::palette().title_active);
                 for (n, name) in ["Week day", "Date", "Seconds", "Week numbers"].iter().enumerate() {
                     label(c, a.x + 50, a.y + 112 + n as i32 * 28 + 2, name);
                 }

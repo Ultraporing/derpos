@@ -107,7 +107,7 @@ which 0.14 wrote by default, is not taken over: automatic time is on).
 | DateTime.TimeServers | up to 4 `name[:port]`, or `default` (time.cloudflare.com, pool.ntp.org, time.windows.com, time.google.com) |
 | DateTime.Hour24 | yes, no, auto (auto) |
 | Clock.ShowWeekday, ShowDate, ShowSeconds, ShowWeek | yes/no (yes, yes, no, no) |
-| Display.DesktopTheme | `classic` or `rat`: the colours of the desktop, window frames, taskbar and start menu; `rat` adds its wallpaper, start button and pointer (classic) |
+| Display.DesktopTheme | `classic` or `rat`: the colours of the desktop, window frames, taskbar, start menu and the widgets of the built-in programs; `rat` adds its wallpaper, start button and pointer (classic) |
 | Autostart.Enabled / Autostart.Limit | `yes`/`no`, and 1 to 1000000: run `boot.ds`, `terminal.ds`, `gui.ds` of the boot partition, and the step limit of each (`docs/autostart.md`) |
 | Storage.Mount | `d1p1`, `Games -w` (in the shell in quotes), a list of up to 8 separated by commas (`"Games -w, Music"`; `Music /mnt/music` attaches one at a path; the first becomes current, the others stay mounted in the background, `docs/volumes.md`) or `none`: mounted when the shell starts, with a login after logging in. An alias is the stable choice: disk numbers can change when disks are added or removed (none) |
 | Storage.SecureDelete | up to 8 absolute paths on DerpFS volumes, separated by commas (`/keys, /notes/diary.txt`; a folder covers everything below it), or `none`: what is rewritten or removed there has its old copy erased (`derpos.users` and `derpos.conf` always do; docs/derpfs.md#secure-delete) (none) |

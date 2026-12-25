@@ -125,6 +125,21 @@ texts!(
     Empty,
     NothingMounted,
     MountReadWrite,
+    Rename,
+    New,
+    Delete,
+    Sure,
+    Copy,
+    Paste,
+    Eject,
+    Save,
+    SaveAs,
+    Discard,
+    Cancel,
+    Remount,
+    Unsaved,
+    Set,
+    Unlock,
 );
 
 /// Checks the tables: every text and name is there and none is empty; a few known translations.

@@ -1,6 +1,7 @@
 //! About: version, uptime, processors, vector units and memory.
 
 use super::super::draw::{BLACK, Canvas, Rect};
+use super::super::theme;
 use super::super::widgets::{Ev, Ui, Widget};
 use super::{Env, Page};
 use crate::{cpu, mem, task};
@@ -62,7 +63,7 @@ impl Page for About {
 
     fn paint(&self, c: &mut Canvas, _ui: &Ui) {
         let a = self.area;
-        c.label(a.x, a.y + 2, "About this computer", 24, 0x1C3F94);
+        c.label(a.x, a.y + 2, "About this computer", 24, theme::palette().title_active);
         for (n, (name, value)) in self.lines.iter().enumerate() {
             let y = a.y + 34 + n as i32 * 24;
             c.label(a.x + 8, y, name, 16, 0x404040);

@@ -11,6 +11,7 @@ mod procs;
 mod sample;
 
 use super::draw::{BLACK, Canvas, Rect, WHITE};
+use super::theme;
 use super::trace;
 use super::widgets::{Button, Ev, Segmented, Ui, Widget, centered};
 use crate::text;
@@ -116,12 +117,12 @@ impl TaskManager {
         }
         if let Some((x, y, _)) = self.menu {
             let m = Rect::new(x, y, MENU_W, MENU_ROW * MENU_ITEMS.len() as i32 + 4);
-            c.fill(m, 0xF0F0F0);
+            c.fill(m, theme::palette().button);
             c.frame(m, 0x202020);
             for (n, item) in MENU_ITEMS.iter().enumerate() {
                 let r = Rect::new(m.x + 2, m.y + 2 + n as i32 * MENU_ROW, m.w - 4, MENU_ROW);
                 if ui.hover(r) {
-                    c.fill(r, 0x90A8D0);
+                    c.fill(r, theme::palette().face_on);
                 }
                 c.label(r.x + 8, r.y + 3, item, (r.w - 16) / 8, BLACK);
             }
@@ -129,7 +130,7 @@ impl TaskManager {
         if let Some((pid, name)) = &self.confirm {
             let d = dialog(content);
             c.fill(Rect::new(d.x + 4, d.y + 4, d.w, d.h), 0x303030);
-            c.fill(d, 0xC0C0C0);
+            c.fill(d, theme::palette().window);
             c.frame(d, 0x202020);
             c.fill(Rect::new(d.x + 2, d.y + 2, d.w - 4, 22), 0xA02020);
             c.label(d.x + 8, d.y + 5, "End task", 20, WHITE);

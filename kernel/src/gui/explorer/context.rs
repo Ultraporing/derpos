@@ -10,6 +10,7 @@ use crate::files::Files;
 use crate::files::route::Spot;
 use crate::fs::{DirEntry, Kind};
 use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
+use crate::gui::theme;
 use crate::gui::trace;
 use crate::gui::viewer::Viewer;
 use alloc::format;
@@ -393,13 +394,13 @@ impl Browser {
         let Some(menu) = &self.menu else { return };
         let frame = menu.frame();
         canvas.fill(Rect::new(frame.x + 3, frame.y + 3, frame.w, frame.h), 0x303030);
-        canvas.fill(frame, 0xE8E8E8);
+        canvas.fill(frame, theme::palette().menu);
         canvas.frame(frame, 0x202020);
         for (n, item) in menu.items.iter().enumerate() {
             let r = menu.item_rect(n);
             let hover = item.enabled && r.contains(pointer.0, pointer.1);
             if hover {
-                canvas.fill(r, 0x1C3F94);
+                canvas.fill(r, theme::palette().title_active);
             }
             let ink = if hover {
                 WHITE

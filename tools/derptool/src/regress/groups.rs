@@ -101,6 +101,7 @@ pub const GROUPS: &[Group] = &[
     desktop::GUI_VOLUMES,
     desktop::GUI_SCROLLBAR,
     desktop::GUI_THEME,
+    desktop::GUI_MARKS,
     desktop::GUI_EDITOR_NEW,
     desktop::GUI_EDITOR_APP,
     shell::TAB_COMPLETE,

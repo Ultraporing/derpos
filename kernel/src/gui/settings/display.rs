@@ -4,6 +4,7 @@
 //! once.
 
 use super::super::draw::{BLACK, Canvas, Rect};
+use super::super::theme;
 use super::super::trace;
 use super::super::widgets::{Button, Ev, RadioGroup, Ui, Widget};
 use super::{Env, Page};
@@ -198,7 +199,7 @@ impl Page for Display {
 
     fn paint(&self, c: &mut Canvas, _ui: &Ui) {
         let a = self.area;
-        c.label(a.x, a.y + 2, "Display", 24, 0x1C3F94);
+        c.label(a.x, a.y + 2, "Display", 24, theme::palette().title_active);
         if let Some((_, width, height, ..)) = console::framebuffer() {
             c.label(a.x + 8, a.y + 30, &format!("Screen: {width} x {height}"), 40, BLACK);
         }

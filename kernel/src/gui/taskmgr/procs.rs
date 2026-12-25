@@ -4,7 +4,7 @@
 
 use super::sample::{Row, bytes, percent};
 use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
-use crate::gui::widgets::{EDGE, FACE, ROW, SELECTED, Scrollbar, View, arrow, sunken, text_in};
+use crate::gui::widgets::{EDGE, ROW, Scrollbar, View, arrow, face, selected, sunken, text_in};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -192,7 +192,7 @@ impl Table {
 
     pub fn draw(&self, c: &mut Canvas, area: Rect, pointer: (i32, i32)) {
         let header = Self::header(area);
-        c.fill(header, FACE);
+        c.fill(header, face());
         let cells = Self::cells(area);
         for &(column, x, w) in &cells {
             let r = Rect::new(x, header.y, w, header.h);
@@ -211,7 +211,7 @@ impl Table {
             let chosen = self.selected == Some(row.pid);
             let width = list.w - super::super::widgets::BAR_WIDTH - 2;
             if chosen {
-                c.fill(Rect::new(list.x + 1, y, width, ROW), SELECTED);
+                c.fill(Rect::new(list.x + 1, y, width, ROW), selected());
             }
             let color = if chosen {
                 WHITE

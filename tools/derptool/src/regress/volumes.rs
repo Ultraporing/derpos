@@ -196,6 +196,10 @@ pub fn g_gui_volumes(r: &mut R) {
             "wait:1",
             "move:600,600",
             "shot:explorer-volumes",
+            "move:926,129", // Unmount in the toolbar lets the volume go, unlike Eject
+            "click",
+            "expect:gui: explorer unmount button",
+            "expect:gui: explorer unmounted",
             "key:ctrl-alt-q",
             "wait:1",
             "cmd:alias",
@@ -208,6 +212,7 @@ pub fn g_gui_volumes(r: &mut R) {
     r.check("desktop explorer: Set alias... and Properties in the places menu, saved at once", ok && saved);
     r.check(
         "desktop explorer: the volume the system started from has no Eject",
-        ok && !out.contains("explorer unmounted"),
+        ok && out.find("explorer unmounted") > out.find("explorer unmount button")
+            && out.matches("explorer unmounted").count() == 1,
     );
 }

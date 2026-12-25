@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Desktop follow-ups (#69): the widgets of the explorer, Settings, Task Manager, editor and message boxes take the rat theme's colours; the explorer's and editor's buttons (also in the passphrase and alias boxes) are translated to German and as wide as their text; the places mark every mounted volume, not only the one shown, and a click on one mounted read-write in the background no longer mounts it again read-only. Explorer and editor windows cannot be dragged narrower than their buttons.
 - Windows programs: sound (#236). `PlaySound`/`sndPlaySound` (WAV file, memory, `WAVE` resource; in the background and looped), loops of `waveOut` buffers with `waveOutBreakLoop`, `CALLBACK_THREAD` and `PostThreadMessage`.
 - Windows programs: keyboard navigation (#240). Menus by F10, Alt and mnemonics; accelerator tables; Tab, arrows,
   Space, Enter and mnemonics in dialogs and message boxes; `EnableWindow`, and a modal dialog or message box disables
