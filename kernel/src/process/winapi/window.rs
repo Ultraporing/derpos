@@ -143,7 +143,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
         }
         "PostQuitMessage" => {
-            p.winx.quit.store((a[0] as u32 as u64) + 1, Ordering::Release);
+            p.post_quit(a[0] as u32);
             none
         }
         // GetMessageW(&message, window, min, max) waits; PeekMessageW(&message, window, min, max, flags) does not
@@ -151,9 +151,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let filter = window_of(p, a[1]);
             // a window of -1 asks for the messages posted to the thread only
             let threads_only = a[1] == u64::MAX;
+            let range = (a[2] as u32, a[3] as u32);
+            // PM_REMOVE
+            let remove = name == "GetMessageW" || p.stack_argument(rsp, 0) & 1 != 0;
+            let tid = task::current_tid();
             loop {
-                let posted = (a[1] == 0 || threads_only).then(|| p.winx.thread_messages.take(task::current_tid()));
-                let posted = posted.flatten();
+                let asked = a[1] == 0 || threads_only;
+                let posted = asked.then(|| p.winx.thread_messages.get(tid, range, remove)).flatten();
                 let found = match posted.is_some() || threads_only {
                     true => None,
                     false => crate::gui::native::next_message(p.id as u32, filter, cpu::ticks()),
@@ -161,8 +165,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 let (hwnd, message, wparam, lparam) = match found.as_ref() {
                     Some((id, event)) => (WND_BASE + u64::from(*id), event.message, event.wparam, event.lparam),
                     None if let Some((message, wparam, lparam)) = posted => (0, message, wparam, lparam),
-                    None => match p.winx.quit.load(Ordering::Acquire) {
-                        0 => {
+                    None => match p.winx.thread_messages.quit(tid) {
+                        None => {
                             if name == "PeekMessageW" {
                                 return none;
                             }
@@ -173,7 +177,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                             task::wait(task::message_key(p.id as u32), 1);
                             continue;
                         }
-                        code => (0, 0x12, code - 1, 0),
+                        Some(code) => (0, 0x12, code as u64, 0),
                     },
                 };
                 let mods = found.as_ref().map_or(0, |f| f.1.mods);

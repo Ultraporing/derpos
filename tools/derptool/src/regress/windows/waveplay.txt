@@ -8,6 +8,8 @@ waveplay: thread open 0
 waveplay: message 3bb true true false
 waveplay: message 3bd true true true
 waveplay: message 3bc true true false
+waveplay: peek [403, 402, 402, 403, 0]
+waveplay: other quit (0, 5) 0
 waveplay: posted 1 401 7 8
 waveplay: quit 0
 waveplay: memory 1
@@ -18,4 +20,5 @@ waveplay: busy 0
 waveplay: looped 1
 waveplay: stop 1
 waveplay: refused 0 0 0 0
+waveplay: bad images 0 0 still 1
 waveplay: after many 0

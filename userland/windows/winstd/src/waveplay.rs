@@ -26,6 +26,8 @@ struct Message {
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetMessageW(message: *mut Message, window: usize, first: u32, last: u32) -> i32;
+    fn PeekMessageW(message: *mut Message, window: usize, first: u32, last: u32, flags: u32) -> i32;
+    fn PostQuitMessage(code: i32);
     fn PostThreadMessageW(thread: u32, message: u32, wparam: usize, lparam: usize) -> i32;
 }
 
@@ -141,6 +143,22 @@ unsafe fn thread_messages() {
                 waveOutClose(device);
             }
         }
+        // looking without taking, and a range of messages
+        PostThreadMessageW(me as u32, 0x402, 1, 0);
+        PostThreadMessageW(me as u32, 0x403, 2, 0);
+        let looked = [(0x403, 0), (0, 0), (0, 1), (0, 1), (0, 1)].map(|(only, flags)| {
+            let found = PeekMessageW(&mut message, 0, only, only, flags) != 0;
+            if found { message.message } else { 0 }
+        });
+        println!("waveplay: peek {looked:x?}");
+        // another thread's quit is not this thread's
+        let other = std::thread::spawn(|| {
+            PostQuitMessage(5);
+            let mut message = Message::default();
+            (GetMessageW(&mut message, 0, 0, 0), message.wparam)
+        });
+        let theirs = other.join().unwrap_or_default();
+        println!("waveplay: other quit {theirs:?} {}", PeekMessageW(&mut message, 0, 0, 0, 1));
         // from another thread, and WM_QUIT ends the loop
         let other = std::thread::spawn(move || {
             PostThreadMessageW(me as u32, 0x401, 7, 8);
@@ -182,6 +200,13 @@ unsafe fn play_sound() {
         let not_wave = PlaySoundA(garbage.as_ptr(), 0, MEMORY);
         let no_resource = PlaySoundW(10 as *const u16, 0, RESOURCE);
         println!("waveplay: refused {missing} {alias} {not_wave} {no_resource}");
+        // a pointer to nothing and an image that says it is longer than the memory it is in
+        let nowhere = PlaySoundA(16 as *const u8, 0, MEMORY);
+        let mut long = wav(500, 1);
+        long[40..44].copy_from_slice(&0x00F0_0000u32.to_le_bytes());
+        long[4..8].copy_from_slice(&0x00F0_0024u32.to_le_bytes());
+        let cut = PlaySoundA(long.as_ptr(), 0, MEMORY);
+        println!("waveplay: bad images {nowhere} {cut} still {}", PlaySoundW(std::ptr::null(), 0, 0));
         // endless sounds started one after another leave no device behind
         for _ in 0..12 {
             PlaySoundA(memory.as_ptr(), 0, MEMORY | ASYNC | LOOP);

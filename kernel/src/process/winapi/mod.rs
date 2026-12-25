@@ -42,7 +42,6 @@ pub(super) struct State {
     bitmap_pixels: usize,
     dib_bytes: u64,                  // DIB section memory that is mapped
     objects: Vec<(u8, Option<u32>)>, // GDI brushes (1) and pens (2) with their color; None is the null object
-    quit: AtomicU64,                 // PostQuitMessage: 0 not asked, else the code plus 1
     hives: Vec<(String, Vec<u8>)>,   // registry hive files read so far
     hives_missing: Vec<String>,
     keys: Vec<Option<String>>, // open registry keys by their paths (registry.rs)
@@ -86,7 +85,7 @@ pub(super) struct State {
     monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
     waves: waveout::Waves,              // open sound devices (waveout.rs)
-    thread_messages: threadmsg::Queue,  // PostThreadMessage (threadmsg.rs)
+    thread_messages: threadmsg::Queue,  // PostThreadMessage, PostQuitMessage (threadmsg.rs)
 }
 
 impl State {

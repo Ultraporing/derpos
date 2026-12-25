@@ -1,7 +1,8 @@
 //! `PlaySound` and `sndPlaySound` of winmm, in the program, on `waveOut`: a WAV file, a WAV image in memory or a
 //! `WAVE` resource, played at once or in the background, once or in a loop. One sound plays at a time. There are no
-//! system sounds, so aliases (and the default sound) fail. Whatever the program passes is its own memory: a bad
-//! pointer faults in the program only.
+//! system sounds, so aliases (and the default sound) fail. What the program passes is read and copied before the
+//! lock of the current sound is taken, and its WAV image is walked with checks, so that a bad pointer neither faults
+//! nor leaves the lock held.
 
 use crate::resources;
 use core::ffi::c_void;
@@ -17,8 +18,12 @@ const ALIAS: u32 = 0x1_0000;
 const FILENAME: u32 = 0x2_0000;
 const RESOURCE: u32 = 0x4_0004;
 
-/// The largest file or image taken: one buffer of `waveOutWrite`.
+/// The most samples taken: one buffer of `waveOutWrite`.
 const LONGEST: usize = 16 << 20;
+/// Room in a file for what lies around its samples.
+const AROUND: usize = 1 << 16;
+/// The most parts of a WAV image that are looked at.
+const PARTS: usize = 256;
 /// The names of a WAV file's parts, as numbers.
 const RIFF: u32 = u32::from_le_bytes(*b"RIFF");
 const WAVE: u32 = u32::from_le_bytes(*b"WAVE");
@@ -42,6 +47,8 @@ struct Header {
 
 /// A sound, at the start of the memory that holds its file. It lives until the next call stops it.
 struct Sound {
+    format: [u8; 40],
+    length: usize,
     device: isize,
     event: usize,
     stop: AtomicUsize,
@@ -50,7 +57,7 @@ struct Sound {
 }
 
 const HEADER: u32 = core::mem::size_of::<Header>() as u32;
-/// Where the file begins in a sound's memory.
+/// Where the samples begin in a sound's memory.
 const DATA: usize = core::mem::size_of::<Sound>().next_multiple_of(16);
 
 #[link(name = "winmm", kind = "raw-dylib")]
@@ -85,6 +92,7 @@ unsafe extern "system" {
     fn ReadFile(file: isize, buffer: *mut u8, size: u32, read: *mut u32, overlapped: usize) -> i32;
     fn WaitOnAddress(address: *const usize, compare: *const usize, size: usize, milliseconds: u32) -> i32;
     fn WakeByAddressAll(address: *const usize);
+    fn IsBadReadPtr(address: *const u8, size: usize) -> i32;
 }
 
 /// Held while the sound that plays is stopped and the next one set up.
@@ -121,7 +129,7 @@ unsafe fn stop_current() {
         SetEvent((*sound).event);
         wait_while(&(*sound).playing, 1);
         CloseHandle((*sound).event);
-        VirtualFree(sound as usize, 0, 0x8000);
+        free(sound.cast());
     }
 }
 
@@ -151,83 +159,107 @@ unsafe extern "system" fn player(parameter: *mut c_void) -> u32 {
     0
 }
 
-fn dword(file: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(file.get(at..at.checked_add(4)?)?.try_into().ok()?))
+fn readable(at: *const u8, size: usize) -> bool {
+    !at.is_null() && unsafe { IsBadReadPtr(at, size) } == 0
 }
 
-/// The format and the samples of a WAV file.
-fn parse(file: &[u8]) -> Option<([u8; 40], &[u8])> {
-    if dword(file, 0)? != RIFF || dword(file, 8)? != WAVE {
-        return None;
-    }
-    let (mut at, mut format, mut samples) = (12usize, None, None);
-    while format.is_none() || samples.is_none() {
-        let size = dword(file, at.checked_add(4)?)? as usize;
-        let start = at.checked_add(8)?;
-        let body = file.get(start..start.saturating_add(size).min(file.len()))?;
-        match dword(file, at)? {
-            FMT if body.len() >= 16 => {
-                let mut copy = [0u8; 40];
-                body.iter().zip(copy.iter_mut()).for_each(|(from, to)| *to = *from);
-                format = Some(copy);
-            }
-            SAMPLES => samples = Some(body),
-            _ => {}
+/// # Safety
+/// Only the program's other threads can take the memory away after the check.
+unsafe fn dword(at: *const u8) -> Option<u32> {
+    readable(at, 4).then(|| unsafe { resources::read::<u32>(at) })
+}
+
+/// The format and the samples of a WAV image of at most `limit` bytes: its parts are walked where they are.
+unsafe fn parse(image: *const u8, limit: usize) -> Option<([u8; 40], *const u8, usize)> {
+    // SAFETY: every read is checked first
+    unsafe {
+        if dword(image)? != RIFF || dword(image.wrapping_add(8))? != WAVE {
+            return None;
         }
-        at = start.checked_add(size)?.checked_add(size & 1)?;
+        let end = limit.min((dword(image.wrapping_add(4))? as usize).saturating_add(8));
+        let (mut at, mut format, mut samples) = (12usize, None, None);
+        for _ in 0..PARTS {
+            if format.is_some() && samples.is_some() {
+                break;
+            }
+            let start = at.checked_add(8).filter(|&start| start <= end)?;
+            let (name, size) = (dword(image.wrapping_add(at))?, dword(image.wrapping_add(at + 4))? as usize);
+            let body = image.wrapping_add(start);
+            let there = size.min(end - start);
+            if name == FMT && there >= 16 {
+                let mut copy = [0u8; 40];
+                let length = there.min(copy.len());
+                if !readable(body, length) {
+                    return None;
+                }
+                core::ptr::copy_nonoverlapping(body, copy.as_mut_ptr(), length);
+                format = Some(copy);
+            } else if name == SAMPLES {
+                samples = Some((body, there));
+            }
+            at = start.checked_add(size)?.checked_add(size & 1)?;
+        }
+        let ((body, length), format) = samples.zip(format)?;
+        (length > 0 && length <= LONGEST && readable(body, length)).then_some((format, body, length))
     }
-    Some((format?, samples?))
 }
 
-/// Memory for a sound with a file of `size` bytes, and where that goes.
-fn allocate(size: usize) -> Option<(*mut Sound, *mut u8)> {
-    if size == 0 || size > LONGEST {
-        return None;
-    }
+fn pages(size: usize) -> *mut u8 {
     // zeroed pages: every field of `Sound` is valid as zero
-    let memory = unsafe { VirtualAlloc(0, DATA + size, 0x3000, 4) } as *mut u8;
-    (!memory.is_null()).then(|| (memory.cast(), unsafe { memory.add(DATA) }))
+    unsafe { VirtualAlloc(0, size, 0x3000, 4) as *mut u8 }
 }
 
-unsafe fn from_memory(image: *const u8, size: usize) -> Option<(*mut Sound, usize)> {
-    let (sound, to) = allocate(size)?;
-    // SAFETY: `size` bytes of the program's memory into the allocation made for them
-    unsafe { core::ptr::copy_nonoverlapping(image, to, size) };
-    Some((sound, size))
+fn free(memory: *mut u8) {
+    unsafe { VirtualFree(memory as usize, 0, 0x8000) };
 }
 
-unsafe fn from_file(name: *const u16) -> Option<(*mut Sound, usize)> {
+/// A sound with a copy of the format and the samples of a WAV image.
+unsafe fn from_image(image: *const u8, limit: usize) -> Option<*mut Sound> {
+    // SAFETY: `parse` checked that the samples are there; the allocation holds them after the sound
+    unsafe {
+        let (format, samples, length) = parse(image, limit)?;
+        let memory = pages(DATA + length);
+        if memory.is_null() {
+            return None;
+        }
+        core::ptr::copy_nonoverlapping(samples, memory.add(DATA), length);
+        let sound = memory.cast::<Sound>();
+        (*sound).format = format;
+        (*sound).length = length;
+        Some(sound)
+    }
+}
+
+unsafe fn from_file(name: *const u16) -> Option<*mut Sound> {
     // SAFETY: the program's string; reading only, existing files
     let file = unsafe { CreateFileW(name, 0x8000_0000, 1, 0, 3, 0, 0) };
     if file == -1 {
         return None;
     }
     let size = unsafe { GetFileSize(file, core::ptr::null_mut()) } as usize;
-    let read = allocate(size).and_then(|(sound, to)| {
+    let memory = if size <= LONGEST + AROUND { pages(size) } else { core::ptr::null_mut() };
+    let mut sound = None;
+    if !memory.is_null() {
         let mut got = 0u32;
-        let ok = unsafe { ReadFile(file, to, size as u32, &mut got, 0) } != 0;
-        if ok {
-            return Some((sound, got as usize));
+        if unsafe { ReadFile(file, memory, size as u32, &mut got, 0) } != 0 {
+            sound = unsafe { from_image(memory, got as usize) };
         }
-        unsafe { VirtualFree(sound as usize, 0, 0x8000) };
-        None
-    });
+        free(memory);
+    }
     unsafe { CloseHandle(file as usize) };
-    read
+    sound
 }
 
-/// The file of the sound `name` stands for.
-unsafe fn load(name: *const u16, module: usize, flags: u32) -> Option<(*mut Sound, usize)> {
+/// A sound of what `name` stands for.
+unsafe fn load(name: *const u16, module: usize, flags: u32) -> Option<*mut Sound> {
     // SAFETY: what the flags say `name` is
     unsafe {
         if flags & RESOURCE == RESOURCE {
             let kind = [b'W' as u16, b'A' as u16, b'V' as u16, b'E' as u16, 0];
             let (data, size) = resources::find_sized(module, kind.as_ptr() as usize, name as usize)?;
-            from_memory(data, size)
+            from_image(data, size)
         } else if flags & MEMORY != 0 {
-            let image = name.cast::<u8>();
-            let size = resources::read::<u32>(image.add(4)) as usize;
-            from_memory(image, size.checked_add(8)?)
+            from_image(name.cast(), usize::MAX)
         } else if flags & (ALIAS | APPLICATION) != 0 && flags & FILENAME == 0 {
             None
         } else {
@@ -236,21 +268,18 @@ unsafe fn load(name: *const u16, module: usize, flags: u32) -> Option<(*mut Soun
     }
 }
 
-/// Opens a device for the loaded file and hands it the samples; the sound is freed if that fails.
-unsafe fn start(sound: *mut Sound, size: usize, looped: bool) -> bool {
-    // SAFETY: the allocation holds `size` bytes of the file after the sound
+/// Opens a device for a loaded sound and hands it the samples; the sound is freed if that fails.
+unsafe fn start(sound: *mut Sound, looped: bool) -> bool {
+    // SAFETY: the allocation holds the samples after the sound
     unsafe {
-        let file = core::slice::from_raw_parts(sound.cast::<u8>().add(DATA), size);
         let event = CreateEventW(0, 0, 0, 0);
         let mut device = 0;
-        let opened = parse(file).filter(|(format, _)| {
-            event != 0 && waveOutOpen(&mut device, u32::MAX, format.as_ptr(), event, 0, 0x5_0000) == 0
-        });
-        if let Some((_, samples)) = opened {
+        let format = (*sound).format.as_ptr();
+        if event != 0 && waveOutOpen(&mut device, u32::MAX, format, event, 0, 0x5_0000) == 0 {
             (*sound).device = device;
             (*sound).event = event;
-            (*sound).header.data = samples.as_ptr();
-            (*sound).header.length = samples.len() as u32;
+            (*sound).header.data = sound.cast::<u8>().add(DATA);
+            (*sound).header.length = (*sound).length as u32;
             let header = &raw mut (*sound).header;
             waveOutPrepareHeader(device, header, HEADER);
             if looped {
@@ -266,29 +295,30 @@ unsafe fn start(sound: *mut Sound, size: usize, looped: bool) -> bool {
         if event != 0 {
             CloseHandle(event);
         }
-        VirtualFree(sound as usize, 0, 0x8000);
+        free(sound.cast());
     }
     false
 }
 
 unsafe fn play(name: *const u16, module: usize, flags: u32) -> i32 {
+    let stop_only = name.is_null() || flags & PURGE != 0;
+    // SAFETY: what the program passed, read before the lock is taken
+    let loaded = if stop_only { None } else { unsafe { load(name, module, flags) } };
     lock();
     if flags & NOSTOP != 0 && is_playing() {
         unlock();
+        if let Some(sound) = loaded {
+            free(sound.cast());
+        }
         return 0;
     }
-    // SAFETY: under the lock; the rest is what the program passed
+    // SAFETY: under the lock; only memory of this file is touched
     unsafe {
         stop_current();
-        if name.is_null() || flags & PURGE != 0 {
-            unlock();
-            return 1;
-        }
         let looped = flags & (LOOP | ASYNC) == LOOP | ASYNC;
-        let started = load(name, module, flags).filter(|&(sound, size)| start(sound, size, looped));
-        let Some((sound, _)) = started else {
+        let Some(sound) = loaded.filter(|&sound| start(sound, looped)) else {
             unlock();
-            return 0;
+            return stop_only as i32;
         };
         CURRENT.store(sound as usize, Ordering::Release);
         if flags & ASYNC == 0 {
