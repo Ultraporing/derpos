@@ -189,7 +189,7 @@ The partition the system was started from (the EFI system partition with the ker
 read-write (`mount DBoot -w`, or the explorer's "Remount read-write..."), and files can be created, edited and
 removed. Two things differ:
 
-- **No eject.** The explorer shows no Eject button for it and its toolbar Unmount is greyed, and `eject` refuses its drive. Unmounting (`umount`)
+- **No eject.** The explorer shows no Eject button for it, and `eject` refuses its drive. Unmounting (`umount`)
   still works; saving settings needs it.
 - **Boot files need a second word.** These changes are refused unless the shell command has `-f`, and the explorer
   asks "Yes, change the boot file ..." first:

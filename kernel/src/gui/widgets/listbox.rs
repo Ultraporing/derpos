@@ -5,7 +5,7 @@ use super::scrollbar::WIDTH as BAR;
 use super::{
     BLACK, Canvas, Ev, FIELD, OFF_TEXT, ROW, Rect, Scrollbar, Ui, View, Widget, focus_ring, pressed, selected,
 };
-use super::{rect_access, sunken};
+use super::{rect_access, sunken, theme};
 use crate::text;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -157,7 +157,7 @@ impl Widget for ListBox {
             if chosen {
                 c.fill(r, if focused { selected() } else { pressed() });
             } else if hover {
-                c.fill(r, 0xE4ECF8);
+                c.fill(r, theme::palette().row_hover);
             }
             let color = match (item.enabled && self.enabled, chosen && focused) {
                 (false, _) => OFF_TEXT,

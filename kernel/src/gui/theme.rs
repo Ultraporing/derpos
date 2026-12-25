@@ -41,6 +41,8 @@ pub struct Palette {
     pub side_system: u32,
     pub row_chosen: u32,
     pub row_alt: u32,
+    /// A row of a list box under the pointer.
+    pub row_hover: u32,
 }
 
 const CLASSIC: Palette = Palette {
@@ -70,6 +72,7 @@ const CLASSIC: Palette = Palette {
     side_system: 0xDDE6F0,
     row_chosen: 0xB8D0F0,
     row_alt: 0xEEF2F8,
+    row_hover: 0xE4ECF8,
 };
 
 /// Fur greys and browns, the pink of ears, nose and tail.
@@ -100,6 +103,7 @@ const RAT: Palette = Palette {
     side_system: 0xE0D2C8,
     row_chosen: 0xF0C8CE,
     row_alt: 0xF6F0EA,
+    row_hover: 0xF6E4E6,
 };
 
 const PALETTES: [&Palette; 2] = [&CLASSIC, &RAT];

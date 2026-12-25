@@ -171,7 +171,7 @@ impl Viewer {
     }
 
     /// Save, Save As and, on a read-only volume, Remount: as wide as their texts need.
-    fn bar_buttons(area: Rect) -> [Rect; 3] {
+    pub(super) fn bar_buttons(area: Rect) -> [Rect; 3] {
         let widths = [
             button_width(48, &[tr(T::Save)]),
             button_width(72, &[tr(T::SaveAs)]),
@@ -181,7 +181,7 @@ impl Viewer {
     }
 
     /// The three buttons of the question about unsaved changes: Save, Discard, Cancel.
-    fn question(area: Rect) -> [Rect; 3] {
+    pub(super) fn question(area: Rect) -> [Rect; 3] {
         let start = button_width(144, &[tr(T::Unsaved)]);
         let widths =
             [button_width(48, &[tr(T::Save)]), button_width(72, &[tr(T::Discard)]), button_width(64, &[tr(T::Cancel)])];
@@ -227,7 +227,7 @@ impl Viewer {
     /// The second press of Remount: the volume is mounted read-write again (the first one only asks).
     fn remount(&mut self, files: &mut Files) {
         if !core::mem::replace(&mut self.armed, true) {
-            self.say(String::from("press Remount again to allow writes to this volume"));
+            self.say(format!("press {} again to allow writes to this volume", tr(T::Remount)));
             return;
         }
         self.armed = false;
@@ -260,7 +260,7 @@ impl Viewer {
             return false;
         }
         if !self.writable {
-            self.say(String::from("not saved: the volume is read-only (Remount lets you write)"));
+            self.say(format!("not saved: the volume is read-only ({} lets you write)", tr(T::Remount)));
             return false;
         }
         let text = self.text();
@@ -454,7 +454,7 @@ impl Viewer {
             }
         }
         let position = if let Some(typed) = &self.prompt {
-            format!("Save as (name or /path): {typed}_")
+            format!("{} (name or /path): {typed}_", tr(T::SaveAs))
         } else if !self.status.is_empty() {
             self.status.clone()
         } else if self.editable {

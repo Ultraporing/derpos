@@ -77,6 +77,16 @@ pub fn g_gui_marks(r: &mut R) {
             "click",
             "expect:gui: explorer renaming",
             "key:ret",
+            "move:664,270", // the left edge: it stops where the German buttons still fit
+            "down",
+            "move:1100,270",
+            "up",
+            "expect:gui: window sized 556x360 at 716,90",
+            "move:716,270",
+            "down",
+            "move:664,270",
+            "up",
+            "expect:gui: window sized 608x360 at 664,90",
             "move:700,186", // the second place: mounted read-write in the background
             "click",
             "expect:gui: places mounted d0p2=rw*, d0p1=rw",

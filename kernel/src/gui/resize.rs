@@ -2,6 +2,8 @@
 //! and which double-arrow pointer shows the direction.
 
 use super::draw::Rect;
+use super::explorer;
+use super::viewer::Viewer;
 use super::window::Window;
 use super::{App, Desktop, TASKBAR, TITLE, native_menu, trace};
 
@@ -110,8 +112,20 @@ impl Window {
     }
 
     fn smallest(&self) -> (i32, i32) {
-        if self.app == App::Settings { SETTINGS_SIZE } else { MIN_SIZE }
+        match self.app {
+            App::Settings => SETTINGS_SIZE,
+            App::Files => (explorer::min_width(), MIN_SIZE.1),
+            App::Viewer => (viewer_min_width(), MIN_SIZE.1),
+            _ => MIN_SIZE,
+        }
     }
+}
+
+/// The narrowest editor window whose bar fits in the current language.
+fn viewer_min_width() -> i32 {
+    let area = Rect::new(0, 0, 0, 0);
+    let ([.., ask], [.., bar]) = (Viewer::question(area), Viewer::bar_buttons(area));
+    ((ask.x + ask.w).max(bar.x + bar.w) + 8).max(MIN_SIZE.0)
 }
 
 impl Sizing {

@@ -5,6 +5,7 @@ use super::places::Hit;
 use crate::files::Files;
 use crate::gui::draw::Rect;
 use crate::gui::trace;
+use crate::i18n::{T, tr};
 use alloc::format;
 use alloc::string::String;
 
@@ -18,7 +19,11 @@ impl Browser {
     pub(super) fn read_only_notice(&mut self) {
         self.say(
             "Read-only",
-            String::from("This volume is mounted read-only. Eject it, tick \"Mount read-write\" and mount it again."),
+            format!(
+                "This volume is mounted read-only. {} it, tick \"{}\" and mount it again.",
+                tr(T::Eject),
+                tr(T::MountReadWrite)
+            ),
         );
     }
 
@@ -83,26 +88,33 @@ impl Browser {
         if crate::session::require(crate::session::Right::Mount).is_err() {
             return self.say("Login required", String::from("Log in before mounting a volume."));
         }
-        // the tick box counts for one mount only: the next foreign disk is read-only again. A volume that is
-        // mounted read-write in the background is shown as it is, not mounted again read-only.
-        let held_writable = self.mounted_all.iter().any(|(id, writable, _)| id == name && *writable);
-        let writable = core::mem::take(&mut self.places.read_write) || held_writable;
+        // the tick box counts for one mount only: the next foreign disk is read-only again
+        let writable = core::mem::take(&mut self.places.read_write);
+        // a volume mounted read-write in the background is shown as it is, not mounted again read-only
+        if !writable && let Some(fs) = files.show_held_writable(name) {
+            return self.show_mounted(files, name, fs, true);
+        }
         let (mounted, gone) = files.keeping_points(name, |files| match writable {
             true => mount_writable(files, name),
             false => files.mount_volume(name, false).map_err(|e| e.message()),
         });
         match mounted.map_err(|e| with_gone(e, &gone)) {
-            Ok(fs) => {
-                trace::line(&format!("gui: explorer mounted {name} {fs} {}", if writable { "rw" } else { "ro" }));
-                self.path = String::from("/");
-                self.scroll = 0;
-                self.refresh(files);
-            }
+            Ok(fs) => self.show_mounted(files, name, fs, writable),
             Err(e) => {
                 self.refresh(files);
                 self.say(&format!("Cannot mount {name}"), e);
             }
         }
+    }
+}
+
+impl Browser {
+    /// The volume just mounted or switched to is listed from its root.
+    fn show_mounted(&mut self, files: &mut Files, name: &str, fs: &str, writable: bool) {
+        trace::line(&format!("gui: explorer mounted {name} {fs} {}", if writable { "rw" } else { "ro" }));
+        self.path = String::from("/");
+        self.scroll = 0;
+        self.refresh(files);
     }
 }
 

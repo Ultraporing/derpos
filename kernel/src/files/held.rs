@@ -166,6 +166,13 @@ impl Files {
         Some(Ok(name))
     }
 
+    /// Switches to a volume held read-write, if its medium is still the mounted one, and returns the file system's
+    /// name. Nothing is mounted here: a changed medium is never opened for writing without being asked for.
+    pub fn show_held_writable(&mut self, id: &str) -> Option<&'static str> {
+        self.held.iter().any(|h| h.id == id && h.writable && !h.stale()).then_some(())?;
+        self.switch_to(id, true)?.ok()
+    }
+
     /// Writes back and unmounts the current volume only; nothing is promoted (a mount follows).
     pub(super) fn unmount_current_only(&mut self) -> Result<()> {
         let result = match self.take_current() {

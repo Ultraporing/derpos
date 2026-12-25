@@ -65,6 +65,12 @@ fn actions(area: Rect) -> [Rect; 5] {
     button_row(area.x + 4, area.y + 27, widths)
 }
 
+/// The narrowest explorer window whose button row fits in the current language.
+pub(super) fn min_width() -> i32 {
+    let [.., last] = actions(Rect::new(0, 0, 0, 0));
+    SIDEBAR + last.x + last.w + 8 // the gap at the right and the window's border
+}
+
 pub struct Browser {
     path: String,
     mounted: bool,
@@ -191,12 +197,6 @@ impl Browser {
         self.scroll = self.scroll.min(self.rows().saturating_sub(1));
     }
 
-    /// The volume shown is the one the system lives on: the explorer neither ejects nor unmounts it.
-    fn on_system_volume(&self) -> bool {
-        let Some(name) = &self.mounted_name else { return false };
-        self.places.list.iter().any(|p| p.name == *name && p.ident.holds_system())
-    }
-
     fn rows(&self) -> usize {
         if self.mounted { self.entries.len() } else { 0 }
     }
@@ -292,7 +292,7 @@ impl Browser {
         let [up, unmount] = buttons(area);
         canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), theme.panel);
         canvas.button(up, tr(T::Up), theme.button);
-        canvas.button(unmount, tr(T::Unmount), if self.on_system_volume() { 0xD4D4D4 } else { theme.button });
+        canvas.button(unmount, tr(T::Unmount), theme.button);
         if self.mounted {
             let [new, delete, copy, paste, rename] = actions(area);
             // greyed on a read-only volume
