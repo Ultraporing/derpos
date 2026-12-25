@@ -7,11 +7,15 @@ use super::*;
 pub(super) const CHECKS: &[&str] = &[
     "fs robustness: btrfs survives power cuts",
     "fs robustness: xfs survives power cuts",
+    "fs robustness: xfs-1k survives power cuts",
+    "fs robustness: xfs-2k survives power cuts",
+    "fs robustness: xfs-split survives power cuts",
     "fs robustness: hfsplus survives power cuts",
     "fs robustness: xfs refuses crafted volumes",
     "fs robustness: hfsplus refuses crafted volumes",
     "fs robustness: btrfs takes damaged volumes",
     "fs robustness: xfs takes damaged volumes",
+    "fs robustness: xfs-1k takes damaged volumes",
     "fs robustness: hfsplus takes damaged volumes",
     "fs robustness: apfs takes damaged volumes",
 ];

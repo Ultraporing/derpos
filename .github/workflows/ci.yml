@@ -417,6 +417,8 @@ jobs:
           fa=$(sha256sum mnt/frag_a.bin | cut -d' ' -f1)
           fb=$(sha256sum mnt/frag_b.bin | cut -d' ' -f1)
           sudo umount mnt
+          # the loop device goes a moment later; a mount that finds it still there gets it read-only
+          for i in $(seq 50); do [ -z "$(sudo losetup -j fs.img)" ] && break; sleep 0.2; done
           "$DT" mbrwrap fs.img disk.img
           "$DT" drive --work "$RUNNER_TEMP/xfs-read/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
           cd "$RUNNER_TEMP" && rm -rf xfs-read
@@ -445,6 +447,8 @@ jobs:
           sudo mount -o loop,ro after.img mnt
           "$DT" verify xfs-verify mnt
           sudo umount mnt
+          # the loop device goes a moment later; a mount that finds it still there gets it read-only
+          for i in $(seq 50); do [ -z "$(sudo losetup -j after.img)" ] && break; sleep 0.2; done
           # a read-write mount of Linux takes what DerpOS wrote
           sudo mount -o loop after.img mnt
           sudo cp mnt/target.bin mnt/made/linux.bin
@@ -452,6 +456,37 @@ jobs:
           sudo umount mnt
           xfs_repair -n after.img
           cd "$RUNNER_TEMP" && rm -rf xfs-write
+      # directory blocks of four filesystem blocks, extent lists in B+trees much earlier
+      - name: Write files on XFS with 1 KiB blocks
+        run: |
+          mkdir -p "$RUNNER_TEMP/xfs-1k" && cd "$RUNNER_TEMP/xfs-1k"
+          truncate -s 512M fs.img
+          mkfs.xfs -q -b size=1024 fs.img
+          mkdir mnt
+          sudo mount -o loop fs.img mnt
+          sudo chown "$USER" mnt
+          "$DT" fixture xfs-write mnt
+          mkdir mnt/many
+          for i in $(seq 1000 2499); do echo "$i" > "mnt/many/a-rather-long-name-in-a-big-folder-$i"; done
+          sync
+          sudo umount mnt
+          xfs_repair -n fs.img
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/xfs-1k/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
+            'cmd:cp new.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp mid.bin regrow.bin' 'cmd:cp toobig.bin tiny.txt' \
+            'cmd:mkdir made' 'cmd:mkdir made/inner' 'cmd:write made/inner/note.txt hello' 'cmd:mv made/inner/note.txt made/note.txt' 'cmd:rm made/inner' \
+            'cmd:write many/derpos-new x' 'cmd:rm many/a-rather-long-name-in-a-big-folder-1007' 'cmd:ls many | wc -l' 'expect:1500' \
+            'cmd:umount' 'wait:1'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          xfs_repair -n after.img
+          sudo mount -o loop after.img mnt
+          "$DT" verify xfs-verify mnt
+          [ "$(cat mnt/many/derpos-new)" = x ] && [ "$(ls mnt/many | wc -l)" = 1500 ]
+          sudo rm -r mnt/many mnt/made
+          sudo umount mnt
+          xfs_repair -n after.img
+          cd "$RUNNER_TEMP" && rm -rf xfs-1k
 
   # DerpOS reads btrfs made by mkfs.btrfs (compressed files, big directories, a subvolume) and HFS+ made by
   # mkfs.hfsplus; it writes ext4 (1 KiB and 4 KiB blocks) and checks the result with e2fsck.
@@ -520,6 +555,8 @@ jobs:
           lt=$(sha256sum mnt/lzo_text.txt | cut -d' ' -f1)
           ls=$(sha256sum mnt/lzo_small.txt | cut -d' ' -f1)
           sudo umount mnt
+          # the loop device goes a moment later; a mount that finds it still there gets it read-only
+          for i in $(seq 50); do [ -z "$(sudo losetup -j fs.img)" ] && break; sleep 0.2; done
           "$DT" mbrwrap fs.img disk.img
           "$DT" drive --work "$RUNNER_TEMP/btrfs-read/boot" --disk disk.img             "cmd:mount d0p1" "expect:(btrfs) read-only" "cmd:sha256 /zstd_text.txt" "expect:$zt" "cmd:sha256 /zstd_small.txt" "expect:$zs" "cmd:sha256 /lzo_text.txt" "expect:$lt" "cmd:sha256 /lzo_small.txt" "expect:$ls" 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
           # positional reads: only the extents of the range, the same bytes as Linux sees
@@ -538,6 +575,8 @@ jobs:
           sudo mount -o loop,ro written.img mnt
           medium=$(sha256sum mnt/medium.bin | cut -d' ' -f1)
           sudo umount mnt
+          # the loop device goes a moment later; a mount that finds it still there gets it read-only
+          for i in $(seq 50); do [ -z "$(sudo losetup -j written.img)" ] && break; sleep 0.2; done
           "$DT" mbrwrap written.img disk2.img
           "$DT" drive --work "$RUNNER_TEMP/btrfs-read/names" --disk disk2.img 'cmd:mount d0p1 -w' 'expect:(btrfs) read-write' 'cmd:mkdir made' 'cmd:cp medium.bin made/copy.bin' 'cmd:cp medium.bin poked.bin' 'cmd:poke poked.bin 8190 ABCDEFGH' 'cmd:truncate poked.bin 100000' 'cmd:truncate poked.bin 300000' 'cmd:write made/new.txt hello' 'cmd:write -a made/new.txt again' 'cmd:mv small.txt made/moved.txt' 'cmd:rm medium.bin' 'cmd:mkdir gone' 'cmd:rm gone' 'cmd:rm -r many' 'cmd:umount'
           dd if=names/disk.img of=names.img bs=1M skip=1 status=none
@@ -630,6 +669,8 @@ jobs:
             sudo mount -o loop,ro after.img mnt
             "$DT" verify ext4-verify mnt
             sudo umount mnt
+            # the loop device goes a moment later; a mount that finds it still there gets it read-only
+            for i in $(seq 50); do [ -z "$(sudo losetup -j after.img)" ] && break; sleep 0.2; done
             cd "$RUNNER_TEMP" && rm -rf "$d"
           done
           # Edges: four block groups with few inodes each (creation moves to later groups until none are left),
@@ -700,6 +741,8 @@ jobs:
           test ! -e mnt/bigdir -a ! -e mnt/lin -a ! -e mnt/n1 -a -f mnt/b1again -a -f mnt/again1
           test "$(stat -c %s mnt/b1again)" = 1048576
           sudo umount mnt
+          # the loop device goes a moment later; a mount that finds it still there gets it read-only
+          for i in $(seq 50); do [ -z "$(sudo losetup -j after.img)" ] && break; sleep 0.2; done
           # bigalloc: readable, but not written.
           rm -rf boot disk.img
           truncate -s 64M bigalloc.img
@@ -731,6 +774,8 @@ jobs:
           fa=$(sha256sum mnt/frag_a.bin | cut -d' ' -f1)
           fb=$(sha256sum mnt/frag_b.bin | cut -d' ' -f1)
           sudo umount mnt
+          # the loop device goes a moment later; a mount that finds it still there gets it read-only
+          for i in $(seq 50); do [ -z "$(sudo losetup -j fs.img)" ] && break; sleep 0.2; done
           "$DT" mbrwrap fs.img disk.img
           "$DT" drive --work "$RUNNER_TEMP/hfsplus-read/boot" --disk disk.img \
             'cmd:mount d0p1' 'expect:(HFS+) read-only' 'cmd:ls /' 'expect:frag_a.bin' \
@@ -784,6 +829,8 @@ jobs:
           test "$(stat -c %s mnt/grown.bin)" = 500000
           test ! -e mnt/gone.txt
           sudo umount mnt
+          # the loop device goes a moment later; a mount that finds it still there gets it read-only
+          for i in $(seq 50); do [ -z "$(sudo losetup -j after.img)" ] && break; sleep 0.2; done
           cd "$RUNNER_TEMP" && rm -rf hfsplus-write
 
   # DerpOS runs a real Linux program, Alpine's static busybox (and a dynamically linked one with musl's ld.so).

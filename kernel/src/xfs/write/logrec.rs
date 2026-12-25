@@ -6,6 +6,7 @@ use super::{Geometry, put32, put64};
 use crate::block::Result;
 use crate::xfs::Xfs;
 use crate::xfs::log::Head;
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 const MAGIC: u32 = 0xFEED_BABE;
@@ -114,11 +115,12 @@ impl<'a> Log<'a> {
         }
     }
 
-    /// The buffer item for one metadata structure: what and where, then its content.
-    fn item(position: u64, data: &[u8]) -> [Op; 2] {
+    /// The buffer item for one metadata structure: what and where, then its content. `typed` is false for a part of
+    /// a structure, which recovery copies back unchecked.
+    fn item(position: u64, data: &[u8], typed: bool) -> [Op; 2] {
         let words = (data.len() / 128).div_ceil(32);
         let mut format = Vec::new();
-        let flags = Self::buffer_type(data) << 11;
+        let flags = if typed { Self::buffer_type(data) << 11 } else { 0 };
         for field in [BUFFER_ITEM, 2, flags, (data.len() / 512) as u16] {
             format.extend_from_slice(&field.to_le_bytes());
         }
@@ -137,7 +139,7 @@ impl<'a> Log<'a> {
     }
 
     /// Logs the new content of the structures as one transaction, in as many records as it takes.
-    pub fn transaction(&self, head: &mut Head, changed: &[(u64, Vec<u8>)]) -> Result<()> {
+    pub fn transaction(&self, head: &mut Head, changed: &[(u64, Vec<u8>)], pieces: &BTreeSet<u64>) -> Result<()> {
         let mut header = Vec::new();
         for field in [0x5452_414Eu32, 40, self.tid, changed.len() as u32] {
             header.extend_from_slice(&field.to_le_bytes());
@@ -146,7 +148,8 @@ impl<'a> Log<'a> {
             Op { client: CLIENT_TRANSACTION, flags: START, data: Vec::new() },
             Op { client: CLIENT_TRANSACTION, flags: 0, data: header },
         ];
-        ops.extend(changed.iter().flat_map(|(position, data)| Self::item(*position, data)));
+        let items = changed.iter().flat_map(|(position, data)| Self::item(*position, data, !pieces.contains(position)));
+        ops.extend(items);
         ops.push(Op { client: CLIENT_TRANSACTION, flags: COMMIT, data: Vec::new() });
         let (mut from, mut length, mut tail) = (0, 0, None);
         for i in 0..ops.len() {

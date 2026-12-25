@@ -21,12 +21,15 @@ mod refcount;
 
 use super::{Xfs, be16, be32, be64};
 use crate::block::Result;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 pub const INCOMPAT_EXCHRANGE: u32 = 0x40;
 /// The biggest change one transaction takes, as a part of the log.
 const LOG_SHARE: u64 = 4;
+/// The directory block size that is written: the one mkfs.xfs chooses for blocks of up to 4 KiB. With smaller
+/// filesystem blocks a directory block is several of them.
+const DIR_BLOCK: u64 = 4096;
 
 /// What writing needs from the superblock.
 pub struct Geometry {
@@ -89,6 +92,8 @@ pub struct Txn<'a> {
     pub geo: &'a Geometry,
     /// Metadata images by byte position, one per on-disk structure.
     staged: BTreeMap<u64, Vec<u8>>,
+    /// Positions of staged pieces that are only a part of their structure: logged without a type.
+    pieces: BTreeSet<u64>,
     /// Contents of newly allocated blocks, written before the log.
     direct: Vec<(u64, Vec<u8>)>,
     pub ags: BTreeMap<u64, ag::Ag>,
@@ -104,6 +109,7 @@ impl<'a> Txn<'a> {
             fs,
             geo,
             staged: BTreeMap::new(),
+            pieces: BTreeSet::new(),
             direct: Vec::new(),
             ags: BTreeMap::new(),
             freed: Vec::new(),
@@ -141,7 +147,15 @@ impl<'a> Txn<'a> {
     }
 
     pub fn stage(&mut self, position: u64, data: Vec<u8>) {
+        self.pieces.remove(&position);
         self.staged.insert(position, data);
+    }
+
+    /// Stages one filesystem block of a structure that lies in separate blocks. Recovery would check a typed buffer
+    /// as a whole structure (and give its first block the checksum of that block alone), so it gets no type.
+    pub fn stage_piece(&mut self, position: u64, data: Vec<u8>) {
+        self.stage(position, data);
+        self.pieces.insert(position);
     }
 
     pub fn write_new(&mut self, position: u64, data: Vec<u8>) {
@@ -189,7 +203,7 @@ impl<'a> Txn<'a> {
             return Ok(());
         }
         let log = logrec::Log::new(self.fs, self.geo)?;
-        log.transaction(head, &changed)?;
+        log.transaction(head, &changed, &self.pieces)?;
         volume.flush()?;
         for (position, data) in &changed {
             self.fs.write_raw(*position, data)?;
@@ -215,7 +229,7 @@ pub fn geometry(sb: &[u8]) -> Result<Geometry> {
         | INCOMPAT_EXCHRANGE;
     let (block, inode, sector) = (be32(sb, 4)?, be16(sb, 104)?, be16(sb, 102)? as usize);
     let log_sector = (be16(sb, 194)? as usize).max(512);
-    // ascii-ci names, quotas, a realtime device, an unfinished mkfs, big directory blocks, other block sizes
+    // ascii-ci names, quotas, a realtime device, an unfinished mkfs, other directory and block sizes
     if incompat & !known != 0
         || incompat & super::INCOMPAT_FTYPE == 0
         || ro_compat & !0xF != 0
@@ -224,13 +238,15 @@ pub fn geometry(sb: &[u8]) -> Result<Geometry> {
         || be16(sb, 176)? != 0
         || be64(sb, 16)? != 0
         || sb[126] != 0
-        || sb[192] != 0
-        || block != 4096
+        || !matches!(block, 1024 | 2048 | 4096)
+        || sb[192] > 2
+        || (block as u64) << sb[192] != DIR_BLOCK
         || inode < 512
         || !inode.is_power_of_two()
         || inode as u32 > block
         || sb[123] as u32 != (block / (inode as u32).max(1)).trailing_zeros()
         || !matches!(sector, 512 | 4096)
+        || sector > block as usize
         || !matches!(log_sector, 512 | 4096)
     {
         return Err(REFUSED);

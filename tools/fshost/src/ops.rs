@@ -18,6 +18,26 @@ fn write(path: &str, seed: u32, length: usize) -> Op {
     op(format!("write {path} {length}"), move |fs| fs.write_file(&path, &pattern(seed, length)))
 }
 
+/// Changes to the folder of `fshost/xfs-split`: 600 names of one file, its directory blocks partly spread over single
+/// filesystem blocks.
+pub fn split_folder() -> Vec<Op> {
+    let long =
+        |i: usize| format!("/frag/a-name-long-enough-that-only-a-few-fit-into-one-directory-block-of-four-kib-{i}");
+    let mut out = Vec::new();
+    // every block of the folder loses names, then blocks at its end
+    for i in (100..700).step_by(83).chain(690..700) {
+        let path = long(i);
+        out.push(op(format!("remove {i}"), move |fs| fs.remove(&path)));
+    }
+    let (from, to) = (long(400), "/frag/short".to_string());
+    out.push(op("rename in the folder", move |fs| fs.rename(&from, &to).map(|_| ())));
+    out.push(write("/frag/new", 8, 3000));
+    out.push(op("mkdir /frag/d", |fs| fs.mkdir("/frag/d")));
+    let from = long(401);
+    out.push(op("rename into a folder", move |fs| fs.rename(&from, "/frag/d/moved").map(|_| ())));
+    out
+}
+
 /// `many` files in one folder make directories and trees grow past their first block.
 pub fn script(many: usize) -> Vec<Op> {
     let mut out = vec![

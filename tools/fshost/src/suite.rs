@@ -1,16 +1,26 @@
 //! `fshost suite`: the bounded run of the regress group and of CI, on the volumes of tools/fixtures. The same seed
 //! gives the same damage. One PASS or FAIL line per check, details below a failure.
 
-use crate::{crafted, hostile, powercut, sparse, walk};
+use crate::{crafted, hostile, ops, powercut, sparse, walk};
 use std::path::Path;
 
-const POWER_CUT: [&str; 3] = ["btrfs", "xfs", "hfsplus"];
-const HOSTILE: [(&str, &str, u64); 4] = [
-    ("btrfs", "fshost/btrfs", 600),
-    ("xfs", "fshost/xfs", 600),
-    ("hfsplus", "fshost/hfsplus", 600),
-    ("apfs", "apfs/case-insensitive", 600),
+/// (name of the check, driver, fixture); `xfs-1k` and `xfs-2k` have directory blocks of several filesystem blocks.
+const POWER_CUT: [(&str, &str, &str); 6] = [
+    ("btrfs", "btrfs", "fshost/btrfs"),
+    ("xfs", "xfs", "fshost/xfs"),
+    ("xfs-1k", "xfs", "fshost/xfs-1k"),
+    ("xfs-2k", "xfs", "fshost/xfs-2k"),
+    ("xfs-split", "xfs", "fshost/xfs-split"),
+    ("hfsplus", "hfsplus", "fshost/hfsplus"),
 ];
+const HOSTILE: [(&str, &str, &str); 5] = [
+    ("btrfs", "btrfs", "fshost/btrfs"),
+    ("xfs", "xfs", "fshost/xfs"),
+    ("xfs-1k", "xfs", "fshost/xfs-1k"),
+    ("hfsplus", "hfsplus", "fshost/hfsplus"),
+    ("apfs", "apfs", "apfs/case-insensitive"),
+];
+const ROUNDS: u64 = 600;
 
 fn fixture(name: &str) -> Result<Vec<u8>, String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures").join(format!("{name}.sparse"));
@@ -26,23 +36,24 @@ fn report(name: String, failures: &[String]) -> bool {
 /// `true` if every check passed.
 pub fn run() -> Result<bool, String> {
     let mut ok = true;
-    for fs in POWER_CUT {
-        let settings = powercut::Settings { many: 24, per_change: 24, keep: None };
-        let found = powercut::run(fs, walk::driver(fs), &fixture(&format!("fshost/{fs}"))?, &settings)?;
-        ok &= report(format!("fs robustness: {fs} survives power cuts"), &found.failures);
+    for (name, fs, image) in POWER_CUT {
+        let changes = if name == "xfs-split" { ops::split_folder() } else { ops::script(24) };
+        let settings = powercut::Settings { ops: changes, per_change: 24, keep: None };
+        let found = powercut::run(fs, walk::driver(fs), &fixture(image)?, &settings)?;
+        ok &= report(format!("fs robustness: {name} survives power cuts"), &found.failures);
     }
     for fs in ["xfs", "hfsplus"] {
         let failures = crafted::run(fs, walk::driver(fs), &fixture(&format!("fshost/{fs}"))?, None);
         ok &= report(format!("fs robustness: {fs} refuses crafted volumes"), &failures);
     }
-    for (fs, image, rounds) in HOSTILE {
-        let (found, reached) = hostile::run(fs, walk::driver(fs), &fixture(image)?, 1, rounds, None);
+    for (name, fs, image) in HOSTILE {
+        let (found, reached) = hostile::run(fs, walk::driver(fs), &fixture(image)?, 1, ROUNDS, None);
         // a run that only meets refused mounts would test nothing
         let mut failures = found;
         // APFS is only read; the others must get as far as writing, and change things there
-        let (written, changes) = if fs == "apfs" { (0, 0) } else { (rounds / 2, rounds * 10) };
+        let (written, changes) = if fs == "apfs" { (0, 0) } else { (ROUNDS / 2, ROUNDS * 10) };
         for (what, got, least) in [
-            ("damaged volumes read", reached.read, rounds / 2),
+            ("damaged volumes read", reached.read, ROUNDS / 2),
             ("damaged volumes written to", reached.written, written),
             ("changes made to them", reached.changes, changes),
         ] {
@@ -50,7 +61,7 @@ pub fn run() -> Result<bool, String> {
                 failures.push(format!("only {got} {what}, at least {least} expected"));
             }
         }
-        ok &= report(format!("fs robustness: {fs} takes damaged volumes"), &failures);
+        ok &= report(format!("fs robustness: {name} takes damaged volumes"), &failures);
     }
     Ok(ok)
 }

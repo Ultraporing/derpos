@@ -8,7 +8,7 @@
 //! flush, so nothing of it is still under way when the next one starts.
 
 use crate::disk::{Disk, Event};
-use crate::ops::script;
+use crate::ops::Op;
 use crate::part::Volume;
 use crate::walk::{self, Mount, Tree};
 use crate::watch::{Step, Watch};
@@ -31,7 +31,8 @@ fn rules(fs: &str) -> Rules {
 }
 
 pub struct Settings {
-    pub many: usize,
+    /// The changes to make.
+    pub ops: Vec<Op>,
     /// Of the cut points of one change, only about this many are tried.
     pub per_change: usize,
     /// Where to write sample images for the file system's tools, and every how many.
@@ -141,7 +142,7 @@ pub fn run(fs_name: &str, mount: Mount, image: &[u8], settings: &Settings) -> Re
     }
     // the tools get a list of what each kept image must hold
     let mut expected = String::new();
-    for (name, change) in script(settings.many) {
+    for (name, change) in &settings.ops {
         let watch = Watch::new(Step::Change, report.changes as u64);
         let result = change(&mut *fs);
         if let Err(e) = result {
