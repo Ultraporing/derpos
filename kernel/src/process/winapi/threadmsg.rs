@@ -9,6 +9,8 @@ use alloc::collections::{BTreeMap, VecDeque};
 /// Messages that may wait for one thread; more are refused, as Windows does with a full queue. It holds what all wave
 /// devices of a program can report at once, and with at most `THREAD_LIMIT` live threads the total is bounded.
 const WAITING: usize = 2048;
+/// Sent messages one thread can be inside of that are still followed.
+const SENT: usize = 64;
 const WM_QUIT: u32 = 0x12;
 const INVALID_THREAD_ID: u32 = 1444;
 const NOT_ENOUGH_QUOTA: u32 = 1816;
@@ -17,6 +19,9 @@ const NOT_ENOUGH_QUOTA: u32 = 1816;
 struct Thread {
     messages: VecDeque<(u32, u64, u64)>,
     quit: Option<u32>,
+    /// The window procedures this thread runs for `SendMessage`: where on the stack each call began and the thread
+    /// that owns the window.
+    sent: Vec<(u64, u32)>,
 }
 
 #[derive(Default)]
@@ -69,9 +74,42 @@ impl Process {
         posted
     }
 
-    /// `PostQuitMessage`: for the calling thread only.
-    pub(super) fn post_quit(&mut self, code: u32) {
-        self.thread_queue(task::current_tid(), |thread| thread.quit = Some(code));
+    /// A window procedure of thread `owner`'s window is about to run here, as `done` starts it. Windows would run it
+    /// on that thread: what it asks of "its" thread belongs there.
+    pub(super) fn note_sent(&mut self, done: &Done, owner: u32) {
+        let &Done::Enter(_, at, _) = done else { return };
+        let tid = task::current_tid();
+        let inside = self.winx.thread_messages.0.lock().get(&tid).is_some_and(|t| !t.sent.is_empty());
+        if owner == tid && !inside {
+            return;
+        }
+        self.thread_queue(tid, |thread| {
+            // calls that began this deep or deeper are over
+            thread.sent.retain(|call| call.0 > at);
+            if thread.sent.len() < SENT {
+                thread.sent.push((at, owner));
+            }
+        });
+    }
+
+    /// The window procedure whose call began at `at` returned.
+    pub(super) fn sent_returned(&mut self, at: u64) {
+        if let Some(thread) = self.winx.thread_messages.0.lock().get_mut(&task::current_tid()) {
+            thread.sent.retain(|call| call.0 > at);
+        }
+    }
+
+    /// `PostQuitMessage` with the stack at `rsp`: for the calling thread, or, inside a sent message, for the thread
+    /// of the window.
+    pub(super) fn post_quit(&mut self, rsp: u64, code: u32) {
+        let tid = task::current_tid();
+        let target = {
+            let threads = self.winx.thread_messages.0.lock();
+            let sent = threads.get(&tid).and_then(|t| t.sent.iter().rev().find(|call| rsp < call.0));
+            sent.map_or(tid, |call| call.1)
+        };
+        self.thread_queue(target, |thread| thread.quit = Some(code));
+        crate::task::wake(crate::task::message_key(self.id as u32));
     }
 }
 

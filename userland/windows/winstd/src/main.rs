@@ -35,6 +35,7 @@ mod regwrite;
 mod seh;
 mod sehfault;
 mod sehmore;
+mod sentquit;
 mod shlwapi;
 mod sizes;
 mod suspended;
@@ -166,6 +167,7 @@ fn main() {
         }
         // a window with the Win32 API: paints text, counts clicks and typed characters, ends with the key q
         Some("gui") => gui::run(),
+        Some("sentquit") => sentquit::run(),
         // off-screen drawing: memory device contexts, bitmaps and BitBlt
         Some("gdi") => gdi::run(),
         // positions, sizes, DIB sections and bitmaps with no window shown, then one the user resizes

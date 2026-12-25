@@ -135,15 +135,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetDesktopWindow" => Done::Return(1),
         "DestroyWindow" => {
             let Some(id) = window_of(p, a[0]) else { return none };
-            let wndproc = crate::gui::native::with(id, |w| w.wndproc);
+            let procedure = crate::gui::native::with(id, |w| (w.wndproc, w.thread));
             crate::gui::native::close(id);
-            match wndproc {
-                Some(wndproc) => p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(1)),
-                None => none,
-            }
+            let Some((wndproc, owner)) = procedure else { return none };
+            let done = p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(1));
+            p.note_sent(&done, owner);
+            done
         }
         "PostQuitMessage" => {
-            p.post_quit(a[0] as u32);
+            p.post_quit(rsp, a[0] as u32);
             none
         }
         // GetMessageW(&message, window, min, max) waits; PeekMessageW(&message, window, min, max, flags) does not
@@ -217,10 +217,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
         }
         "SendMessageW" => {
-            let Some(wndproc) = window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else {
-                return none;
-            };
-            p.call_chain(rsp, &[(wndproc, a)], None)
+            let procedure = window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.wndproc, w.thread)));
+            let Some((wndproc, owner)) = procedure else { return none };
+            let done = p.call_chain(rsp, &[(wndproc, a)], None);
+            p.note_sent(&done, owner);
+            done
         }
         "PostMessageW" => {
             let Some(id) = window_of(p, a[0]) else { return none };
@@ -262,6 +263,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.store_qword(at.wrapping_add(0x48), index);
                 return Done::Enter(function & !dllcalls::CHECKED, at, args);
             }
+            p.sent_returned(at);
             Done::Unwind(if fixed != 0 { result } else { a[0] }, at.wrapping_add(size))
         }
         // DefWindowProcW(window, message, wparam, lparam)
