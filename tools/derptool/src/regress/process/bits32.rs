@@ -214,13 +214,20 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit Windows program whose DllMain fails does not start",
         !o[44].contains("NOT STOPPED") && o[44].contains("exit code -1073741502"),
     );
-    let formats =
-        ["-2 65535 -100000 DEADBEEF z [ab  ] [-0007] % .|", "3+4|", "sixteen|", "six|", "resources ok", "exit code 6"];
+    let formats = [
+        "-2 65535 -100000 DEADBEEF z [ab  ] [-0007] % .|",
+        "3+4|",
+        "abcd|",
+        "sixteen|",
+        "six|",
+        "resources ok",
+        "exit code 6",
+    ];
     r.check("16 bit program: wsprintf, string and menu resources", formats.iter().all(|w| o[46].contains(w)));
     r.check(
-        "16 bit program: a damaged resource table is refused, wsprintf cannot write into code",
-        o[47].contains("damaged NE file")
-            && !o[47].contains("NOT STOPPED")
+        "16 bit program: bad and excess resources are left out, wsprintf cannot write into code",
+        o[47].contains("bad resources left out")
+            && o[47].contains("exit code 6")
             && o[48].contains("about to try")
             && !o[48].contains("NOT STOPPED")
             && o[49].contains("alive"),

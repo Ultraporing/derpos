@@ -13,7 +13,6 @@ pub const STRING: u16 = 6;
 /// What is kept of a program's resources.
 const COUNT: usize = 256;
 const BYTES: usize = 256 * 1024;
-const BAD: &str = "damaged NE file";
 
 /// A resource is named by a number or a string.
 #[derive(PartialEq)]
@@ -28,60 +27,63 @@ pub struct Resource {
     data: Vec<u8>,
 }
 
-fn word(file: &[u8], at: usize) -> Result<u16, &'static str> {
-    let b = at.checked_add(2).and_then(|end| file.get(at..end)).ok_or(BAD)?;
-    Ok(u16::from_le_bytes([b[0], b[1]]))
+fn word(file: &[u8], at: usize) -> Option<u16> {
+    let b = file.get(at..at.checked_add(2)?)?;
+    Some(u16::from_le_bytes([b[0], b[1]]))
 }
 
-/// The menus, dialogs and string tables of the resource table of the NE header at `ne`.
-pub fn parse(file: &[u8], ne: usize) -> Result<Vec<Resource>, &'static str> {
+/// The menus, dialogs and string tables of the resource table of the NE header at `ne`. A program still runs with a
+/// damaged or overfull table: an entry that is bad or beyond the limits is left out, and the table ends where the file
+/// does.
+pub fn parse(file: &[u8], ne: usize) -> Vec<Resource> {
+    let mut resources = Vec::new();
+    let _ = read_table(file, ne, &mut resources);
+    resources
+}
+
+/// Adds the entries to `resources`; None where the table itself cannot be read any further.
+fn read_table(file: &[u8], ne: usize, resources: &mut Vec<Resource>) -> Option<()> {
     let table = ne + word(file, ne + 0x24)? as usize;
     // the table ends where the resident names start: a program without resources has them at the same place
-    let mut resources = Vec::new();
     if word(file, ne + 0x26)? as usize + ne <= table {
-        return Ok(resources);
+        return Some(());
     }
-    let shift = word(file, table)?;
-    if shift > 15 {
-        return Err(BAD);
-    }
-    let (mut at, mut bytes, mut seen) = (table + 2, 0, 0);
+    let shift = word(file, table).filter(|&s| s <= 15)?;
+    let (mut at, mut bytes) = (table + 2, 0);
     loop {
         let kind = word(file, at)?;
         if kind == 0 {
-            return Ok(resources);
+            return Some(());
         }
         let count = word(file, at + 2)? as usize;
         at += 8;
         for _ in 0..count {
-            seen += 1;
-            if seen > COUNT {
-                return Err("too many resources in the NE file");
-            }
             let offset = (word(file, at)? as usize) << shift;
             let length = (word(file, at + 2)? as usize) << shift;
             let id = word(file, at + 6)?;
             at += 12;
             // only the kinds used here, named by number (as compilers write the predefined ones)
-            if kind & 0x8000 == 0 || !matches!(kind & 0x7FFF, MENU | DIALOG | STRING) {
+            let used = kind & 0x8000 != 0 && matches!(kind & 0x7FFF, MENU | DIALOG | STRING);
+            if !used || resources.len() >= COUNT || bytes + length > BYTES {
                 continue;
             }
-            bytes += length;
-            if bytes > BYTES {
-                return Err("the resources of the NE file are too large");
-            }
-            let data = offset.checked_add(length).and_then(|end| file.get(offset..end)).ok_or(BAD)?.to_vec();
-            let name = match id & 0x8000 {
-                0 => {
-                    let start = table + id as usize;
-                    let length = *file.get(start).ok_or(BAD)? as usize;
-                    Name::Text(file.get(start + 1..start + 1 + length).ok_or(BAD)?.to_ascii_lowercase())
-                }
-                _ => Name::Number(id & 0x7FFF),
+            let (Some(data), Some(name)) = (file.get(offset..offset + length), name_of(file, table, id)) else {
+                continue;
             };
-            resources.push(Resource { kind: kind & 0x7FFF, name, data });
+            bytes += length;
+            resources.push(Resource { kind: kind & 0x7FFF, name, data: data.to_vec() });
         }
     }
+}
+
+/// The name of an entry: a number, or a string with a length byte in the table.
+fn name_of(file: &[u8], table: usize, id: u16) -> Option<Name> {
+    if id & 0x8000 != 0 {
+        return Some(Name::Number(id & 0x7FFF));
+    }
+    let start = table + id as usize;
+    let length = *file.get(start)? as usize;
+    Some(Name::Text(file.get(start + 1..start + 1 + length)?.to_ascii_lowercase()))
 }
 
 /// The name a far pointer of the program stands for: a number in the offset (`MAKEINTRESOURCE`), "#12" or a string.

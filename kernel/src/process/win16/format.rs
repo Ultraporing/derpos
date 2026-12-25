@@ -126,6 +126,23 @@ fn spec(format: &[u8], mut at: usize) -> (Spec, usize) {
     (spec, at)
 }
 
+/// The string of `%s`: up to its NUL, but no more than `most` bytes are read, so it needs none within them.
+fn string(call: &mut Call, from: Far, most: usize) -> Option<Vec<u8>> {
+    let mut text = Vec::new();
+    if from == Far::default() {
+        return Some(text);
+    }
+    for i in 0..most as u32 {
+        let address = call.process.segment_address(from.segment, from.offset as u32 + i, 1, false)?;
+        // SAFETY: a byte of the program's readable memory, checked
+        match unsafe { *(address as *const u8) } {
+            0 => break,
+            byte => text.push(byte),
+        }
+    }
+    Some(text)
+}
+
 /// The formatted text; None if the program gave a pointer that leads nowhere.
 fn render(call: &mut Call, format: &[u8], mut arguments: Arguments) -> Option<Vec<u8>> {
     let mut out = Vec::new();
@@ -150,8 +167,7 @@ fn render(call: &mut Call, format: &[u8], mut arguments: Arguments) -> Option<Ve
             }
             b's' => {
                 let from = Far::from(arguments.long(call)?);
-                let mut text = if from == Far::default() { Vec::new() } else { call.string(from)? };
-                text.truncate(spec.precision.unwrap_or(LIMIT).min(LIMIT));
+                let text = string(call, from, spec.precision.unwrap_or(LIMIT).min(LIMIT))?;
                 field(&mut out, &spec, b"", &text);
             }
             // "%%" and anything unknown stand for themselves

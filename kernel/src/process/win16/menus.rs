@@ -89,6 +89,14 @@ fn destroy(call: &mut Call, menu: u64) -> bool {
     done
 }
 
+/// A window that goes takes its menu with it.
+pub(super) fn destroy_of(call: &mut Call, window: u32) {
+    let menu = crate::gui::native::peek(window, |w| w.menu).unwrap_or(0);
+    if menu != 0 {
+        destroy(call, menu);
+    }
+}
+
 fn destroy_menu(call: &mut Call) -> Option<u32> {
     let handle = call.word(0)?;
     let menu = native(call, handle);
@@ -139,8 +147,13 @@ fn level(call: &mut Call, data: &[u8], mut at: usize, menu: u64, left: &mut usiz
             }
             let (_, popup) = new_menu(call)?;
             // inserted first: a failure below destroys it with its parent
-            menus::insert(owner(call), menu, usize::MAX, item_flags, popup, &text);
-            at = level(call, data, at, popup, left, depth + 1)?;
+            let attached = menus::insert(owner(call), menu, usize::MAX, item_flags, popup, &text);
+            let end = level(call, data, at, popup, left, depth + 1);
+            // a popup the full menu did not take would belong to nobody
+            if !attached {
+                destroy(call, popup);
+            }
+            at = end?;
         } else {
             menus::insert(owner(call), menu, usize::MAX, item_flags | separator, id as u64, &text);
         }
@@ -193,8 +206,14 @@ fn enable_item(call: &mut Call) -> Option<u32> {
 
 fn delete_menu(call: &mut Call) -> Option<u32> {
     let (flags, key, handle) = (call.word(0)? as u32, call.word(2)?, call.word(4)?);
-    let found = item(call, flags, handle, key);
-    Some(found.is_some_and(|f| menus::remove(owner(call), f)) as u32)
+    let Some(found) = item(call, flags, handle, key) else { return Some(0) };
+    let popup = menus::items(found.0).get(found.1).map_or(0, |i| i.sub);
+    let removed = menus::remove(owner(call), found);
+    // DeleteMenu destroys the popup of the item too
+    if removed && popup != 0 {
+        destroy(call, popup);
+    }
+    Some(removed as u32)
 }
 
 fn set_menu(call: &mut Call) -> Option<u32> {

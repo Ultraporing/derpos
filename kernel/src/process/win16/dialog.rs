@@ -6,7 +6,7 @@ use super::api::{Call, Enter, Far, Function, function};
 use super::messages::{self, Message};
 use super::resources::{self, Name};
 use super::user;
-use super::{controls, gdi};
+use super::{controls, gdi, menus};
 use crate::gui::native::{self, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_PAINT, WM_QUIT, WM_SYSCHAR, WM_TIMER};
 use crate::gui::{native_dialog, native_place};
 use alloc::string::String;
@@ -25,8 +25,9 @@ pub(super) fn loops(ordinal: u16) -> bool {
 
 /// Dialogs one program may have open at once, one inside the other.
 const DEPTH: usize = 8;
-/// Controls of one template.
+/// Controls of one template, and what is kept of a caption or a control's text.
 const ITEMS: usize = 64;
+const TEXT: usize = 1024;
 const WM_INITDIALOG: u16 = 0x0110;
 const IDCANCEL: u64 = 2;
 const DS_SETFONT: u32 = 0x40;
@@ -102,7 +103,7 @@ impl<'a> Reader<'a> {
         }
         let length = self.data.get(self.at..)?.iter().position(|&b| b == 0)?;
         let text = self.take(length + 1)?;
-        Some(text[..length].iter().map(|&b| b as char).collect())
+        Some(text[..length].iter().take(TEXT).map(|&b| b as char).collect())
     }
 }
 
@@ -203,6 +204,7 @@ fn close(call: &mut Call, at: usize, result: u16) -> Option<u32> {
         native::with(modal.owner, |w| w.disabled = false);
     }
     windows.remove(modal.handle);
+    menus::destroy_of(call, modal.window);
     native::close(modal.window);
     Some(result as u32)
 }
@@ -247,14 +249,17 @@ fn step(call: &mut Call, at: usize) -> Option<u32> {
         {
             continue;
         }
-        if id == window && message_number == WM_PAINT {
+        // every dialog is painted by the system, also one below the dialog served here: else its paint stays due
+        if message_number == WM_PAINT && windows.is_dialog(hwnd) {
             native::with(id, user::paint);
         }
         if message_number == WM_TIMER && lparam != 0 {
             procedure = Far::from(lparam);
             lparam = 0;
         }
-        call.process.win16.as_mut()?.windows.modals[at].last = message_number;
+        // only the dialog's own messages count for what happens after its procedure
+        let modal = &mut call.process.win16.as_mut()?.windows.modals[at];
+        modal.last = if hwnd == modal.handle { message_number } else { 0 };
         call.enter(Enter::again(procedure, (hwnd, message, wparam, lparam)));
         return Some(0);
     }

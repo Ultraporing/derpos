@@ -261,7 +261,7 @@ goes on at the procedure on the program's own stack, which returns into the call
   `EnableMenuItem` and `GetSubMenu`; `LoadString`; `wsprintf` and `wvsprintf`.
 - Modal dialogs: `DialogBox`, `DialogBoxParam` and `EndDialog` from a dialog template, with Tab, the arrows, Enter,
   Escape and mnemonics. A dialog unit is 2 by 2 pixels. The kernel reads menus, dialog templates and string tables
-  from the file when it loads it (256 resources, 256 KiB).
+  from the file when it loads it (256 resources, 256 KiB; bad or further ones are left out).
 - Not there yet: `CreateDialog` (modeless dialogs), a dialog's own menu or window class, `FindResource` and
   `LoadResource`, icons, cursors and accelerators, `TrackPopupMenu`, moving or hiding controls, combo boxes and
   scroll bars, fonts and bitmaps, mouse capture, searching folders, segments larger than 64 KiB, NE libraries. A program

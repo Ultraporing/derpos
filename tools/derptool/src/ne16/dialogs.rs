@@ -20,6 +20,10 @@ impl Program {
                 Push::Text(at) => self.push_far(at),
                 Push::Mem(at) => self.word(&[0xFF, 0x36], at),
                 Push::Arg(at) => self.put(&[0xFF, 0x76, at]),
+                Push::Far(at) => {
+                    self.word(&[0xFF, 0x36], at + 2);
+                    self.word(&[0xFF, 0x36], at);
+                }
             }
         }
         self.call(Target::Import(USER, ordinal));
@@ -30,7 +34,7 @@ impl Program {
         let mut size = 8u8;
         let mut pushes = Vec::new();
         for push in arguments.iter().rev() {
-            size += if matches!(push, Push::Text(_)) { 4 } else { 2 };
+            size += if matches!(push, Push::Text(_) | Push::Far(_)) { 4 } else { 2 };
             pushes.push(*push);
         }
         pushes.extend([Push::Text(format), Push::Text(buffer)]);
@@ -42,6 +46,13 @@ impl Program {
     fn jump_always(&mut self) -> usize {
         self.put(&[0xE9, 0, 0]);
         self.code.len() - 2
+    }
+
+    /// Leaves with exit code 1 if the flags say zero.
+    fn fail_if_zero(&mut self) {
+        self.put(&[0x0F, 0x84]);
+        self.fails.push(self.code.len());
+        self.put(&[0; 2]);
     }
 
     fn say(&mut self, buffer: u16) {
@@ -59,9 +70,11 @@ enum Push {
     Mem(u16),
     /// The word at this place above BP.
     Arg(u8),
+    /// The far pointer kept at this place of the data segment.
+    Far(u16),
 }
 
-use Push::{Arg, Mem, Text, Word};
+use Push::{Arg, Far, Mem, Text, Word};
 
 fn program_with_resources() -> Program {
     let mut p = Program { data: vec![0; 16], ..Program::default() };
@@ -96,6 +109,25 @@ pub fn formats() -> Vec<u8> {
     p.expect(3);
     p.say(buffer);
     p.debug("|\n");
+    // "%.4s" of a block of four bytes without a NUL reads no further
+    let four = p.data.len() as u16;
+    p.data.extend_from_slice(b"%.4s\0");
+    let block = p.data.len() as u16;
+    p.data.resize(p.data.len() + 4, 0);
+    for value in [0, 0, 4] {
+        p.word(&[0x68], value);
+    }
+    p.call(Target::Import(KERNEL, 15)); // GlobalAlloc
+    p.put(&[0x50]); // push ax
+    p.call(Target::Import(KERNEL, 18)); // GlobalLock
+    p.store_ax(block);
+    p.word(&[0x89, 0x16], block + 2); // mov [block + 2], dx
+    p.put(&[0x8E, 0xC2, 0x26, 0x66, 0xC7, 0x06, 0x00, 0x00]); // mov es, dx; mov dword es:[0], "abcd"
+    p.put(b"abcd");
+    p.wsprintf(buffer, four, &[Far(block)]);
+    p.expect(4);
+    p.say(buffer);
+    p.debug("|\n");
     // LoadString: all of it, cut to the buffer, and one that is not there
     p.api(176, &[Word(1), Word(17), Text(buffer), Word(64)]);
     p.expect(7);
@@ -126,6 +158,15 @@ pub fn formats() -> Vec<u8> {
     p.expect(1);
     p.api(263, &[Mem(popup)]);
     p.expect(0xFFFF);
+    // DeleteMenu destroys the item's popup with it
+    p.api(150, &[Word(1), Text(by_number)]);
+    p.store_ax(menu);
+    p.api(159, &[Mem(menu), Word(0)]);
+    p.store_ax(popup);
+    p.api(413, &[Mem(menu), Word(0), Word(0x400)]);
+    p.expect(1);
+    p.api(263, &[Mem(popup)]);
+    p.expect(0xFFFF);
     // a dialog needs the desktop
     p.api(87, &[Word(1), Word(0), Word(5), Word(0), Word(0), Word(0)]);
     p.expect(0xFFFF);
@@ -134,14 +175,37 @@ pub fn formats() -> Vec<u8> {
     p.file(false)
 }
 
-/// `ZNERES.EXE`: a resource that reaches past the end of the file.
+/// `ZNERES.EXE`: more resources of a kind that is not used than are kept, a string table that lies beyond the file and
+/// more menus than are kept. It runs: the good ones before the limit are there, the others are not; exit code 6.
 pub fn damaged_resources() -> Vec<u8> {
-    let mut p = program_with_resources();
-    p.debug("NOT STOPPED\n");
-    p.exit(0);
+    const ICON: u16 = 3;
+    let mut p = Program { data: vec![0; 16], ..Program::default() };
+    p.resources = (0..300).map(|n| (ICON, n, vec![0])).collect();
+    p.resources.push((MENU, 1, resources::menu()));
+    let damaged = p.resources.len();
+    p.resources.push((STRING, 3, resources::strings()));
+    p.resources.push((STRING, 2, resources::strings()));
+    p.resources.extend((100..360).map(|n| (MENU, n, resources::menu())));
+    let buffer = p.data.len() as u16;
+    p.data.resize(p.data.len() + 16, 0);
+    let (first, last) = (p.data.len() as u16, p.data.len() as u16 + 3);
+    p.data.extend_from_slice(b"#1\0#359\0");
+    p.api(176, &[Word(1), Word(17), Text(buffer), Word(16)]);
+    p.expect(7);
+    p.api(176, &[Word(1), Word(33), Text(buffer), Word(16)]);
+    p.expect(0);
+    p.api(150, &[Word(1), Text(first)]);
+    p.put(&[0x09, 0xC0]); // or ax, ax
+    p.fail_if_zero();
+    p.api(150, &[Word(1), Text(last)]);
+    p.expect(0);
+    p.debug("bad resources left out\n");
+    p.exit(6);
     let mut file = p.file(false);
-    // the second resource's data is what the file ends with: it is cut off
-    file.truncate(file.len() - 16);
+    // the place of the damaged table's data: the NE header is at 40h
+    let table = 0x40 + u16::from_le_bytes([file[0x64], file[0x65]]) as usize;
+    let record = resources::record(table, damaged);
+    file[record..record + 2].copy_from_slice(&[0xFF, 0xFF]);
     file
 }
 
@@ -183,6 +247,7 @@ fn answer(p: &mut Program, value: u16) {
 pub fn dialog() -> Vec<u8> {
     let mut p = program_with_resources();
     let (tab, button) = (0x5001_0000u32, 0x80u8);
+    let long = "x".repeat(1500);
     let template = resources::dialog(
         "16 bit dialog",
         (170, 90),
@@ -193,10 +258,14 @@ pub fn dialog() -> Vec<u8> {
             ([100, 24, 60, 40], LIST, tab, 0x83, ""),
             ([20, 70, 50, 14], 1, tab | 1, button, "OK"),
             ([90, 70, 50, 14], 2, tab, button, "Cancel"),
+            // outside the dialog: only its length is asked for
+            ([0, 200, 10, 10], 204, 0x5000_0000, 0x82, &long),
         ],
     );
     p.resources.push((DIALOG, 5, template));
     p.resources.push((DIALOG, 6, vec![0x40, 0, 0xC8, 0x80, 200]));
+    let nested = resources::dialog("nested", (80, 40), &[([15, 15, 50, 14], 3, tab | 1, button, "Close")]);
+    p.resources.push((DIALOG, 7, nested));
     let (class_name, title) = (p.text("ZNEDLG"), p.text("A 16 bit menu"));
     let button_class = p.text("BUTTON");
     let button_text = p.text("Dialog");
@@ -205,6 +274,8 @@ pub fn dialog() -> Vec<u8> {
     let pressed = p.text("win16: button %u\n");
     let typed = p.text("win16: ok name=%s check=%u list=%u\n");
     let returned = p.text("win16: dialog returned %d\n");
+    let kept = p.text("win16: text %u\n");
+    let inner = p.text("win16: nested returned %d\n");
     let room = |p: &mut Program, length: usize| {
         let at = p.data.len() as u16;
         p.data.resize(p.data.len() + length, 0);
@@ -213,6 +284,7 @@ pub fn dialog() -> Vec<u8> {
     let (class, message) = (room(&mut p, 26), room(&mut p, 18));
     let (buffer, name) = (room(&mut p, 80), room(&mut p, 32));
     let (instance, checked, chosen) = (room(&mut p, 2), room(&mut p, 2), room(&mut p, 2));
+    let (main, once, paints, bar) = (room(&mut p, 2), room(&mut p, 2), room(&mut p, 2), room(&mut p, 2));
 
     p.put(&[0x31, 0xED, 0x55]); // xor bp, bp; push bp
     p.call(Target::Import(KERNEL, 91)); // InitTask
@@ -237,6 +309,7 @@ pub fn dialog() -> Vec<u8> {
     pushes.extend([Word(0), Word(0)]);
     p.api(41, &pushes);
     p.put(&[0x89, 0xC6]); // mov si, ax
+    p.store_ax(main);
     // the button: a child of the class BUTTON with the id 103 at (20, 20)
     p.push_far(button_class);
     p.push_far(button_text);
@@ -292,9 +365,22 @@ pub fn dialog() -> Vec<u8> {
     answer(&mut p, 0);
     p.land(not_open);
     let not_exit = command(&mut p, 102);
+    // the window's menu goes with it
+    p.api(157, &[Arg(14)]); // GetMenu
+    p.store_ax(bar);
     p.api(53, &[Arg(14)]);
+    p.api(263, &[Mem(bar)]);
+    p.put(&[0x3D, 0xFF, 0xFF]); // cmp ax, -1
+    let kept_menu = p.jump(0x85);
+    p.debug("win16: menu destroyed\n");
+    p.land(kept_menu);
     answer(&mut p, 0);
     p.land(not_exit);
+    answer(&mut p, 0);
+    p.land(next);
+    // WM_CLOSE is refused: it must not end the dialog that is open
+    let next = is(&mut p, 0x0010);
+    p.debug("win16: close refused\n");
     answer(&mut p, 0);
     p.land(next);
     let next = is(&mut p, 0x0002); // WM_DESTROY
@@ -310,7 +396,36 @@ pub fn dialog() -> Vec<u8> {
     let dialog_procedure = p.code.len() as u16;
     p.code[procedure_at..procedure_at + 2].copy_from_slice(&dialog_procedure.to_le_bytes());
     p.put(&[0x55, 0x89, 0xE5, 0x56]);
+    let next = is(&mut p, 0x000F); // WM_PAINT
+    p.word(&[0xFF, 0x06], paints); // inc word [paints]
+    answer(&mut p, 0);
+    p.land(next);
     let next = is(&mut p, 0x0110); // WM_INITDIALOG
+    // the nested dialog (parameter 1) has nothing to set up
+    p.put(&[0x83, 0x7E, 6, 1]); // cmp word [bp+6], 1
+    let main_dialog = p.jump(0x85);
+    answer(&mut p, 1);
+    p.land(main_dialog);
+    p.api(101, &[Arg(14), Word(204), Word(0x0E), Word(0), Word(0), Word(0)]);
+    p.store_ax(chosen);
+    p.wsprintf(buffer, kept, &[Mem(chosen)]);
+    p.say(buffer);
+    // the first time: a WM_CLOSE for the main window, and a dialog opened from here
+    p.word(&[0x83, 0x3E], once); // cmp word [once], 0
+    p.put(&[0]);
+    let again = p.jump(0x85);
+    p.word(&[0xFF, 0x06], once);
+    p.api(110, &[Mem(main), Word(0x0010), Word(0), Word(0), Word(0)]); // PostMessage
+    p.word(&[0xFF, 0x36], instance);
+    p.put(&[0x6A, 0x00, 0x6A, 0x07]);
+    p.put(&[0xFF, 0x76, 14, 0x0E, 0x68]); // push the window; push cs; push offset
+    p.put(&dialog_procedure.to_le_bytes());
+    p.put(&[0x6A, 0x00, 0x6A, 0x01]);
+    p.call(Target::Import(USER, 239));
+    p.store_ax(chosen);
+    p.wsprintf(buffer, inner, &[Mem(chosen)]);
+    p.say(buffer);
+    p.land(again);
     p.api(92, &[Arg(14), Word(200), Text(label)]);
     for text in [one, two] {
         p.api(101, &[Arg(14), Word(LIST), Word(0x401), Word(0), Text(text)]);
@@ -321,6 +436,16 @@ pub fn dialog() -> Vec<u8> {
     answer(&mut p, 1);
     p.land(next);
     let next = is(&mut p, 0x0111);
+    let not_close = command(&mut p, 3);
+    // a paint that stays due would have reached a procedure thousands of times by now
+    p.word(&[0x83, 0x3E], paints);
+    p.put(&[16]);
+    let spinning = p.jump(0x83); // jae
+    p.debug("win16: calm\n");
+    p.land(spinning);
+    p.api(88, &[Arg(14), Word(5)]);
+    answer(&mut p, 1);
+    p.land(not_close);
     let not_ok = command(&mut p, 1);
     p.api(93, &[Arg(14), Word(NAME), Text(name), Word(32)]);
     p.api(98, &[Arg(14), Word(CHECK)]);

@@ -94,7 +94,7 @@ pub const STICK: Group = Group {
         "16 bit program: start-up code, command line, DOS files, global and local memory, imports by name",
         "16 bit program: a freed selector kept in ES faults the program, not the kernel",
         "16 bit program: wsprintf, string and menu resources",
-        "16 bit program: a damaged resource table is refused, wsprintf cannot write into code",
+        "16 bit program: bad and excess resources are left out, wsprintf cannot write into code",
         "32 bit Windows program: imports, relocations, files, command line, exit",
         "32 bit Windows program: a missing function, a fault and a broken file end it, the system goes on",
         "32 bit Windows program of Microsoft's compiler: static C runtime, stdio, heap, files, atexit",

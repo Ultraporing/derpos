@@ -211,12 +211,13 @@ fn create_window(call: &mut Call) -> Option<u32> {
             (w.place.x, w.place.y) = (x as i32 + border, y as i32 + top);
         }
     });
-    let menu = class_menu.map_or(menu, |name| menus::load(call, &name));
     let win16 = call.process.win16.as_mut()?;
     let Some(handle) = win16.windows.add(id, procedure) else {
         native::close(id);
         return Some(0);
     };
+    // loaded once the window is there, which takes it along when it goes
+    let menu = class_menu.map_or(menu, |name| menus::load(call, &name));
     let bar = menus::native(call, menu);
     if bar != 0 {
         crate::gui::native_place::set_menu(id, bar);
@@ -243,6 +244,7 @@ fn create_window(call: &mut Call) -> Option<u32> {
 fn destroy(call: &mut Call, handle: u16, result: u16) -> Option<u32> {
     let Some((id, procedure)) = call.process.win16.as_ref()?.windows.window(handle) else { return Some(0) };
     if native::peek(id, |_| ()).is_some() {
+        menus::destroy_of(call, id);
         native::close(id);
         call.enter(Enter::new(procedure, (handle, WM_DESTROY as u16, 0, 0), Some(result)));
     }

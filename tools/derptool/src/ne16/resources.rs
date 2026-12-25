@@ -10,6 +10,11 @@ const SHIFT: u16 = 4;
 /// Bytes of one type with one resource.
 const RECORD: usize = 20;
 
+/// Where the name record of resource `i` of the table at `table` starts: its data's place is the first word.
+pub fn record(table: usize, i: usize) -> usize {
+    table + 2 + i * RECORD + 8
+}
+
 impl Program {
     /// Appends the resource table (empty without resources); the data's places are filled in by `resource_data`.
     pub(super) fn resource_table(&self, out: &mut Vec<u8>) -> usize {
@@ -32,7 +37,7 @@ impl Program {
             out.resize(out.len().next_multiple_of(16), 0);
             let sector = (out.len() >> SHIFT) as u16;
             let length = (data.len().next_multiple_of(16) >> SHIFT) as u16;
-            let record = table + 2 + i * RECORD + 8;
+            let record = record(table, i);
             out[record..record + 2].copy_from_slice(&sector.to_le_bytes());
             out[record + 2..record + 4].copy_from_slice(&length.to_le_bytes());
             out.extend_from_slice(data);

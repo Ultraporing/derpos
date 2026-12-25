@@ -175,7 +175,7 @@ pub fn parse(file: &[u8]) -> Result<Image, &'static str> {
             (start.next_multiple_of(2).min(end) as u32, end as u32)
         }
     };
-    let resources = resources::parse(file, ne)?;
+    let resources = resources::parse(file, ne);
     Ok(Image { segments, entry: (cs, ip), stack: (ss, top), data, heap, stack_size, heap_size, resources })
 }
 
