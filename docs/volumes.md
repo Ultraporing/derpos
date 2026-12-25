@@ -243,7 +243,8 @@ After a power cut Linux replays the log at the next mount and the operation is t
 DerpOS does not replay XFS logs itself: `mount -w` of such a volume fails with a message until Linux has mounted it
 cleanly. Without `-w` it mounts, and shows the state before the replay, which may be half written.
 
-Block sizes of 1, 2 and 4 KiB are written, with directory blocks of 4 KiB (the `mkfs.xfs` default).
+Block sizes of 1, 2 and 4 KiB are written, with directory blocks of 4 KiB (the `mkfs.xfs` default). Such a directory
+block that Linux spread over separate blocks stays where it is, so names can be removed from a full volume.
 
 Refused for writing, with a message (reading still works): XFS version 4, blocks larger than 4 KiB, directory
 blocks of another size than 4 KiB, quotas, a realtime device, an external log, parent pointers, the metadata directory

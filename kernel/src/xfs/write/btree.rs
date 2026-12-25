@@ -7,8 +7,8 @@ use crate::xfs::{BAD, be16, be32};
 use alloc::vec::Vec;
 
 const HEADER: usize = 56;
-/// A tree with more blocks than this is left alone (about 100000 records).
-const MAX_BLOCKS: usize = 512;
+/// A tree of more than this many bytes of blocks is left alone (about 100000 records).
+const MAX_BYTES: usize = 512 * 4096;
 pub const NULL: u32 = u32::MAX;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,7 +92,7 @@ fn walk(txn: &Txn, ag: u64, tree: Tree, block: u32, level: u32, out: &mut Loaded
     if data[32..48] != txn.geo.uuid || crate::xfs::be64(&data, 16)? != position / 512 {
         return Err("damaged XFS: a B+tree block of another place");
     }
-    if out.blocks.len() >= MAX_BLOCKS || out.blocks.contains(&block) {
+    if out.blocks.len() >= MAX_BYTES / size || out.blocks.contains(&block) {
         return Err("XFS: a B+tree of this volume is too large or loops");
     }
     out.blocks.push(block);
@@ -158,6 +158,10 @@ pub fn build(txn: &mut Txn, ag: u64, tree: Tree, records: &[u8], blocks: &[u32])
     let size = txn.fs.block_size as usize;
     let count = records.len() / tree.record();
     let shape = tree.shape(size, count);
+    // never a tree that the next change would not read
+    if blocks.len() > MAX_BYTES / size {
+        return Err("XFS: a B+tree of this volume would grow too large");
+    }
     if blocks.len() != shape.iter().sum::<usize>() {
         return Err("XFS: B+tree size mismatch");
     }

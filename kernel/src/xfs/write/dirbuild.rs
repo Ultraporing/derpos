@@ -7,8 +7,8 @@ use crate::block::Result;
 use alloc::vec::Vec;
 
 /// File positions (bytes) of the leaf blocks and of the free index blocks.
-const LEAF_OFFSET: u64 = 1 << 35;
-const FREE_OFFSET: u64 = 2 << 35;
+pub const LEAF_OFFSET: u64 = 1 << 35;
+pub const FREE_OFFSET: u64 = 2 << 35;
 const DATA_HEADER: usize = 64;
 const LEAF_HEADER: usize = 64;
 

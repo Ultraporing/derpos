@@ -21,7 +21,7 @@ mod refcount;
 
 use super::{Xfs, be16, be32, be64};
 use crate::block::Result;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 pub const INCOMPAT_EXCHRANGE: u32 = 0x40;
@@ -92,6 +92,8 @@ pub struct Txn<'a> {
     pub geo: &'a Geometry,
     /// Metadata images by byte position, one per on-disk structure.
     staged: BTreeMap<u64, Vec<u8>>,
+    /// Positions of staged pieces that are only a part of their structure: logged without a type.
+    pieces: BTreeSet<u64>,
     /// Contents of newly allocated blocks, written before the log.
     direct: Vec<(u64, Vec<u8>)>,
     pub ags: BTreeMap<u64, ag::Ag>,
@@ -107,6 +109,7 @@ impl<'a> Txn<'a> {
             fs,
             geo,
             staged: BTreeMap::new(),
+            pieces: BTreeSet::new(),
             direct: Vec::new(),
             ags: BTreeMap::new(),
             freed: Vec::new(),
@@ -144,7 +147,15 @@ impl<'a> Txn<'a> {
     }
 
     pub fn stage(&mut self, position: u64, data: Vec<u8>) {
+        self.pieces.remove(&position);
         self.staged.insert(position, data);
+    }
+
+    /// Stages one filesystem block of a structure that lies in separate blocks. Recovery would check a typed buffer
+    /// as a whole structure (and give its first block the checksum of that block alone), so it gets no type.
+    pub fn stage_piece(&mut self, position: u64, data: Vec<u8>) {
+        self.stage(position, data);
+        self.pieces.insert(position);
     }
 
     pub fn write_new(&mut self, position: u64, data: Vec<u8>) {
@@ -192,7 +203,7 @@ impl<'a> Txn<'a> {
             return Ok(());
         }
         let log = logrec::Log::new(self.fs, self.geo)?;
-        log.transaction(head, &changed)?;
+        log.transaction(head, &changed, &self.pieces)?;
         volume.flush()?;
         for (position, data) in &changed {
             self.fs.write_raw(*position, data)?;

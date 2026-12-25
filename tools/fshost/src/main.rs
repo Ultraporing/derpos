@@ -2,7 +2,7 @@
 //!
 //!     fshost suite                              (the bounded run on tools/fixtures)
 //!     fshost walk <fs> <image>
-//!     fshost powercut <fs> <image> [--many n] [--per-change n] [--keep folder every]
+//!     fshost powercut <fs> <image> [--many n | --split-folder] [--per-change n] [--keep folder every]
 //!     fshost compare <fs> <image> <states file>   (the .states files that `powercut --keep` writes)
 //!     fshost crafted <fs> <image> [folder to keep the built volume in]
 //!     fshost hostile <fs> <image> [--rounds n] [--seed n] [--round n]
@@ -141,7 +141,10 @@ fn main() -> ExitCode {
                 (PathBuf::from(&args[i + 1]), every)
             });
             let settings = powercut::Settings {
-                many: number("--many", 60) as usize,
+                ops: match args.iter().any(|a| a == "--split-folder") {
+                    true => ops::split_folder(),
+                    false => ops::script(number("--many", 60) as usize),
+                },
                 per_change: number("--per-change", u64::from(u32::MAX)) as usize,
                 keep,
             };
