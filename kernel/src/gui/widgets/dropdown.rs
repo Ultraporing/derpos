@@ -1,7 +1,7 @@
 //! A drop-down list (combo box): the chosen entry in a field; a click or Enter opens a list below it.
 
 use super::{
-    BLACK, Canvas, EDGE, Ev, FACE, FIELD, HOVER, OFF_FACE, OFF_TEXT, ROW, Rect, Ui, Widget, arrow, focus_ring,
+    BLACK, Canvas, EDGE, Ev, FIELD, OFF_FACE, OFF_TEXT, ROW, Rect, Ui, Widget, arrow, face, focus_ring, hover,
 };
 use super::{ListBox, is_activate, rect_access, sunken, text_in};
 use crate::text;
@@ -91,8 +91,8 @@ impl Widget for Dropdown {
         let button = Rect::new(r.x + r.w - BUTTON - 1, r.y + 1, BUTTON, r.h - 2);
         let face = match (self.enabled, self.open || ui.hover(r)) {
             (false, _) => OFF_FACE,
-            (_, true) => HOVER,
-            _ => FACE,
+            (_, true) => hover(),
+            _ => face(),
         };
         c.fill(button, face);
         c.frame(button, if self.enabled { EDGE } else { 0x909090 });

@@ -3,6 +3,7 @@
 //! first weekday; there is no collation).
 
 use super::super::draw::{BLACK, Canvas, Rect};
+use super::super::theme;
 use super::super::trace;
 use super::super::widgets::{Checkbox, Dropdown, Ev, Item, ListBox, Ui, Widget};
 use super::{Env, Page};
@@ -210,7 +211,7 @@ impl Page for Region {
         let top = a.y + 22 + 8 * 20 + 8 + 4 * 16 + 14;
         let box_ = Rect::new(a.x, top, a.w, (a.y + a.h - top).clamp(0, 8 * 18 + 14));
         c.frame(box_, 0x606060);
-        c.fill(Rect::new(box_.x + 8, box_.y - 8, 80, 16), 0xC0C0C0);
+        c.fill(Rect::new(box_.x + 8, box_.y - 8, 80, 16), theme::palette().window);
         c.label(box_.x + 12, box_.y - 8, "Examples", 10, BLACK);
         let s = settings::get();
         let language = LANGUAGES.get(s.language).map_or("", |l| l.1);

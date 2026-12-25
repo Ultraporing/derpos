@@ -6,6 +6,7 @@ use crate::files::Files;
 use crate::fs::Kind;
 use crate::gui::draw::Rect;
 use crate::gui::viewer::{VIEW_LIMIT, Viewer};
+use crate::i18n::{T, tr};
 use alloc::format;
 use alloc::string::{String, ToString};
 
@@ -55,7 +56,7 @@ impl Browser {
                     None => Err("select something first"),
                     Some(_) if !was_armed => {
                         self.armed = true;
-                        Ok(String::from("press Delete again to remove it"))
+                        Ok(format!("press {} again to remove it", tr(T::Delete)))
                     }
                     Some(path) if files.is_guarded(&path, true) => {
                         self.ask_boot(Pending::Remove(path));
@@ -108,6 +109,7 @@ impl Browser {
         if up.contains(x, y) {
             self.up(files);
         } else if unmount.contains(x, y) && self.mounted {
+            super::trace::line("gui: explorer unmount button");
             self.eject(files);
         } else if browser_list(area).contains(x, y) {
             let n = self.scroll + ((y - browser_list(area).y) / ROW) as usize;

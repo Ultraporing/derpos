@@ -2,6 +2,7 @@
 //! (master, mute and the three classes of sounds) and a test tone. A change applies at once, as the `volume` command.
 
 use super::super::draw::{BLACK, Canvas, Rect};
+use super::super::theme;
 use super::super::widgets::{Button, Checkbox, Ev, SpinButton, Ui, Widget};
 use super::{Env, Page};
 use crate::hda::{self, mixer};
@@ -126,7 +127,7 @@ impl Page for Sound {
 
     fn paint(&self, c: &mut Canvas, _ui: &Ui) {
         let a = self.area;
-        c.label(a.x, a.y + 2, "Sound", 24, 0x1C3F94);
+        c.label(a.x, a.y + 2, "Sound", 24, theme::palette().title_active);
         let width = ((a.w - 16) / 8).max(0);
         let mut y = a.y + 34;
         for line in self.lines.iter().take(8) {
