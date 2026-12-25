@@ -56,6 +56,8 @@ data you care about.
 | ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | ![mux: three panes with their own shells, borders and the status line](docs/screenshots/mux.png) |
 | **Task Manager: performance** | **Boot screen** |
 | ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) | ![Boot screen: the rat with its bike helmet and the name DerpOS](docs/screenshots/boot.png) |
+| **Rat theme and German in the explorer** | |
+| ![File explorer in the rat theme with German buttons; both mounted volumes carry a green stripe](docs/screenshots/explorer-rat-de.png) | |
 
 </details>
 
@@ -138,8 +140,8 @@ temporary file (`snapshot=on`).
 - GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation), sound (what the driver found, volumes, a test tone); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Languages: English and German for day and month names (`date`, `cal`, taskbar clock) and the main desktop texts
-  (start menu, window titles, Settings sidebar, explorer); `locale language de` or Settings > Region & Language
-- Desktop themes: `classic` and `rat` (`rat` with its own wallpaper, colours, start button and pointer), Settings > Display
+  (start menu, window titles, Settings sidebar, explorer and editor buttons); `locale language de` or Settings > Region & Language
+- Desktop themes: `classic` and `rat` (`rat` with its own wallpaper, colours (also in the built-in programs), start button and pointer), Settings > Display
   or `settings set Display.DesktopTheme rat`
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)

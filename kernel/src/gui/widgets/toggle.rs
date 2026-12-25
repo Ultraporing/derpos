@@ -1,7 +1,7 @@
 //! A toggle switch (on or off); the page draws its label next to it.
 
 use super::rect_access;
-use super::{BLACK, Canvas, EDGE, Ev, FACE, HOVER, OFF_EDGE, OFF_FACE, Rect, Ui, Widget, focus_ring, is_activate};
+use super::{BLACK, Canvas, EDGE, Ev, OFF_EDGE, OFF_FACE, Rect, Ui, Widget, face, focus_ring, hover, is_activate};
 
 pub const WIDTH: i32 = 40;
 pub const HEIGHT: i32 = 20;
@@ -44,7 +44,7 @@ impl Widget for Toggle {
         c.fill(r, body);
         c.frame(r, if self.enabled { EDGE } else { OFF_EDGE });
         let knob = Rect::new(if self.on { r.x + WIDTH - 16 } else { r.x + 2 }, r.y + 2, 14, HEIGHT - 4);
-        c.fill(knob, if self.enabled && ui.hover(r) { HOVER } else { FACE });
+        c.fill(knob, if self.enabled && ui.hover(r) { hover() } else { face() });
         c.frame(knob, BLACK);
         if focused && self.enabled {
             focus_ring(c, Rect::new(r.x - 2, r.y - 2, r.w + 4, r.h + 4));

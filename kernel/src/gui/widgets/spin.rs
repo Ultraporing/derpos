@@ -1,7 +1,7 @@
 //! A spin button: a number field with arrows. Digits can be typed; Up and Down (or the arrows) change the value,
 //! PageUp and PageDown by ten.
 
-use super::{BLACK, Canvas, EDGE, Ev, FACE, FIELD, OFF_TEXT, PRESSED, Rect, Ui, Widget, arrow, rect_access, sunken};
+use super::{BLACK, Canvas, EDGE, Ev, FIELD, OFF_TEXT, Rect, Ui, Widget, arrow, face, pressed, rect_access, sunken};
 use crate::text;
 use alloc::format;
 use alloc::string::String;
@@ -92,7 +92,7 @@ impl Widget for SpinButton {
         }
         for up in [true, false] {
             let b = self.button(up);
-            c.fill(b, if self.enabled && ui.pressed(b) { PRESSED } else { FACE });
+            c.fill(b, if self.enabled && ui.pressed(b) { pressed() } else { face() });
             c.frame(b, if self.enabled { EDGE } else { 0x909090 });
             arrow(c, b.x + b.w / 2, b.y + b.h / 2, !up, color);
         }

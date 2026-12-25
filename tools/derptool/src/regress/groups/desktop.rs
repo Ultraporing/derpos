@@ -270,6 +270,18 @@ pub const GUI_THEME: Group = Group {
     run: g_gui_theme,
 };
 
+pub const GUI_MARKS: Group = Group {
+    name: "gui-marks",
+    needs: 0,
+    heavy: false,
+    weight: 40,
+    checks: &[
+        "desktop explorer: every mounted volume is marked and keeps its write access (#69)",
+        "desktop explorer: the rat theme colours the widgets and the German buttons fit (#69)",
+    ],
+    run: g_gui_marks,
+};
+
 pub const GUI_EDITOR_NEW: Group = Group {
     name: "gui-editor-new",
     needs: 0,

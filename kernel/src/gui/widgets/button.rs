@@ -1,6 +1,6 @@
 //! A push button: an Enter, a Space or a click activates it.
 
-use super::{BLACK, Canvas, EDGE, Ev, FACE, HOVER, OFF_EDGE, OFF_FACE, OFF_TEXT, PRESSED, Rect, Ui, Widget};
+use super::{BLACK, Canvas, EDGE, Ev, OFF_EDGE, OFF_FACE, OFF_TEXT, Rect, Ui, Widget, face, hover, pressed};
 use super::{centered, focus_ring, is_activate, rect_access};
 use alloc::string::String;
 
@@ -26,9 +26,9 @@ impl Widget for Button {
     fn draw(&self, c: &mut Canvas, ui: &Ui, focused: bool) {
         let face = match (self.enabled, ui.pressed(self.rect), ui.hover(self.rect)) {
             (false, _, _) => OFF_FACE,
-            (_, true, _) => PRESSED,
-            (_, _, true) => HOVER,
-            _ => FACE,
+            (_, true, _) => pressed(),
+            (_, _, true) => hover(),
+            _ => face(),
         };
         c.fill(self.rect, face);
         c.frame(self.rect, if self.enabled { EDGE } else { OFF_EDGE });

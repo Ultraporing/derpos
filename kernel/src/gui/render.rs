@@ -54,6 +54,10 @@ impl Desktop<'_> {
                 }
             }
             let content = window.content();
+            // a narrow window (the language changed since it was sized) cuts its bar off, not what lies beside it
+            if matches!(window.app, App::Files | App::Viewer) {
+                canvas.clip(Some(content));
+            }
             match window.app {
                 App::Terminal(n) => self.terms[n].terminal.draw(canvas, content, (self.x, self.y)),
                 App::Files => {
@@ -92,6 +96,7 @@ impl Desktop<'_> {
                     super::menubar::draw_bar(canvas, window, (self.x, self.y));
                 }
             }
+            canvas.clip(None);
         }
 
         self.browser.draw_menu(&mut self.canvas, (self.x, self.y));

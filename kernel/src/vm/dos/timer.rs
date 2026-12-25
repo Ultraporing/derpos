@@ -10,6 +10,8 @@ const PIT_HZ: u128 = 1_193_182;
 /// What the interrupt table holds for INT 8, INT 9 and INT 1Ch until a program changes it.
 pub(super) const DEFAULT_8: u16 = 0x808;
 pub(super) const DEFAULT_IRET: u16 = 0x800;
+/// INT 1Ch until a program hooks it: a stub of the host, which may pass it up to a DPMI program (dpmi_irq.rs).
+pub(super) const DEFAULT_1C: u16 = 0x1C * 4;
 
 #[derive(Default)]
 pub struct Timer {
@@ -79,7 +81,7 @@ impl<H: Host> Dos<H> {
 
     /// Puts one pending interrupt into the guest, if it can take one now.
     pub(super) fn deliver_interrupts(&mut self) {
-        let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_IRET);
+        let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_1C);
         if timer && self.timer.mask & 1 == 0 && self.timer.due() > 0 && self.raise(0) {
             self.timer.delivered += 1;
             self.timer.in_service = true;
@@ -128,14 +130,14 @@ impl<H: Host> Dos<H> {
     pub(super) fn waiting_for_interrupt(&mut self) -> bool {
         self.machine.interrupt_flag()
             && (self.hooked(8, DEFAULT_8)
-                || self.hooked(0x1C, DEFAULT_IRET)
+                || self.hooked(0x1C, DEFAULT_1C)
                 || self.hooked(9, DEFAULT_IRET)
                 || self.hooked(super::sb::IRQ_VECTOR, DEFAULT_IRET))
     }
 
     /// Is an interrupt due that a program asked for (a timer tick, a scan code)?
     pub(super) fn interrupt_due(&mut self) -> bool {
-        let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_IRET);
+        let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_1C);
         (timer && self.timer.mask & 1 == 0 && self.timer.due() > 0)
             || (self.hooked(9, DEFAULT_IRET) && !self.scans.is_empty() && !self.keyboard_busy)
             || self.sb_irq_due()
@@ -150,6 +152,9 @@ impl<H: Host> Dos<H> {
         }
         if let Some(value) = self.sb_in(port) {
             return value;
+        }
+        if let Some(value) = self.midi.port_in(port) {
+            return value as u32;
         }
         if let Some(value) = self.dma.port_in(port) {
             return value as u32;
@@ -185,7 +190,12 @@ impl<H: Host> Dos<H> {
         if self.vga_out(port, value, bytes) {
             return;
         }
-        if self.opl_out(port, value as u8) || self.sb_out(port, value as u8) || self.dma.port_out(port, value as u8) {
+        let byte = value as u8;
+        if self.opl_out(port, byte)
+            || self.sb_out(port, byte)
+            || self.midi.port_out(port, byte)
+            || self.dma.port_out(port, byte)
+        {
             return;
         }
         let value = value as u8;

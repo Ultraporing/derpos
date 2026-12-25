@@ -8,8 +8,10 @@
 use super::Browser;
 use crate::files::Files;
 use crate::gui::caption::{self, Glyph};
-use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
+use crate::gui::draw::{BLACK, Canvas, Rect, WHITE, button_row, button_width};
+use crate::gui::theme;
 use crate::gui::trace;
+use crate::i18n::{T, tr};
 use crate::session::secret::Secret;
 use alloc::boxed::Box;
 use alloc::format;
@@ -37,7 +39,9 @@ fn close(f: Rect) -> Rect {
 /// Unlock and Cancel.
 fn buttons(f: Rect) -> [Rect; 2] {
     let y = f.y + f.h - 28;
-    [Rect::new(f.x + f.w - 172, y, 80, 20), Rect::new(f.x + f.w - 86, y, 76, 20)]
+    let cancel = button_width(76, &[tr(T::Cancel)]);
+    let ok = button_width(80, &[tr(T::Unlock)]);
+    button_row(f.x + f.w - 14 - cancel - ok, y, [ok, cancel])
 }
 
 impl Browser {
@@ -124,9 +128,9 @@ impl Browser {
         let Some(d) = &self.unlock else { return };
         let f = frame(area);
         canvas.fill(Rect::new(f.x + 4, f.y + 4, f.w, f.h), 0x303030);
-        canvas.fill(f, 0xC0C0C0);
+        canvas.fill(f, theme::palette().window);
         canvas.frame(f, 0x202020);
-        canvas.fill(Rect::new(f.x + 2, f.y + 2, f.w - 4, 20), 0x1C3F94);
+        canvas.fill(Rect::new(f.x + 2, f.y + 2, f.w - 4, 20), theme::palette().title_active);
         canvas.label(f.x + 8, f.y + 4, &format!("Unlock {}", d.volume), COLUMNS, WHITE);
         caption::button(canvas, close(f), Glyph::Close, crate::gui::theme::palette().close);
         canvas.label(f.x + 12, f.y + 28, "Passphrase:", COLUMNS, BLACK);
@@ -141,7 +145,7 @@ impl Browser {
             canvas.label(f.x + 12, f.y + 72, &d.message, COLUMNS, 0xA02020);
         }
         let [ok, cancel] = buttons(f);
-        canvas.button(ok, "Unlock", 0xF0F0F0);
-        canvas.button(cancel, "Cancel", 0xF0F0F0);
+        canvas.button(ok, tr(T::Unlock), theme::palette().button);
+        canvas.button(cancel, tr(T::Cancel), theme::palette().button);
     }
 }

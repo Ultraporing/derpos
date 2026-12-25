@@ -5,6 +5,7 @@ use super::startmenu::Action;
 use super::{App, Desktop, MessageBox, Viewer, trace};
 use crate::console;
 use crate::files::Files;
+use crate::i18n::{T, tr};
 use crate::text;
 use alloc::string::String;
 
@@ -54,7 +55,9 @@ impl Desktop<'_> {
             if let Some(old) = self.viewer.as_mut() {
                 old.request_close();
             }
-            self.notify("Unsaved changes", "Save or discard the changes in the editor, then open the file again.");
+            let (save, discard) = (tr(T::Save), tr(T::Discard));
+            let text = alloc::format!("{save} or {discard} the changes in the editor, then open the file again.");
+            self.notify("Unsaved changes", &text);
             return;
         }
         self.viewer = Some(viewer);

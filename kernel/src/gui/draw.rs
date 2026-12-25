@@ -165,3 +165,17 @@ impl Canvas {
         self.screen.show(&self.back);
     }
 }
+
+/// The width of a push button that shows any of `labels`: `min`, or wider where a translation needs it.
+pub fn button_width(min: i32, labels: &[&str]) -> i32 {
+    labels.iter().map(|s| text::columns(s) as i32 * 8 + 8).fold(min, i32::max)
+}
+
+/// Buttons of these widths side by side from `x`, a gap between them.
+pub fn button_row<const N: usize>(mut x: i32, y: i32, widths: [i32; N]) -> [Rect; N] {
+    widths.map(|w| {
+        let r = Rect::new(x, y, w, 20);
+        x += w + 4;
+        r
+    })
+}

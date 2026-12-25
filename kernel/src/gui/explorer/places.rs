@@ -2,8 +2,10 @@
 //! mounted, and an eject button. Volumes that cannot be mounted (locked, unsupported) are greyed out.
 
 use crate::files::{Place, System};
-use crate::gui::draw::{BLACK, Canvas, Rect};
+use crate::gui::draw::{BLACK, Canvas, Rect, button_width};
+use crate::gui::theme;
 use crate::gui::widgets::{BAR_WIDTH, Scrollbar, View};
+use crate::i18n::{T, tr};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -117,7 +119,8 @@ impl Places {
 
     fn eject(side: Rect, n: usize) -> Rect {
         let r = Self::row(side, n);
-        Rect::new(r.x + r.w - 50, r.y + 2, 46, 18)
+        let w = button_width(46, &[tr(T::Eject)]);
+        Rect::new(r.x + r.w - 4 - w, r.y + 2, w, 18)
     }
 
     fn checkbox(side: Rect) -> Rect {
@@ -209,18 +212,22 @@ impl Places {
     fn draw_system(&self, canvas: &mut Canvas, r: Rect, i: usize, pointer: (i32, i32)) {
         let system = &self.systems[i];
         let hover = r.contains(pointer.0, pointer.1);
-        canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), if hover { 0xCCDDF4 } else { 0xDDE6F0 });
+        canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), {
+            let t = theme::palette();
+            if hover { t.side_hover } else { t.side_system }
+        });
         let room = ((r.w - 12) / 8) as i32;
         canvas.label(r.x + 6, r.y + 2, &system.name, room, BLACK);
         let user = crate::files::installs::user_of(system).map(|u| format!(" as {u}")).unwrap_or_default();
         canvas.label(r.x + 6, r.y + 18, &format!("({}){user}", system.drives.join(", ")), room, 0x606060);
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, side: Rect, mounted: Option<(&str, bool)>, pointer: (i32, i32)) {
-        canvas.fill(side, 0xE6E9EE);
+    /// `mounted` are all mounted volumes (id, writable, current): the current one has Eject and the stronger mark.
+    pub fn draw(&self, canvas: &mut Canvas, side: Rect, mounted: &[(String, bool, bool)], pointer: (i32, i32)) {
+        canvas.fill(side, theme::palette().side);
         canvas.fill(Rect::new(side.x + side.w - 1, side.y, 1, side.h), 0x808080);
-        canvas.fill(Rect::new(side.x, side.y, side.w - 1, HEAD), 0xD8D8D8);
-        canvas.label(side.x + 6, side.y + 3, crate::i18n::tr(crate::i18n::T::Places), 10, BLACK);
+        canvas.fill(Rect::new(side.x, side.y, side.w - 1, HEAD), theme::palette().panel);
+        canvas.label(side.x + 6, side.y + 3, tr(T::Places), 10, BLACK);
         if self.list.is_empty() {
             canvas.label(side.x + 6, side.y + HEAD + 4, "no volumes found", 23, 0x606060);
         }
@@ -233,37 +240,49 @@ impl Places {
                     continue;
                 }
                 Row::Header => {
-                    canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), 0xD8D8D8);
+                    canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), theme::palette().panel);
                     canvas.label(r.x + 6, r.y + 10, "Drives", 10, BLACK);
                     continue;
                 }
                 Row::Place(i) => i,
             };
             let place = &self.list[i];
-            let is_mounted = mounted.is_some_and(|m| m.0 == place.name);
+            let volume = mounted.iter().find(|m| m.0 == place.name);
+            let (is_mounted, current) = (volume.is_some(), volume.is_some_and(|m| m.2));
             // a locked LUKS volume is not greyed: a click asks for its passphrase
             let locked = place.refusal.is_some() && place.encrypted.is_none();
             let hover = r.contains(pointer.0, pointer.1) && !locked;
             canvas.fill(
                 Rect::new(r.x, r.y, r.w - 1, r.h),
-                if is_mounted {
+                if current {
                     0xC8E4C8
                 } else if hover {
-                    0xCCDDF4
+                    theme::palette().side_hover
+                } else if is_mounted {
+                    0xDCEEDC
                 } else {
-                    0xE6E9EE
+                    theme::palette().side
                 },
             );
             let ink = if locked { 0x909090 } else { BLACK };
-            let ejectable = is_mounted && !place.ident.holds_system();
-            let head = format!("{} {}", place.title, place.fs);
-            let cols = if ejectable { (r.w - 60) / 8 } else { (r.w - 12) / 8 };
+            // the mark of a mounted volume: a green stripe, whether it is the one shown or not
+            if is_mounted {
+                canvas.fill(Rect::new(r.x, r.y + 1, 3, r.h - 2), 0x2C8C3C);
+            }
+            let ejectable = current && !place.ident.holds_system();
+            let eject = Self::eject(rows, n - top);
+            let cols = if ejectable { (r.w - eject.w - 14) / 8 } else { (r.w - 12) / 8 };
+            // beside a long Eject button the file system goes first rather than being cut (Properties shows it)
+            let mut head = format!("{} {}", place.title, place.fs);
+            if head.chars().count() > cols.max(0) as usize {
+                head = place.title.clone();
+            }
             canvas.label(r.x + 6, r.y + 2, &head, cols, ink);
             // the id stays visible: the second line starts with it when the name is another
             let id = if place.title == place.name { String::new() } else { format!("{} ", place.name) };
             let state = match (is_mounted, &place.refusal) {
                 (true, _) => {
-                    if mounted.is_some_and(|m| m.1) {
+                    if volume.is_some_and(|m| m.1) {
                         "read-write"
                     } else {
                         "read-only"
@@ -288,26 +307,20 @@ impl Places {
             };
             canvas.label(r.x + 6, r.y + 18, &note, room as i32, if locked { 0xA08080 } else { 0x606060 });
             if ejectable {
-                canvas.button(Self::eject(rows, n - top), "Eject", 0xF0F0F0);
+                canvas.button(eject, tr(T::Eject), theme::palette().button);
             }
         }
         if self.view(side).scrollable() {
             self.bar.draw(canvas, Self::bar_rect(side), self.view(side), pointer);
         }
         let foot = Rect::new(side.x, side.y + side.h - FOOT, side.w - 1, FOOT);
-        canvas.fill(foot, 0xD8D8D8);
+        canvas.fill(foot, theme::palette().panel);
         let b = Self::checkbox(side);
         canvas.fill(b, 0xFFFFFF);
         canvas.frame(b, 0x606060);
         if self.read_write {
             canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0xC02020);
         }
-        canvas.label(
-            b.x + 20,
-            foot.y + 5,
-            crate::i18n::tr(crate::i18n::T::MountReadWrite),
-            22,
-            if self.read_write { 0xC02020 } else { BLACK },
-        );
+        canvas.label(b.x + 20, foot.y + 5, tr(T::MountReadWrite), 22, if self.read_write { 0xC02020 } else { BLACK });
     }
 }
