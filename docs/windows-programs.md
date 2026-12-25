@@ -158,7 +158,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `gethostbyname` with `WSAHOST_NOT_FOUND`, the service and protocol lookups find nothing, all other calls with `WSAENOTSOCK`. A program that can live without a
   network starts; none can use one yet
 - Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
-  and sound input calls say there is no device, `joyGetPosEx` and `PlaySound` fail; sound output see below), `version` (no file has version data),
+  and sound input calls say there is no device, `joyGetPosEx` fails; sound output see below), `version` (no file has version data),
   `imm32` (no input context), `setupapi` and `hid` (no device set, `HidD_GetHidGuid` is real), and user32/gdi32:
   `GetCursorPos` (the pointer last seen in the program's window), `GetKeyState`/`GetAsyncKeyState`/`GetKeyboardState`
   (the keys held), `MapVirtualKey`, `ShowCursor`, `GetSystemMetrics` and `GetDeviceCaps` with more values,
@@ -168,7 +168,13 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Sound output (#34): `waveOutOpen`, `PrepareHeader`, `Write`, `Reset`, `Pause`, `Restart`, `GetPosition`, `Close`,
   volume and device caps play through the mixer of the sound card (without a card there is no device). PCM of 8, 16, 24
   or 32 bits and float, mono or stereo, 4 to 192 kHz. A buffer is done when the mixer has taken it: event, window
-  message or callback function (`CALLBACK_THREAD` is refused). Four devices per program; no loops of buffers
+  message, thread message (`CALLBACK_THREAD`, with `PostThreadMessage` to threads of the program's own) or callback
+  function. Loops (`WHDR_BEGINLOOP`/`ENDLOOP`, `waveOutBreakLoop`; the buffers of a loop are done after its last
+  pass, nested loops are not read). Four devices per program
+- `PlaySound` and `sndPlaySound` (#236): a WAV file, an image in memory or a `WAVE` resource (PCM or float, at most
+  16 MiB), in the call or in the background, looped with `SND_LOOP | SND_ASYNC`; one sound at a time. There are no
+  system sounds: aliases and the default sound fail, and the Windows media folders are not searched. No DirectSound,
+  WASAPI or joysticks
 - Window positions and sizes (#96): windows have real places on the screen (`GetWindowRect`, `GetClientRect`,
   `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
   resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,

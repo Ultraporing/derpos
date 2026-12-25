@@ -45,6 +45,7 @@ mod sysui;
 mod tls;
 mod tools;
 mod wave;
+mod waveplay;
 mod winpos;
 mod writelayer;
 mod writes;
@@ -93,6 +94,7 @@ fn main() {
         Some("msgbox") => msgbox::run(),
         Some("names") => names::run(),
         Some("wave") => wave::run(),
+        Some("waveplay") => waveplay::run(),
         Some("dlls") => dlls::run(),
         Some("dllpath") => dlls::path(),
         Some("dllloop") => dlls::endless(),

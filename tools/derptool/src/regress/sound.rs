@@ -65,4 +65,25 @@ pub fn g_sound(r: &mut R) {
         &format!("winmm: a Windows program's 1000 Hz sound reaches the card{}", fmt(&first)),
         first.map(|m| (m.0 - 1000.0).abs() < 80.0 && m.1 > 0.35 && m.1 < 0.5 && m.2 > 6000).unwrap_or(false),
     );
+    let (o, _) = sound_boot(r, steps!["mount d0p1 -w", "run winstd.exe waveplay"]);
+    let expected = include_str!("windows/waveplay.txt");
+    let said = expected.lines().all(|line| o[1].contains(line));
+    if !said {
+        println!("waveplay: {}", o[1]);
+    }
+    r.check("winmm: loops of buffers, thread messages and PlaySound", said);
+    let heard = measure_each(&r.work.join("out.wav"));
+    // in this order: the loop of 4 x 0.2 s, PlaySound of memory, a file twice, a resource and a looped sound
+    let wanted = [(1000.0, 0.8), (500.0, 0.3), (1500.0, 0.3), (1500.0, 0.3), (2000.0, 0.3), (750.0, 0.5)];
+    let mut rest = heard.iter();
+    let found = wanted.iter().enumerate().all(|(i, &(hz, secs))| {
+        // the looped sound plays until it is stopped: its length depends on the program's timer
+        let slack = if i == wanted.len() - 1 { 0.25 } else { 0.08 };
+        rest.any(|s| (s.0 - hz).abs() < hz * 0.08 && (s.1 - secs).abs() < slack)
+    });
+    let shown: Vec<String> = heard.iter().map(|s| format!("{:.0} Hz {:.2} s", s.0, s.1)).collect();
+    if !found {
+        println!("waveplay sounds: {shown:?}");
+    }
+    r.check("winmm: looped buffers and PlaySound are heard with their pitch and length (N Hz, N s)", found);
 }

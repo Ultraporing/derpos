@@ -1,0 +1,21 @@
+waveplay: open 0
+waveplay: loop early false ended true true
+waveplay: endless 2205 done false break 0 true
+waveplay: endless 0 done true break 0 true
+waveplay: close 0
+waveplay: no thread 11 0 1444
+waveplay: thread open 0
+waveplay: message 3bb true true false
+waveplay: message 3bd true true true
+waveplay: message 3bc true true false
+waveplay: posted 1 401 7 8
+waveplay: quit 0
+waveplay: memory 1
+waveplay: file 1
+waveplay: narrow file true
+waveplay: resource 1
+waveplay: busy 0
+waveplay: looped 1
+waveplay: stop 1
+waveplay: refused 0 0 0 0
+waveplay: after many 0

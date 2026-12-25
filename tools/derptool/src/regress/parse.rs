@@ -86,6 +86,31 @@ pub fn measure(path: &Path) -> Option<(f64, f64, i32)> {
     Some((crossings / 2.0 / secs, secs, left.iter().map(|v| v.abs()).max().unwrap_or(0)))
 }
 
+/// Each sound of a recording, in order, as (Hz, seconds): sounds are parted by 30 ms of silence.
+pub fn measure_each(path: &Path) -> Vec<(f64, f64)> {
+    let Ok(d) = fs::read(path) else { return Vec::new() };
+    if d.len() < 44 {
+        return Vec::new();
+    }
+    let rate = u32_at(&d, 24) as f64;
+    let left: Vec<i32> = d[44..].chunks_exact(4).map(|c| i16::from_le_bytes([c[0], c[1]]) as i32).collect();
+    let gap = (rate * 0.03) as usize;
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (i, _) in left.iter().enumerate().filter(|(_, v)| v.abs() > 200) {
+        match spans.last_mut() {
+            Some((_, end)) if i - *end <= gap => *end = i,
+            _ => spans.push((i, i)),
+        }
+    }
+    let sound = |&(start, end): &(usize, usize)| {
+        let seg = &left[start..=end];
+        let crossings = seg.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count() as f64;
+        let secs = seg.len() as f64 / rate;
+        (crossings / 2.0 / secs, secs)
+    };
+    spans.iter().map(sound).collect()
+}
+
 /// Like `measure`, but only the first sound: it ends at the first silence of 30 ms (a stopped stream may repeat what
 /// is left in the controller's buffers, which is not what is being tested).
 pub fn measure_first(path: &Path) -> Option<(f64, f64, i32)> {

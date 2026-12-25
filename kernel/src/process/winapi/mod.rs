@@ -86,6 +86,7 @@ pub(super) struct State {
     monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
     waves: waveout::Waves,              // open sound devices (waveout.rs)
+    thread_messages: threadmsg::Queue,  // PostThreadMessage (threadmsg.rs)
 }
 
 impl State {
@@ -170,6 +171,7 @@ mod sysinfo;
 mod sysmisc;
 mod system;
 mod tables;
+mod threadmsg;
 mod threadobj;
 mod threads;
 mod timeapi;
@@ -181,6 +183,8 @@ mod user32x;
 mod usermem;
 mod wavefmt;
 mod waveout;
+mod wavequeue;
+mod waveservice;
 mod wildcard;
 mod window;
 mod winpos;
@@ -325,7 +329,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 52] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 54] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -375,6 +379,8 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 52] = [
     sysmisc::call,
     winsock::call,
     waveout::call,
+    waveservice::call,
+    threadmsg::call,
     multimedia::call,
     devices::call,
     user32x::call,
@@ -413,6 +419,7 @@ pub(super) fn selftest() -> bool {
         && faults::selftest()
         && dllcalls::selftest()
         && wavefmt::selftest()
+        && wavequeue::selftest()
         && msgbox::selftest()
         && crate::gui::native_dialog::selftest()
         && sidebyside::selftest()

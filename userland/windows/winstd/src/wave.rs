@@ -4,25 +4,32 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[repr(C)]
-struct Header {
-    data: *const i16,
-    length: u32,
-    recorded: u32,
-    user: usize,
-    flags: u32,
-    loops: u32,
-    next: usize,
-    reserved: usize,
+pub struct Header {
+    pub data: *const i16,
+    pub length: u32,
+    pub recorded: u32,
+    pub user: usize,
+    pub flags: u32,
+    pub loops: u32,
+    pub next: usize,
+    pub reserved: usize,
 }
 
 #[link(name = "winmm", kind = "raw-dylib")]
 unsafe extern "system" {
-    fn waveOutOpen(out: *mut isize, id: u32, format: *const u8, callback: usize, instance: usize, flags: u32) -> u32;
-    fn waveOutClose(device: isize) -> u32;
-    fn waveOutPrepareHeader(device: isize, header: *mut Header, size: u32) -> u32;
-    fn waveOutUnprepareHeader(device: isize, header: *mut Header, size: u32) -> u32;
-    fn waveOutWrite(device: isize, header: *mut Header, size: u32) -> u32;
-    fn waveOutReset(device: isize) -> u32;
+    pub fn waveOutOpen(
+        out: *mut isize,
+        id: u32,
+        format: *const u8,
+        callback: usize,
+        instance: usize,
+        flags: u32,
+    ) -> u32;
+    pub fn waveOutClose(device: isize) -> u32;
+    pub fn waveOutPrepareHeader(device: isize, header: *mut Header, size: u32) -> u32;
+    pub fn waveOutUnprepareHeader(device: isize, header: *mut Header, size: u32) -> u32;
+    pub fn waveOutWrite(device: isize, header: *mut Header, size: u32) -> u32;
+    pub fn waveOutReset(device: isize) -> u32;
     fn waveOutPause(device: isize) -> u32;
     fn waveOutRestart(device: isize) -> u32;
     fn waveOutGetPosition(device: isize, time: *mut [u32; 3], size: u32) -> u32;
@@ -36,9 +43,9 @@ unsafe extern "system" {
     fn Sleep(milliseconds: u32);
 }
 
-const RATE: u32 = 22050;
-const SIZE: u32 = std::mem::size_of::<Header>() as u32;
-const DONE: u32 = 1;
+pub const RATE: u32 = 22050;
+pub const SIZE: u32 = std::mem::size_of::<Header>() as u32;
+pub const DONE: u32 = 1;
 
 static OPENED: AtomicU32 = AtomicU32::new(0);
 static DONE_CALLS: AtomicU32 = AtomicU32::new(0);
@@ -63,7 +70,7 @@ unsafe extern "system" fn callback(device: isize, message: u32, instance: usize,
 }
 
 /// PCM, one channel, 16 bit.
-fn format() -> [u8; 18] {
+pub fn format() -> [u8; 18] {
     let mut f = [0u8; 18];
     f[0] = 1;
     f[2] = 1;
@@ -75,7 +82,7 @@ fn format() -> [u8; 18] {
 }
 
 /// A triangle of `hz` for a fifth of a second.
-fn tone(hz: u32) -> Vec<i16> {
+pub fn tone(hz: u32) -> Vec<i16> {
     (0..RATE / 5)
         .map(|i| {
             let phase = (i as u64 * hz as u64 * 65536 / RATE as u64) as i32 & 0xFFFF;
@@ -84,7 +91,7 @@ fn tone(hz: u32) -> Vec<i16> {
         .collect()
 }
 
-fn header(samples: &[i16]) -> Header {
+pub fn header(samples: &[i16]) -> Header {
     Header {
         data: samples.as_ptr(),
         length: samples.len() as u32 * 2,
@@ -144,13 +151,6 @@ pub fn run() {
         let reset = waveOutReset(device);
         println!("wave: reset {reset} done {} calls {}", finished(&held), DONE_CALLS.load(Ordering::SeqCst));
         waveOutRestart(device);
-        // loops are not provided by DerpOS (Windows plays them)
-        let mut looped = header(&samples);
-        looped.loops = 3;
-        waveOutPrepareHeader(device, &mut looped, SIZE);
-        looped.flags |= 4 | 8;
-        println!("wave: loop {}", waveOutWrite(device, &mut looped, SIZE));
-        waveOutUnprepareHeader(device, &mut looped, SIZE);
         let mut again = header(&samples);
         waveOutPrepareHeader(device, &mut again, SIZE);
         waveOutWrite(device, &mut again, SIZE);

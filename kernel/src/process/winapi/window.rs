@@ -149,10 +149,18 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // GetMessageW(&message, window, min, max) waits; PeekMessageW(&message, window, min, max, flags) does not
         "GetMessageW" | "PeekMessageW" => {
             let filter = window_of(p, a[1]);
+            // a window of -1 asks for the messages posted to the thread only
+            let threads_only = a[1] == u64::MAX;
             loop {
-                let found = crate::gui::native::next_message(p.id as u32, filter, cpu::ticks());
+                let posted = (a[1] == 0 || threads_only).then(|| p.winx.thread_messages.take(task::current_tid()));
+                let posted = posted.flatten();
+                let found = match posted.is_some() || threads_only {
+                    true => None,
+                    false => crate::gui::native::next_message(p.id as u32, filter, cpu::ticks()),
+                };
                 let (hwnd, message, wparam, lparam) = match found.as_ref() {
                     Some((id, event)) => (WND_BASE + u64::from(*id), event.message, event.wparam, event.lparam),
+                    None if let Some((message, wparam, lparam)) = posted => (0, message, wparam, lparam),
                     None => match p.winx.quit.load(Ordering::Acquire) {
                         0 => {
                             if name == "PeekMessageW" {
