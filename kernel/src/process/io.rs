@@ -17,7 +17,7 @@ impl Process {
                 input.drain(..n).collect()
             };
             if !data.is_empty() || length == 0 || end {
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                usercopy::write_slice(address, &data);
                 return data.len() as i64;
             }
             if self.shared.tty_nowait.load(Ordering::Acquire) {
@@ -68,7 +68,7 @@ impl Process {
                 Err(_) => return EIO,
             };
             let n = bytes.len().min(length);
-            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, n) }
+            usercopy::write_slice(address, &bytes[..n]);
             if let Some(file) = self.file(descriptor) {
                 file.set_at(at + n);
             }
@@ -82,7 +82,7 @@ impl Process {
             return EFAULT;
         }
         let Some(file) = self.file(descriptor) else { return EBADF };
-        unsafe { core::ptr::copy_nonoverlapping(file.data[at..at + length].as_ptr(), address as *mut u8, length) }
+        usercopy::write_slice(address, &file.data[at..at + length]);
         file.set_at(at + length);
         length as i64
     }
@@ -106,7 +106,7 @@ impl Process {
             let (data, more, passed) = end.pipe.take_passed(length as usize, end.message_read.load(Ordering::Relaxed));
             if !data.is_empty() || !open {
                 self.passed = passed;
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                usercopy::write_slice(address, &data);
                 if !data.is_empty() {
                     task::wake(key(&*end.pipe)); // room for a waiting writer
                 }
@@ -132,7 +132,7 @@ impl Process {
         if !self.accessible(address, length, false) {
             return EFAULT;
         }
-        let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        let data = usercopy::vec::<u8>(address, length as usize);
         self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire), signal)
     }
 
@@ -198,7 +198,7 @@ impl Process {
                         file.set_nonblock(flags & 0o4000 != 0);
                     }
                 }
-                unsafe { (address as *mut [i32; 2]).write_unaligned([read as i32, write as i32]) }
+                usercopy::write(address, [read as i32, write as i32]);
                 0
             }
             Err(error) => error,
@@ -333,7 +333,7 @@ impl Process {
             return EFAULT;
         }
         // copied, so that user memory is not read under the console lock
-        let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        let data = usercopy::vec::<u8>(address, length as usize);
         self.write_data(descriptor, data, console)
     }
 
@@ -398,14 +398,11 @@ impl Process {
         let mut total = 0;
         for i in 0..count {
             let at = vectors + i * size;
-            // SAFETY: inside the range checked above
-            let [address, length] = unsafe {
-                if narrow {
-                    let [address, length] = (at as *const [u32; 2]).read_unaligned();
-                    [BASE + address as u64, length as u64]
-                } else {
-                    (at as *const [u64; 2]).read_unaligned()
-                }
+            let [address, length] = if narrow {
+                let [address, length] = usercopy::read::<[u32; 2]>(at);
+                [BASE + address as u64, length as u64]
+            } else {
+                usercopy::read::<[u64; 2]>(at)
             };
             if length == 0 {
                 continue;

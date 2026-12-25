@@ -132,7 +132,7 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> 
                 let flag = BASE + NOTIFY + (QUIET + index as u32) as u64;
                 if p.accessible(flag, 1, true) {
                     // SAFETY: one writable byte of the program, checked
-                    unsafe { (flag as *mut u8).write_volatile(1) }
+                    usercopy::write(flag, 1u8);
                 }
             }
             index.is_some() as u64

@@ -50,7 +50,7 @@ impl Process {
             let name = &entry.0.as_bytes()[..end];
             data[44..44 + name.len()].copy_from_slice(name);
         }
-        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, length) }
+        usercopy::write_slice(address, &data[..length]);
         true
     }
 

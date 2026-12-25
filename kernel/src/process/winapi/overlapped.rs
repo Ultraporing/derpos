@@ -299,12 +299,7 @@ impl Process {
         if target.is_message() && length as usize > PIPE_SIZE {
             return Err(87);
         }
-        let data = if length == 0 {
-            Vec::new()
-        } else {
-            // SAFETY: just checked
-            unsafe { core::slice::from_raw_parts(buffer as *const u8, length as usize) }.to_vec()
-        };
+        let data = if length == 0 { Vec::new() } else { usercopy::vec(buffer, length as usize) };
         Ok(Writing { target, data, done: 0 })
     }
 

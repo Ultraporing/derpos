@@ -102,14 +102,7 @@ impl Process {
                 end(139);
                 return 0;
             }
-            // SAFETY: the range was checked; the buffer has that length
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    context[23] as *const u8,
-                    vectors.bytes_mut().as_mut_ptr(),
-                    size as usize,
-                )
-            }
+            usercopy::read_slice(context[23], vectors.bytes_mut());
             vectors.sanitize();
             vectors.restore();
         }

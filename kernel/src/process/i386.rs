@@ -158,11 +158,9 @@ fn set_thread_area(pointer: u64) -> i64 {
     if !process.accessible(pointer, 16, true) {
         return EFAULT;
     }
-    // SAFETY: checked above; a 32 bit program has one thread
-    let [entry, base, limit, flags] = unsafe { (pointer as *const [u32; 4]).read_unaligned() };
+    let [entry, base, limit, flags] = usercopy::read::<[u32; 4]>(pointer);
     let Some(descriptor) = (UserDesc { entry, base, limit, flags }).descriptor() else { return EINVAL };
     task::set_tls(descriptor);
-    // SAFETY: as above
-    unsafe { (pointer as *mut u32).write_unaligned(crate::cpu::TLS_ENTRY) }
+    usercopy::write(pointer, crate::cpu::TLS_ENTRY);
     0
 }

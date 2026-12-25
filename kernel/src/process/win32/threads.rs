@@ -266,7 +266,7 @@ impl Process {
             return None;
         }
         // SAFETY: aligned, writable memory of the program, checked; atomic because its threads share it
-        let [owner, recursion] = [OWNER, RECURSION].map(|at| unsafe { &*((address + at) as *const AtomicU32) });
+        let [owner, recursion] = [OWNER, RECURSION].map(|at| usercopy::UserU32::at(address + at));
         let tid = task::current_tid();
         let entered = match owner.compare_exchange(0, tid, Ordering::Acquire, Ordering::Relaxed) {
             Ok(_) => {
@@ -293,7 +293,7 @@ impl Process {
             return;
         }
         // SAFETY: as above
-        let [owner, recursion] = [OWNER, RECURSION].map(|at| unsafe { &*((address + at) as *const AtomicU32) });
+        let [owner, recursion] = [OWNER, RECURSION].map(|at| usercopy::UserU32::at(address + at));
         if owner.load(Ordering::Relaxed) == task::current_tid() && recursion.fetch_sub(1, Ordering::Relaxed) == 1 {
             owner.store(0, Ordering::Release);
         }
@@ -328,7 +328,7 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> 
         "InitializeCriticalSection" | "InitializeCriticalSectionEx" | "InitializeCriticalSectionAndSpinCount" => {
             if p.accessible(args[0], CRITICAL_SECTION, true) {
                 // SAFETY: that many writable bytes of the program, checked
-                unsafe { core::ptr::write_bytes(args[0] as *mut u8, 0, CRITICAL_SECTION as usize) }
+                usercopy::fill(args[0], 0, CRITICAL_SECTION as usize);
             }
             (name != "InitializeCriticalSection") as u64
         }

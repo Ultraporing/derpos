@@ -68,7 +68,7 @@ impl Process {
                 if status != 0 && self.accessible(status, 4, true) {
                     let value: u32 = ended_by(code).unwrap_or((code as u32 & 0xFF) << 8);
                     // SAFETY: checked above
-                    unsafe { (status as *mut u32).write_unaligned(value) }
+                    usercopy::write(status, value);
                 }
                 id as i64
             }

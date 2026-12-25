@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SMAP (#234, part): where the CPU has it, the kernel reaches a program's memory only through one checked place (`usercopy`); any other access faults. Every interrupt and exception clears the flag that would open it. The tests run on a QEMU CPU with SMEP and SMAP.
 - XFS writing (#271): version 5 volumes with blocks of 1 and 2 KiB are written too (directory blocks of 4 KiB, also ones Linux spread over separate blocks; names can be removed from such a folder on a full volume). Every directory block is now verified before a folder is rewritten. Checked with `xfs_repair -n` and Linux mounts, also replaying the log after sampled power cuts.
 - 32-bit Windows programs can have threads: `CreateThread`, waits on threads, events, mutexes and semaphores, critical sections, per thread `TlsAlloc` and `__declspec(thread)` data, and `DllMain`/TLS callbacks when threads and the process end (#235).
 - 16-bit Windows programs (#239, part): controls (button, static, edit, list box), menus, modal dialogs from resources (`DialogBox`), `LoadString` and `wsprintf`.

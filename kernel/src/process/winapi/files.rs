@@ -101,8 +101,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if !p.accessible(a[1], units * 2, false) {
                 return ok(false, p);
             }
-            let text =
-                String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[1] as *const u16, units as usize) });
+            let text = String::from_utf16_lossy(&usercopy::vec::<u16>(a[1], units as usize));
             let bytes = text.into_bytes();
             let buffer = p.heap_alloc(bytes.len() as u64);
             if buffer == 0 || p.copy_out(buffer, &bytes).is_err() {
@@ -170,7 +169,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let handle = fd(a[0]);
             let restore = p.file(handle).map(|f| f.at());
             if offset != 0 && p.accessible(offset, 8, false) {
-                let at = unsafe { (offset as *const i64).read_unaligned() };
+                let at = usercopy::read::<i64>(offset);
                 if at >= 0 {
                     if let Some(f) = p.file(handle) {
                         f.set_at(at as usize);
@@ -276,7 +275,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             info[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
             info[36..40].copy_from_slice(&(size as u32).to_le_bytes());
             info[40..44].copy_from_slice(&1u32.to_le_bytes());
-            unsafe { core::ptr::copy_nonoverlapping(info.as_ptr(), a[1] as *mut u8, 52) }
+            usercopy::write_slice(a[1], &info[..52]);
             ok(true, p)
         }
         // GetFileInformationByHandleEx(handle, class, buffer, size): basic (0), standard (1), attribute tag (9)
@@ -311,7 +310,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.set_error(24);
                 return Done::Return(0);
             }
-            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }
+            usercopy::write_slice(a[2], &out[..length]);
             ok(true, p)
         }
         "GetCurrentDirectoryW" => {
@@ -323,7 +322,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let needed = folder.len() as u64 + 1;
             folder.push(0);
             if a[0] >= needed && p.accessible(a[1], needed, true) {
-                unsafe { core::ptr::copy_nonoverlapping(folder.as_ptr(), a[1] as *mut u8, needed as usize) }
+                usercopy::write_slice(a[1], &folder[..needed as usize]);
                 Done::Return(needed - 1)
             } else {
                 Done::Return(needed)
@@ -349,7 +348,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             let mut bytes = path.clone().into_bytes();
             bytes.push(0);
-            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), a[2] as *mut u8, bytes.len()) }
+            usercopy::write_slice(a[2], &bytes);
             p.store_qword(a[3], file.map_or(0, |i| a[2] + i as u64));
             Done::Return(needed - 1)
         }

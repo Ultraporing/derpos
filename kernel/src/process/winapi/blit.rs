@@ -37,16 +37,16 @@ pub(super) fn stretch(p: &mut Process, rsp: u64, a: [u64; 4]) -> Done {
     let done = super::memdc::draw(p, id, area, |w| {
         let first_x = 0.max(to_x.saturating_neg());
         let last_x = to_w.min(w.width.saturating_sub(to_x));
+        let mut source = alloc::vec![0u32; from_w as usize];
         for y in 0.max(to_y.saturating_neg())..to_h.min(w.height.saturating_sub(to_y)) {
             // the source rectangle counts from the bottom row in a bottom-up bitmap
             let line = (y as i64 * from_h as i64 / to_h as i64) as i32;
             let row = if top_down { from_y + line } else { from_y + from_h - 1 - line };
-            let start = bits + row as u64 * width as u64 * 4;
+            // inside the range checked above
+            usercopy::read_slice(bits + (row as u64 * width as u64 + from_x as u64) * 4, &mut source);
             let out = ((to_y + y) * w.width + to_x) as isize;
             for x in first_x..last_x {
-                let column = from_x + (x as i64 * from_w as i64 / to_w as i64) as i32;
-                // inside the range checked above
-                let pixel = unsafe { ((start + column as u64 * 4) as *const u32).read_unaligned() };
+                let pixel = source[(x as i64 * from_w as i64 / to_w as i64) as usize];
                 w.pixels[(out + x as isize) as usize] = pixel & 0xFF_FFFF;
             }
         }

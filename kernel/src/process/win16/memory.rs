@@ -224,7 +224,7 @@ fn local_realloc(call: &mut Call) -> Option<u32> {
     let from = call.process.segment_address(data, at, old as usize, false)?;
     let to = call.process.segment_address(data, new, old as usize, true)?;
     // SAFETY: two blocks of the heap inside the program's data segment, both checked; they do not overlap
-    unsafe { core::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, old as usize) };
+    usercopy::copy(from, to, old as usize);
     call.process.win16.as_mut()?.local.free(at);
     Some(new)
 }

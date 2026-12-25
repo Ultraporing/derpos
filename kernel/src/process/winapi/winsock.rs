@@ -117,8 +117,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             let mut data = [0u8; 408];
             data[0..2].copy_from_slice(&version.to_le_bytes());
             data[2..4].copy_from_slice(&0x0202u16.to_le_bytes());
-            // SAFETY: just checked
-            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[1] as *mut u8, 408) }
+            usercopy::write_slice(a[1], &data[..408]);
             p.winx.sockets = p.winx.sockets.saturating_add(1);
             Done::Return(0)
         }

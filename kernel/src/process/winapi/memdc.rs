@@ -328,9 +328,7 @@ fn blit(p: &mut Process, dest: [u64; 5], from: Option<(u64, i32, i32, i32, i32)>
                         taken.push(if u >= 0 && v >= 0 && u < width as i64 && v < height as i64 {
                             let row = if top_down { v } else { height as i64 - 1 - v };
                             // inside the memory checked in `source`
-                            let pixel = unsafe {
-                                ((bits + (row * width as i64 + u) as u64 * 4) as *const u32).read_unaligned()
-                            };
+                            let pixel = usercopy::read::<u32>(bits + (row * width as i64 + u) as u64 * 4);
                             pixel & 0xFF_FFFF
                         } else {
                             MISSING
@@ -405,9 +403,8 @@ pub(super) fn draw<R>(
         bits + (row as u64 * width as u64 + left as u64) * 4
     };
     for (n, row) in part.chunks_mut(columns).enumerate() {
-        let from = row_at(top + n as i32) as *const u8;
-        // SAFETY: inside the program's mapping of the whole bitmap, checked above; bytes need no alignment
-        unsafe { core::ptr::copy_nonoverlapping(from, row.as_mut_ptr() as *mut u8, columns * 4) };
+        // inside the program's mapping of the whole bitmap, checked above
+        usercopy::read_slice(row_at(top + n as i32), row);
     }
     let start = |n: usize| (top as usize + n) * width as usize + left as usize;
     let answer = native::with(id, |w| {
@@ -424,9 +421,7 @@ pub(super) fn draw<R>(
         Some(answer)
     })??;
     for (n, row) in part.chunks(columns).enumerate() {
-        let to = row_at(top + n as i32) as *mut u8;
-        // SAFETY: as for reading
-        unsafe { core::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, to, columns * 4) };
+        usercopy::write_slice(row_at(top + n as i32), row);
     }
     Some(answer)
 }

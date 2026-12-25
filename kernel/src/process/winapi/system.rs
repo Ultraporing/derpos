@@ -2,7 +2,7 @@
 //! locale and code page questions, lists. Text is UTF-8 and the locale is the invariant one.
 
 use super::*;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::Ordering;
 
 /// CRITICAL_SECTION: 40 bytes; the owner at offset 16, the number of times it was entered at offset 12.
 const SECTION: u64 = 40;
@@ -15,8 +15,7 @@ fn try_enter(p: &mut Process, section: u64) -> bool {
         return true; // nothing to wait for
     }
     let me = task::current_tid() as u64 + 1;
-    // SAFETY: eight aligned, writable bytes of the program's memory
-    let owner = unsafe { AtomicU64::from_ptr((section + OWNER) as *mut u64) };
+    let owner = usercopy::UserU64::at(section + OWNER);
     match owner.compare_exchange(0, me, Ordering::Acquire, Ordering::Relaxed) {
         Err(current) if current != me => false,
         _ => {
@@ -34,8 +33,7 @@ fn leave(p: &mut Process, section: u64) {
     let count = p.peek32(section + COUNT).saturating_sub(1);
     p.store_dword(section + COUNT, count);
     if count == 0 {
-        // SAFETY: as in `try_enter`
-        unsafe { AtomicU64::from_ptr((section + OWNER) as *mut u64) }.store(0, Ordering::Release);
+        usercopy::UserU64::at(section + OWNER).store(0, Ordering::Release);
     }
 }
 
@@ -71,14 +69,13 @@ impl Process {
             self.set_error(122);
             return false;
         }
-        // SAFETY: just checked
-        unsafe { core::ptr::write_bytes((info + 4) as *mut u8, 0, size as usize - 4) }
+        usercopy::fill(info + 4, 0, size as usize - 4);
         for (offset, value) in [(4, MAJOR), (12, BUILD), (16, 2)] {
             self.store_dword(info + offset, value);
         }
         if size > short && self.accessible(info + short + 6, 1, true) {
-            // SAFETY: inside the range checked above; wProductType: a workstation
-            unsafe { ((info + short + 6) as *mut u8).write(1) }
+            // wProductType: a workstation
+            usercopy::write(info + short + 6, 1u8);
         }
         true
     }
@@ -88,8 +85,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
     match name {
         "InitializeCriticalSection" | "InitializeCriticalSectionAndSpinCount" | "InitializeCriticalSectionEx" => {
             if p.accessible(a[0], SECTION, true) {
-                // SAFETY: just checked
-                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, SECTION as usize) }
+                usercopy::fill(a[0], 0, SECTION as usize);
             }
             Done::Return(1)
         }
@@ -114,8 +110,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             if !p.accessible(a[1], 20, true) {
                 return Done::Return(0);
             }
-            // SAFETY: just checked
-            unsafe { core::ptr::write_bytes(a[1] as *mut u8, 0, 20) }
+            usercopy::fill(a[1], 0, 20);
             p.store_dword(a[1], 4);
             p.store_dword(a[1].wrapping_add(4), u32::from(b'?'));
             Done::Return(1)

@@ -138,9 +138,7 @@ impl Process {
                 data = data.chunks_exact(EVENT_SIZE).flat_map(|r| [&r[..4], &r[8..12], &r[16..]].concat()).collect();
             }
             if !data.is_empty() {
-                // SAFETY: `accessible` checked that these bytes of the program's memory are mapped and writable,
-                // and `data` holds at most `records` records.
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                usercopy::write_slice(address, &data);
                 return data.len() as i64;
             }
             if nonblock {
@@ -191,9 +189,7 @@ impl Process {
         if !self.accessible(argument, n as u64, true) {
             return EFAULT;
         }
-        // SAFETY: `accessible` checked that `n` bytes at `argument` are mapped and writable; `n` is at most the
-        // size the request names and at most `data.len()`.
-        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), argument as *mut u8, n) }
+        usercopy::write_slice(argument, &data[..n]);
         match nr {
             0x01 | 0x02 | 0x40..=0x7F => 0,
             _ => n as i64,

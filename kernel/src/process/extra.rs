@@ -23,8 +23,7 @@ impl Process {
         if !self.accessible(address, bytes.len() as u64, true) {
             return EFAULT;
         }
-        // SAFETY: the range was checked to be mapped and writable; `bytes` is kernel memory of that length.
-        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) }
+        usercopy::write_slice(address, bytes);
         0
     }
 
@@ -33,8 +32,7 @@ impl Process {
         if !self.accessible(address, N as u64, false) {
             return None;
         }
-        // SAFETY: checked above.
-        Some(unsafe { (address as *const [u8; N]).read_unaligned() })
+        Some(usercopy::read(address))
     }
 
     /// Soft and hard limit of a resource. Nothing is enforced beyond what the kernel has anyway.

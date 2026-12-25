@@ -97,13 +97,13 @@ impl Process {
             if !self.accessible(old, 32, true) {
                 return EFAULT;
             }
-            unsafe { (old as *mut SigAction).write_unaligned(current) }
+            usercopy::write(old, current);
         }
         if new != 0 {
             if !self.accessible(new, 32, false) {
                 return EFAULT;
             }
-            self.handlers[signal as usize] = unsafe { (new as *const SigAction).read_unaligned() };
+            self.handlers[signal as usize] = usercopy::read(new);
         }
         0
     }
@@ -115,13 +115,13 @@ impl Process {
             if !self.accessible(old, 8, true) {
                 return EFAULT;
             }
-            unsafe { (old as *mut u64).write_unaligned(blocked) }
+            usercopy::write(old, blocked);
         }
         if set != 0 {
             if !self.accessible(set, 8, false) {
                 return EFAULT;
             }
-            let set = unsafe { (set as *const u64).read_unaligned() };
+            let set = usercopy::read::<u64>(set);
             let new = match how {
                 0 => blocked | set,
                 1 => blocked & !set,

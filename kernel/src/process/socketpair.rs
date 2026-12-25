@@ -34,8 +34,7 @@ impl Process {
                 for end in [a, b] {
                     self.close_on_exec(end as i64, kind & SOCK_CLOEXEC != 0);
                 }
-                // SAFETY: checked above to be writable
-                unsafe { (address as *mut [i32; 2]).write_unaligned([a as i32, b as i32]) }
+                usercopy::write(address, [a as i32, b as i32]);
                 0
             }
             Err(error) => error,

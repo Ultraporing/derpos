@@ -58,9 +58,9 @@ impl Process {
         let mut done = 0;
         while done < length {
             let piece = (length - done).min(4096);
-            // SAFETY: the whole range was checked
-            let out = unsafe { core::slice::from_raw_parts_mut((address + done) as *mut u8, piece as usize) };
-            crate::rng::fill(out);
+            let mut random = alloc::vec![0u8; piece as usize];
+            crate::rng::fill(&mut random);
+            usercopy::write_slice(address + done, &random);
             done += piece;
         }
         true

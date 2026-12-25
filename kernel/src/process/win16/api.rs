@@ -178,7 +178,7 @@ impl Call<'_> {
         let offset = self.sp.checked_add(4 + at)?;
         let address = self.process.segment_address(self.ss, offset, 2, false)?;
         // SAFETY: two bytes of the program's readable memory, checked
-        Some(unsafe { (address as *const u16).read_unaligned() })
+        Some(usercopy::read::<u16>(address))
     }
 
     pub fn long(&mut self, at: u32) -> Option<u32> {
@@ -206,7 +206,7 @@ impl Call<'_> {
         let address = self.process.segment_address(at.segment, at.offset as u32, N, false)?;
         let mut data = [0u8; N];
         // SAFETY: the program's readable memory (checked), into the kernel's own array
-        unsafe { core::ptr::copy_nonoverlapping(address as *const u8, data.as_mut_ptr(), N) };
+        usercopy::read_slice(address, &mut data);
         Some(data)
     }
 

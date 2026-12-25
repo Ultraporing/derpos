@@ -60,7 +60,7 @@ impl Process {
             return needed;
         }
         for (i, u) in units.iter().chain(core::iter::once(&0)).enumerate() {
-            unsafe { (address as *mut u16).add(i).write_unaligned(*u) }
+            usercopy::write(address + i as u64 * 2, *u);
         }
         needed - 1
     }
@@ -72,20 +72,20 @@ impl Process {
 
     pub(in crate::process) fn store_dword(&mut self, address: u64, value: u32) {
         if address != 0 && self.accessible(address, 4, true) {
-            unsafe { (address as *mut u32).write_unaligned(value) }
+            usercopy::write(address, value);
         }
     }
 
     pub(in crate::process) fn store_qword(&mut self, address: u64, value: u64) {
         if address != 0 && self.accessible(address, 8, true) {
-            unsafe { (address as *mut u64).write_unaligned(value) }
+            usercopy::write(address, value);
         }
     }
 
     /// The fifth and later arguments lie on the stack, after the return address and the shadow space.
     pub(super) fn stack_argument(&mut self, rsp: u64, n: u64) -> u64 {
         let at = rsp.wrapping_add(0x28 + n * 8);
-        if self.accessible(at, 8, false) { unsafe { (at as *const u64).read_unaligned() } } else { 0 }
+        if self.accessible(at, 8, false) { usercopy::read(at) } else { 0 }
     }
 
     /// Memory for the program's heap: a bump allocator over pages, nothing is reused.
@@ -110,19 +110,11 @@ impl Process {
     }
 
     pub(in crate::process) fn peek32(&mut self, address: u64) -> u32 {
-        if address != 0 && self.accessible(address, 4, false) {
-            unsafe { (address as *const u32).read_unaligned() }
-        } else {
-            0
-        }
+        if address != 0 && self.accessible(address, 4, false) { usercopy::read(address) } else { 0 }
     }
 
     pub(super) fn peek64(&mut self, address: u64) -> u64 {
-        if address != 0 && self.accessible(address, 8, false) {
-            unsafe { (address as *const u64).read_unaligned() }
-        } else {
-            0
-        }
+        if address != 0 && self.accessible(address, 8, false) { usercopy::read(address) } else { 0 }
     }
 
     /// The error code of the calling thread (GetLastError): it lies in the thread environment block, as on Windows, so
@@ -146,10 +138,9 @@ impl Process {
             return None;
         }
         Some(if wide {
-            String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(address as *const u16, length as usize) })
+            String::from_utf16_lossy(&usercopy::vec::<u16>(address, length as usize))
         } else {
-            String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) })
-                .into_owned()
+            String::from_utf8_lossy(&usercopy::vec::<u8>(address, length as usize)).into_owned()
         })
     }
 }

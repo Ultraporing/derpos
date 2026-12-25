@@ -159,7 +159,7 @@ impl Process {
         if !self.accessible(format, length, false) {
             return fail(INVALPARAM);
         }
-        unsafe { core::ptr::copy_nonoverlapping(format as *const u8, data.as_mut_ptr(), length as usize) }
+        usercopy::read_slice(format, &mut data[..length as usize]);
         let Some(format) = Format::parse(&data) else { return fail(BADFORMAT) };
         // WAVE_FORMAT_QUERY
         if flags & 1 != 0 {

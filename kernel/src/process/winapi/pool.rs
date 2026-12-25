@@ -277,12 +277,12 @@ enum Next {
 
 impl Process {
     /// The word the workers sleep on; made when first needed.
-    fn pool_word(&mut self) -> Option<&'static AtomicU32> {
+    fn pool_word(&mut self) -> Option<usercopy::UserU32> {
         if self.winx.pool.signal == 0 {
             self.winx.pool.signal = self.heap_alloc(8);
         }
         let address = self.winx.pool.signal;
-        (address != 0 && self.accessible(address, 4, true)).then(|| unsafe { &*(address as *const AtomicU32) })
+        (address != 0 && self.accessible(address, 4, true)).then(|| usercopy::UserU32::at(address))
     }
 
     pub(super) fn pool_signal_value(&mut self) -> Option<(u64, u32)> {

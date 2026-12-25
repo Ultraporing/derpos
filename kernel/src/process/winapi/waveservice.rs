@@ -36,7 +36,7 @@ impl Process {
             // the program may have freed the buffer since it wrote it: then it is skipped
             let readable = frames > 0 && self.accessible(from, bytes as u64, false);
             if readable {
-                format.convert(unsafe { core::slice::from_raw_parts(from as *const u8, bytes) }, &mut samples);
+                format.convert(&usercopy::vec::<u8>(from, bytes), &mut samples);
             }
             let Some(device) = self.winx.waves.find(handle) else { return false };
             let taken = device.stream.push(&samples);

@@ -95,7 +95,7 @@ impl Process {
         stat[48..56].copy_from_slice(&size.to_le_bytes());
         stat[56..64].copy_from_slice(&4096u64.to_le_bytes());
         stat[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
-        unsafe { core::ptr::copy_nonoverlapping(stat.as_ptr(), address as *mut u8, 144) }
+        usercopy::write_slice(address, &stat[..144]);
         0
     }
 }
