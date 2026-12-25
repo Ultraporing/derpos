@@ -319,13 +319,20 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
 - DLLs: those the program imports are loaded with it, from its folder, up to 64 (at most 224 MiB). Of the installed
   Windows only the C runtimes are taken, from `\Windows\SysWOW64` (`msvcrt` and `ucrtbase` from there first), so a
   program built with `cl /MD` can run. Exports by name, number and forwarder, `DllMain` at the start (one that fails
-  stops the start; there is no call at the end), TLS callbacks and `__declspec(thread)` data work.
+  stops the start), its calls when threads and the process end, TLS callbacks and `__declspec(thread)` data work.
   `GetModuleHandle`, `LoadLibrary` and `GetProcAddress` know only the DLLs already loaded and `kernel32`: a DLL
   cannot be loaded later.
-- The program has one thread, so critical sections have nothing to lock. An exception (`RaiseException`, a C++ `throw`, a fault) ends the
-  program.
-- Not yet: loading a DLL while the program runs, threads, exception handlers, child processes, overlapped I/O, windows. FS points to a thread environment block with the
-  usual first fields. Tested with programs made for this repository, one of them (by hand) a `cl /MD` program with a DLL.
+- Threads: `CreateThread` (also suspended), `ExitThread`, waits on one or several threads, events, mutexes and
+  semaphores, critical sections, `Sleep`, `SwitchToThread`, `TlsAlloc` and thread priorities (kept, not used). Each
+  thread has its own environment block, `__declspec(thread)` data, last error and stack with a guard page; at most 64
+  run at once. DLLs and TLS callbacks hear of threads starting and ending, `DisableThreadLibraryCalls` is honoured,
+  one at a time under a loader lock. `ExitProcess`, the return of the entry point and the end of the last thread
+  give them the process detach call, after the other threads are stopped; critical sections and mutexes those held
+  do not block it.
+- An exception (`RaiseException`, a C++ `throw`, a fault) ends the program, whichever thread it is in.
+- Not yet: loading a DLL while the program runs, exception handlers, APCs, thread pools, child processes, overlapped
+  I/O, windows. FS points to the thread environment block with the usual first fields. Tested with programs made for
+  this repository, one of them (by hand) a `cl /MD` program with a DLL.
 
 ## File mappings
 

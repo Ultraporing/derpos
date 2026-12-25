@@ -1,8 +1,10 @@
 // A 32 bit console program built by Microsoft's compiler with its static C runtime (cl /MT), for the regression test
 // (tools/derptool/src/c32.rs). The C runtime's start-up and the functions below show what such a program needs.
+#include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 
 static int compare(const void *a, const void *b) {
     return *(const int *)a - *(const int *)b;
@@ -10,6 +12,40 @@ static int compare(const void *a, const void *b) {
 
 static void at_exit(void) {
     printf("c32: atexit ran\n");
+}
+
+static CRITICAL_SECTION section;
+static int total;
+static __declspec(thread) int mine = 3;
+
+// each thread has its own `mine` and its own C runtime data
+static unsigned __stdcall worker(void *number) {
+    mine += (int)(INT_PTR)number;
+    for (int i = 0; i < 100; i++) {
+        EnterCriticalSection(&section);
+        total++;
+        LeaveCriticalSection(&section);
+    }
+    char text[16];
+    sprintf(text, "%d", mine);
+    return atoi(text);
+}
+
+static int threads(void) {
+    HANDLE handles[4];
+    DWORD codes = 0, code;
+    InitializeCriticalSection(&section);
+    for (int i = 0; i < 4; i++) {
+        handles[i] = (HANDLE)_beginthreadex(NULL, 0, worker, (void *)(INT_PTR)i, 0, NULL);
+        if (!handles[i]) return 0;
+    }
+    if (WaitForMultipleObjects(4, handles, TRUE, INFINITE) != WAIT_OBJECT_0) return 0;
+    for (int i = 0; i < 4; i++) {
+        if (GetExitCodeThread(handles[i], &code)) codes += code;
+        CloseHandle(handles[i]);
+    }
+    DeleteCriticalSection(&section);
+    return total == 400 && codes == 18 && mine == 3;
 }
 
 int main(int argc, char **argv) {
@@ -43,5 +79,6 @@ int main(int argc, char **argv) {
     remove("C32.TXT");
     printf("c32: file %ld %s", length, text);
     printf("c32: gone %d\n", fopen("C32.TXT", "r") == NULL);
+    printf("c32: threads %s\n", threads() ? "ok" : "BROKEN");
     return 7;
 }
