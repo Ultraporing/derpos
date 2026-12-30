@@ -137,6 +137,7 @@ mod formatmsg;
 mod gdi;
 mod ioops;
 mod jobobj;
+mod layouts;
 mod legacypool;
 mod locale;
 mod mapping;

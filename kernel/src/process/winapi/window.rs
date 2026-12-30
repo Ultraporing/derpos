@@ -1,5 +1,6 @@
 //! Windows, messages and timers.
 
+use super::layouts::{CreateStruct, Message};
 use super::*;
 use crate::gui::native_place as place;
 
@@ -22,8 +23,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     match name {
         // ---- user32 and gdi32: windows of programs on the desktop
         "RegisterClassExW" | "RegisterClassW" | "RegisterClassExA" => {
-            let (wndproc, background, class) =
-                (p.peek64(a[0].wrapping_add(8)), p.peek64(a[0].wrapping_add(48)), p.peek64(a[0].wrapping_add(64)));
+            let layouts::ClassFields { wndproc, background, name: class } =
+                p.class_fields(a[0], name != "RegisterClassW");
             let class_name = if name == "RegisterClassExA" { p.path(class) } else { p.wide(class, 256) };
             let Some(class_name) = class_name else { return Done::Return(0) };
             let color = match background {
@@ -103,18 +104,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (w.place.x, w.place.y) = (near(x) + border, near(y) + top + bar);
                 }
             });
-            // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
-            let create = p.heap_alloc(80);
-            if create != 0 {
-                let mut data = [0u8; 80];
-                data[0..8].copy_from_slice(&parameter.to_le_bytes());
-                data[32..36].copy_from_slice(&height.to_le_bytes());
-                data[36..40].copy_from_slice(&width.to_le_bytes());
-                data[48..52].copy_from_slice(&(a[3] as u32).to_le_bytes());
-                data[56..64].copy_from_slice(&a[2].to_le_bytes());
-                data[64..72].copy_from_slice(&a[1].to_le_bytes());
-                let _ = p.copy_out(create, &data);
-            }
+            let (name, class, style) = (a[2], a[1], a[3] as u32);
+            let create = p.put_create(CreateStruct { parameter, height, width, style, name, class });
             // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
             let mut messages = alloc::vec![(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])];
             if a[3] & WS_VISIBLE != 0 {
@@ -187,27 +178,16 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 if (0x100..=0x109).contains(&message) {
                     p.winx.key_mods = mods;
                 }
-                if !p.accessible(a[0], 48, true) {
+                let time = (cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32;
+                if !p.put_message(a[0], &Message { hwnd, message, wparam, lparam }, time) {
                     return Done::Return(u64::MAX);
                 }
-                let mut data = [0u8; 48];
-                data[0..8].copy_from_slice(&hwnd.to_le_bytes());
-                data[8..12].copy_from_slice(&message.to_le_bytes());
-                data[16..24].copy_from_slice(&wparam.to_le_bytes());
-                data[24..32].copy_from_slice(&lparam.to_le_bytes());
-                data[32..36].copy_from_slice(&((cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32).to_le_bytes());
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[0] as *mut u8, 48) }
                 return Done::Return(if name == "PeekMessageW" { 1 } else { (message != 0x12) as u64 });
             }
         }
         "TranslateMessage" => none,
         "DispatchMessageW" => {
-            let (hwnd, message, wparam, lparam) = (
-                p.peek64(a[0]),
-                p.peek32(a[0].wrapping_add(8)),
-                p.peek64(a[0].wrapping_add(16)),
-                p.peek64(a[0].wrapping_add(24)),
-            );
+            let Message { hwnd, message, wparam, lparam } = p.read_message(a[0]);
             let Some(id) = window_of(p, hwnd) else { return none };
             let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
             // a timer with a function calls that: function(window, WM_TIMER, id, time)

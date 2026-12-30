@@ -1,17 +1,46 @@
-//! The functions of KERNEL32 a 32 bit program and its DLLs can import: how many 32 bit arguments each takes (it removes them
-//! itself) and which of them are addresses (bit n: argument n).
+//! The functions a 32 bit program and its DLLs can import: how many 32 bit arguments each takes (it removes them
+//! itself) and which of them are addresses (bit n: argument n). Here KERNEL32's; USER32's and GDI32's are in
+//! `table_gui.rs`. A function's number is its place in the three lists, one after the other.
+
+use super::table_gui::{GDI32, USER32};
 
 pub(super) struct Function {
     pub name: &'static str,
     pub arguments: u8,
-    pub pointers: u8,
+    pub pointers: u16,
+    /// It calls window procedures: its stub makes the calls the kernel lists.
+    pub calls_back: bool,
 }
 
-const fn f(name: &'static str, arguments: u8, pointers: u8) -> Function {
-    Function { name, arguments, pointers }
+pub(super) const fn f(name: &'static str, arguments: u8, pointers: u16) -> Function {
+    Function { name, arguments, pointers, calls_back: false }
 }
 
-pub(super) const FUNCTIONS: &[Function] = &[
+pub(super) fn functions() -> impl Iterator<Item = &'static Function> {
+    KERNEL32.iter().chain(USER32).chain(GDI32)
+}
+
+pub(super) fn get(number: u32) -> Option<&'static Function> {
+    functions().nth(number as usize)
+}
+
+/// The number of a function, whichever DLL it is of.
+pub(super) fn number(name: &str) -> Option<usize> {
+    functions().position(|f| f.name == name)
+}
+
+/// The number of the function `name` of the DLL `dll` (its stem).
+pub(super) fn find(dll: &str, name: &str) -> Option<usize> {
+    let (before, list) = match dll {
+        "kernel32" => (0, KERNEL32),
+        "user32" => (KERNEL32.len(), USER32),
+        "gdi32" => (KERNEL32.len() + USER32.len(), GDI32),
+        _ => return None,
+    };
+    Some(before + list.iter().position(|f| f.name == name)?)
+}
+
+const KERNEL32: &[Function] = &[
     f("ExitProcess", 1, 0),
     f("GetStdHandle", 1, 0),
     f("WriteFile", 5, 0b11010),

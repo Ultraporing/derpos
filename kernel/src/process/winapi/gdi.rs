@@ -28,14 +28,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             };
             let dc = DC_BASE + id as u64;
-            if p.accessible(a[1], 72, true) {
-                let mut data = [0u8; 72];
-                data[0..8].copy_from_slice(&dc.to_le_bytes());
-                data[8..12].copy_from_slice(&u32::from(erase && !filled).to_le_bytes());
-                data[20..24].copy_from_slice(&width.to_le_bytes());
-                data[24..28].copy_from_slice(&height.to_le_bytes());
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[1] as *mut u8, 72) }
-            }
+            p.put_paint(a[1], dc, erase && !filled, (width, height));
             // the window procedure erases the background (DefWindowProc fills it with the class brush)
             match erase && wndproc != 0 {
                 true => p.call_chain(rsp, &[(wndproc, [a[0], 0x14, dc, 0])], Some(dc)),

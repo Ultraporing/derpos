@@ -214,6 +214,37 @@ pub fn g_gui_win(r: &mut R) {
     ]);
     let (ok, _) = r.gui("gui", Some(&udisk), &steps);
     r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);
+    // the same for a 32 bit program, which checks the answers and the structures itself (`pe32/window.rs`)
+    let (ok, out) = r.gui(
+        "gui-win32",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "type:run z32win.exe",
+            "expect:window: bad arguments refused",
+            "expect:window: created",
+            "expect:window: painted",
+            "expect:window: timer procedure",
+            "wait:1",
+            "shot:win32-window",
+            "move:308,191",
+            "click",
+            "expect:window: click",
+            "move:188,246",
+            "click",
+            "expect:window: button",
+            "type:q",
+            "expect:window: destroyed",
+            "expect:window: loop ended",
+            "expect:exit code 7",
+        ],
+    );
+    r.check(
+        "desktop: a 32 bit Windows program opens a window, paints, runs its message loop and gets input",
+        ok && out.contains("window: timer\r") || ok && out.contains("window: timer\n"),
+    );
     // message boxes: Enter takes the default button, Escape cancels, a click chooses
     let (ok, _) = r.gui(
         "gui",

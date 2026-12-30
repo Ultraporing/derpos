@@ -10,6 +10,11 @@ impl Process {
     // whether that is the answer, index (at 0x48) and the calls from 0x50.
     pub(super) fn call_chain(&mut self, rsp: u64, calls: &[(u64, [u64; 4])], result: Option<u64>) -> Done {
         let Some(first) = calls.first() else { return Done::Return(result.unwrap_or(0)) };
+        // a 32 bit program's stubs make the calls themselves (`win32`)
+        if let Some(w) = self.win32.as_mut() {
+            w.queue_procedures(calls, result);
+            return Done::Return(result.unwrap_or(0));
+        }
         let size = (0x50 + 40 * calls.len() as u64).div_ceil(16) * 16;
         let Some(at) = rsp.checked_sub(size) else { return Done::Return(0) };
         let Ok(stub) = self.stub_for("$chain_next") else { return Done::Return(0) };

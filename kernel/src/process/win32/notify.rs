@@ -41,6 +41,12 @@ pub(super) struct Op {
     checked: bool,
     /// What goes when the calls are done.
     dead: Vec<u32>,
+    /// Window and timer procedures to call: the function and its four arguments.
+    procedures: VecDeque<[u32; 5]>,
+    /// The function returns what the last call returned.
+    last_is_result: bool,
+    /// The thread of the window if the procedures run for a sent message, else 0.
+    sent_to: u32,
 }
 
 impl Win32 {
@@ -143,6 +149,36 @@ impl Win32 {
         self.push(Op { result, error, ..Op::default() })
     }
 
+    /// The window procedures a function of user32 is to call (`winapi`: `call_chain`); it returns `result`, or what
+    /// the last of them did.
+    pub(in crate::process) fn queue_procedures(&mut self, calls: &[(u64, [u64; 4])], result: Option<u64>) {
+        let procedures =
+            calls.iter().map(|&(f, [a, b, c, d])| [f as u32, a as u32, b as u32, c as u32, d as u32]).collect();
+        let last_is_result = result.is_none();
+        self.push(Op { procedures, result: result.unwrap_or(0) as u32, last_is_result, ..Op::default() });
+    }
+
+    /// The lists the calling thread is in.
+    pub(super) fn depth(&self) -> usize {
+        let tid = task::current_tid();
+        self.ops.iter().find(|o| o.0 == tid).map_or(0, |o| o.1.len())
+    }
+
+    /// The procedures listed last run for a message sent to a window of thread `owner`.
+    pub(in crate::process) fn mark_sent(&mut self, owner: u32) {
+        let tid = task::current_tid();
+        if let Some(op) = self.ops.iter_mut().find(|o| o.0 == tid).and_then(|o| o.1.last_mut()) {
+            op.sent_to = owner;
+        }
+    }
+
+    /// The thread of the window whose sent message the calling thread is inside of.
+    pub(in crate::process) fn sent_to(&self) -> Option<u32> {
+        let tid = task::current_tid();
+        let (_, lists) = self.ops.iter().find(|o| o.0 == tid)?;
+        lists.iter().rev().map(|op| op.sent_to).find(|&owner| owner != 0)
+    }
+
     /// The detach calls of what nothing holds any more; those DLLs are gone for every search.
     fn sweep(&mut self) -> (Vec<u32>, VecDeque<Call>) {
         let modules = &self.loader.modules;
@@ -200,9 +236,10 @@ impl Win32 {
         (op.result, op.error) = (0, FAILED);
     }
 
-    /// The next call of the calling thread's list, as `[function, module, reason, reserved]`; else the list's end.
+    /// The next call of the calling thread's list, as the function and four arguments (`DllMain`: module, reason,
+    /// reserved and one it does not have); else the list's end.
     /// `last` is what the call before returned.
-    fn next(&mut self, last: u32) -> Result<Result<[u32; 4], Op>, i32> {
+    fn next(&mut self, last: u32) -> Result<Result<[u32; 5], Op>, i32> {
         let tid = task::current_tid();
         let done = Op { result: 0, ..Op::default() };
         let Some(at) = self.ops.iter().position(|o| o.0 == tid) else { return Ok(Err(done)) };
@@ -224,9 +261,16 @@ impl Win32 {
                 m.started |= call.reason == PROCESS_ATTACH;
             }
             op.checked = call.checked;
-            let words = [call.function, call.module, call.reason as u32, call.reserved as u32];
+            let words = [call.function, call.module, call.reason as u32, call.reserved as u32, 0];
             self.ops[at].1.push(op);
             return Ok(Ok(words));
+        }
+        if let Some(words) = op.procedures.pop_front() {
+            self.ops[at].1.push(op);
+            return Ok(Ok(words));
+        }
+        if op.last_is_result {
+            op.result = last;
         }
         Ok(Err(op))
     }
@@ -242,7 +286,7 @@ impl Process {
     /// behind it (0). Err ends the program.
     pub(super) fn next_call(&mut self, esp: u64) -> Result<u64, i32> {
         const GONE: i32 = 255;
-        if !self.accessible(BASE + esp, 16, true) {
+        if !self.accessible(BASE + esp, 20, true) {
             return Err(GONE);
         }
         let last = self.peek32(BASE + esp);
