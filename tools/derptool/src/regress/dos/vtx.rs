@@ -16,13 +16,12 @@ const CHECKS: [&str; 5] = [
 ];
 
 /// (name on the disk, code, what its output has).
-const DOS: [(&str, &[u8], &str); 14] = [
+const DOS: [(&str, &[u8], &str); 13] = [
     ("T1.COM", T1, "exit code 7"),
     ("T2.COM", T2, "Hello from FAT32!"),
     ("T3.COM", T3, "Timer ticks arrived"),
     ("T5.COM", T5, "VGA ok"),
-    ("T7.COM", T7, "exit code 1"),
-    ("T8.COM", T8, "exit code 1"),
+    ("T7.COM", T7, "exit code 1\n"),
     ("T11.COM", T11, "exit code 127"),
     ("T13.COM", T13, "exit code 90"),
     ("T14.COM", T14, "exit code 4"),
@@ -66,8 +65,9 @@ pub fn g_vtx(r: &mut R) {
     for (name, code, ..) in PROGRAMS {
         add(name, code);
     }
-    let others: [(&str, &[u8]); 7] = [
+    let others: [(&str, &[u8]); 8] = [
         ("T4.COM", T4),
+        ("T8.COM", T8),
         ("T25.COM", T25),
         ("T29.COM", T29),
         ("T30.COM", T30),
@@ -119,6 +119,11 @@ pub fn g_vtx(r: &mut R) {
         failed.push(bochs.text(from));
     }
     bochs.cmd("echo done");
+    // a timer of 140 Hz, faster than the host looks: without an IRET exit the ticks are caught up at end of interrupt
+    let fast = bochs.cmd("dos T8.COM");
+    if !["16", "17", "18"].iter().any(|n| fast.contains(&format!("exit code {n}\n"))) {
+        failed.push(fast);
+    }
     bochs.cmd("write T.BAT @echo off\\nH.EXE\\nif errorlevel 7 echo level-seven\\n");
     let batch = bochs.cmd("dos T.BAT");
     if !batch.contains("level-seven") {
