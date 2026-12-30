@@ -31,12 +31,12 @@ struct Target {
 impl<H: Host> Dos<H> {
     /// Writes the stubs of the raw switches and of the save/restore procedures (with the other stubs).
     pub(super) fn dpmi_raw_install(&mut self) {
-        const SWITCH: [u8; 3] = [0x0F, 0x01, 0xD9]; // vmmcall
+        let stub = self.machine.call_stub(0); // only the call itself
         const RETF: u8 = 0xCB;
         let bios = (BIOS as usize) << 4;
         let ram = self.machine.memory.ram();
         for at in [bios + RAW_REAL as usize, HOST + RAW_PROTECTED] {
-            ram[at..at + SWITCH.len()].copy_from_slice(&SWITCH);
+            ram[at..at + 3].copy_from_slice(&stub[..3]);
         }
         ram[bios + SAVE_REAL as usize] = RETF;
         ram[HOST + SAVE_PROTECTED] = RETF;

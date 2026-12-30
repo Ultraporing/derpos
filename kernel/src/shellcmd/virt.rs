@@ -1,6 +1,6 @@
 //! `virt`: what this PC offers for running other systems as guests.
 
-use crate::{acpi, println};
+use crate::{acpi, println, vm};
 use core::arch::x86_64::__cpuid;
 
 pub fn virt() {
@@ -12,5 +12,9 @@ pub fn virt() {
     println!("AMD-V (SVM): {}", yes(svm));
     println!("nested paging: {}", yes(nested));
     println!("Intel VT-x: {}", yes(__cpuid(1).ecx >> 5 & 1 != 0));
+    match vm::available() {
+        Ok(()) => println!("virtual machines: yes"),
+        Err(e) => println!("virtual machines: no ({e})"),
+    }
     println!("IOMMU table: AMD (IVRS) {}, Intel (DMAR) {}", yes(table(b"IVRS")), yes(table(b"DMAR")));
 }

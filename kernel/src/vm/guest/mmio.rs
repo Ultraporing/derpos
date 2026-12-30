@@ -1,5 +1,5 @@
-//! An access of the guest to device registers in memory (the APICs, the AHCI controller): a nested page fault, as nothing is mapped there. The
-//! instruction is read from the guest's memory through its page tables and carried out here.
+//! An access of the guest to device registers in memory (the APICs, the AHCI controller): a nested page fault, as nothing is mapped there.
+//! The instruction is read from the guest's memory through its page tables and carried out here.
 
 use super::apic::{self, Written};
 use super::insn::{self, Operation, Source};
@@ -93,17 +93,16 @@ impl Vcpu {
     }
 
     /// Serves a nested page fault; an address that belongs to no device ends the guest.
-    pub(super) fn memory_fault(&mut self) -> Result<(), String> {
-        let (error, address) = self.control.exit_info();
+    pub(super) fn memory_fault(&mut self, address: u64, error: u64, other: bool) -> Result<(), String> {
         let rip = self.control.rip_full();
         let lost = || format!("the guest used memory it has not ({address:#x}, error {error:#x}, at {rip:#x})");
         let page = address & !0xFFF;
-        // not an instruction fetch (bit 4), and the access itself, not a walk of the guest's tables (bit 33)
+        // `other`: an instruction fetch or a walk of the guest's tables, not the access of an instruction
         let apics = page == apic::BASE || page == ioapic::BASE;
         let register = !apics && self.shared.pci.lock().decodes(address);
         // firmware looks for devices a PC may have (a TPM, an HPET): there is nothing there
         let empty = self.shared.firmware && DEVICES.contains(&address);
-        if !apics && !register && !empty || error & 1 << 4 != 0 || error & 1 << 33 != 0 {
+        if !apics && !register && !empty || other {
             return Err(lost());
         }
         // 16 bit code does not reach these addresses

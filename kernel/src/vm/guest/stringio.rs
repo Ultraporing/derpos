@@ -4,6 +4,7 @@
 
 use super::insn;
 use super::vcpu::Vcpu;
+use crate::vm::hv::Io;
 use alloc::format;
 use alloc::string::String;
 
@@ -11,13 +12,12 @@ const BATCH: u64 = 4096;
 const DIRECTION: u32 = 1 << 10;
 
 impl Vcpu {
-    pub(super) fn string_port(&mut self) -> Result<(), String> {
-        let (info, next) = self.control.exit_info();
-        let port = (info >> 16) as u16;
+    pub(super) fn string_port(&mut self, io: Io) -> Result<(), String> {
+        let Io { port, input, next, .. } = io;
         let (code, length) = self.code();
         let (long, big) = self.code_size();
         let string = insn::decode_string(&code[..length], long, big)
-            .filter(|s| s.out == (info & 1 == 0))
+            .filter(|s| s.out != input)
             .ok_or_else(|| format!("unsupported string access to port {port:#x}"))?;
         let mask = u64::MAX >> (64 - 8 * u32::from(string.address));
         // RCX, RSI, RDI: a 32 bit address clears the upper half, a 16 bit one keeps the rest

@@ -2,7 +2,8 @@
 
 `guest [-m MiB] [-p processors] [-t seconds] [-c "kernel arguments"] [-d disk|volume|image]... [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]`
 boots a
-64-bit Linux under AMD-V (SVM) with nested paging (#26, design in #41): a serial console in RAM and virtio disks that
+64-bit Linux under AMD-V (SVM) with nested paging or Intel VT-x with EPT and unrestricted guest (#26, design in #41,
+#287): a serial console in RAM and virtio disks that
 are never written (under UEFI firmware: SATA disks). There is no device of the host in the guest; screen and network only when asked for.
 
     guest                                      # the installed Linux, found by itself
@@ -80,9 +81,9 @@ read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks w
 
 | Part | How |
 | --- | --- |
-| Memory | one zeroed block, mapped with 2 MiB nested pages at guest address 0; at most 3 GiB |
+| Memory | one zeroed block, mapped with 2 MiB nested (EPT) pages at guest address 0; at most 3 GiB |
 | Processors | 1 to 8 (`-p`), 64-bit; the first starts by the 64-bit Linux boot protocol (`vm/guest/boot.rs`) or at the reset vector, the others by INIT and start-up messages (`vm/guest/vcpu.rs`) |
-| CPUID | an allow list: no AMD-V, x2APIC, AVX-512, MONITOR, RDTSCP, performance counters, speculation controls; MTRR, MCE and MCA (no banks) only under firmware |
+| CPUID | an allow list: no AMD-V or VT-x, x2APIC, AVX-512, MONITOR, RDTSCP, performance counters, speculation controls; MTRR, MCE and MCA (no banks) only under firmware |
 | MSRs | those swapped by VMLOAD/VMSAVE pass; EFER, PAT, the APIC base and, under firmware, the MTRRs are checked; the rest reads 0, writes are ignored |
 | ACPI | tables at 0xE0000 (RSDP, XSDT, FADT, MADT, a DSDT with the processors, the PCI interrupt routing and S5), PM timer (`vm/guest/acpi.rs`) |
 | Interrupts | two 8259A, a local APIC (xAPIC) per processor with inter-processor interrupts and NMI, and an I/O APIC (`vm/guest/pic.rs`, `apic.rs`, `lapics.rs`, `ioapic.rs`, `irq.rs`) |
@@ -97,7 +98,8 @@ read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks w
 | Console | 16550A at 0x3F8, interrupt 4 (`vm/guest/uart.rs`) |
 | Clock | CMOS time of the host, UTC |
 
-The source is in `kernel/src/vm/guest/` and `kernel/src/vm/svm/long.rs`; the command in `kernel/src/shellcmd/guest.rs`,
+The source is in `kernel/src/vm/guest/` and `kernel/src/vm/hv/long.rs`; the processor part behind `vm/hv.rs` is `vm/svm.rs` (AMD) or `vm/vmx.rs` (Intel);
+the command in `kernel/src/shellcmd/guest.rs`,
 what it takes from the disks in `kernel/src/files/guestboot.rs`.
 
 ## UEFI firmware
@@ -131,13 +133,26 @@ Windows PE from a Windows 11 medium starts under `guest -f <OVMF> -g -d <disk>` 
 a FAT32 volume with `efi/`, `boot/`, `bootmgr.efi` and `sources/boot.wim` of the medium. What it needed: MCE, MTRR and
 MCA in CPUID with the MTRR registers; an APIC timer that counts as always running (no hypervisor bit, ARAT), as there
 is no other clock it takes (no HPET, no periodic RTC interrupt); and CR8 writes carried out by the host while an
-interrupt waits (`vm/svm/long.rs`). Not tried: the installation, more than one processor, and real hardware.
+interrupt waits (`vm/hv/long.rs`). Not tried: the installation, more than one processor, and real hardware.
 
 ## Not yet
 
 Changes of a disk that survive the run, a partition table around the disks of a directly booted Linux, more than 8 processors, x2APIC,
 stored variables for the firmware, accelerated graphics,
-incoming connections and IPv6 for the network, AMD-Vi with device passthrough, VT-x.
+incoming connections and IPv6 for the network, AMD-Vi and VT-d with device passthrough.
+
+## Intel VT-x
+
+QEMU's TCG does not emulate VMX, so VT-x is tested in [Bochs](https://github.com/bochs-emu/Bochs), which does: set
+`BOCHS_DIR` to the folder of a Bochs that has `bochs` and `RELEASEX64_OVMF.fd` (the Windows release does) and run
+`derptool regress --only vtx`; without it the group is skipped. `derptool bochs --work <dir> [--disk image] command...`
+boots the built kernel there and types the commands; on Windows Bochs runs on a desktop of its own, so none of its
+dialogs appears. Tried there: `vmtest`, the DOS and DPMI test programs, the misbehaving kernel images, and by hand
+Alpine Linux and OVMF to their shells. Not tried: real Intel hardware.
+
+Open: under Bochs, which has one processor, a Linux guest with two or more (`-p`) stops while it starts the second
+one, and DerpOS with it. It does so on the AMD-V model too and did before VT-x; QEMU with one processor runs such a
+guest. Guests with several processors are therefore untested on VT-x.
 
 ## Tests
 

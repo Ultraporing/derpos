@@ -6,6 +6,7 @@ mod images;
 mod programs;
 mod sb_programs;
 mod sound;
+mod vtx;
 
 use super::*;
 pub use dpmi::g_dos_dpmi;
@@ -13,6 +14,12 @@ use images::floppy_image;
 pub use images::iso_image;
 use programs::*;
 pub use sound::g_dos_sound;
+pub use vtx::g_vtx;
+
+/// Did `virt` say that no guest can run here? (A boot that never answered is a failure, not a reason to skip.)
+fn no_vm(virt: &str) -> bool {
+    virt.contains("virtual machines: no")
+}
 
 pub fn g_dos(r: &mut R) {
     let (exe1, ne) = (r.work.join("h.exe"), r.work.join("w16.exe"));
@@ -156,8 +163,8 @@ pub fn g_dos(r: &mut R) {
             "dos T29.COM"
         ],
     );
-    // without AMD-V (the host's QEMU does not offer it) there is nothing to run
-    let skip = !o[0].contains("nested paging: yes");
+    // without AMD-V or VT-x (the host's QEMU does not offer it) there is nothing to run
+    let skip = no_vm(&o[0]);
     r.check(
         "DOS: INT 21h prints text and ends with an exit code",
         skip || o[2].contains("Hello from DOS") && o[2].contains("exit code 7"),
@@ -244,7 +251,7 @@ pub fn g_dos(r: &mut R) {
             "run W16.EXE"
         ],
     );
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     r.check(
         "DOS: a batch file sets variables, takes parameters, runs a program, tests ERRORLEVEL, loops and calls",
         skip || ["hello batch first", "Hello from DOS", "level-seven", "not-eight", "item a", "item b", "sub x"]

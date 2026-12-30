@@ -38,7 +38,7 @@ mod uart;
 mod vcpu;
 mod virtio;
 
-use super::svm::{self, Control, Registers};
+use super::hv::{self, Control, Registers};
 use crate::cpu as processor;
 use crate::cpu::{rdtsc, tsc_per_second};
 use crate::sync::{Lock, Mutex};
@@ -288,7 +288,7 @@ impl Guest {
         network: bool,
         cpus: usize,
     ) -> Result<Guest, &'static str> {
-        svm::available()?;
+        hv::available()?;
         let cpus = cpus.clamp(1, lapics::MAX);
         let mut ram = Ram::new(bytes)?;
         let entry = boot::load(ram.bytes(), kernel, initrd, cmdline, screen)?;

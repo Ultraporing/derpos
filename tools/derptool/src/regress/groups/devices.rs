@@ -119,6 +119,21 @@ pub const USB: Group = Group {
     run: g_usb,
 };
 
+pub const VTX: Group = Group {
+    name: "vtx",
+    needs: 0,
+    heavy: false,
+    weight: 8,
+    checks: &[
+        "VT-x: a guest runs on VMCS and EPT (vmtest) in Bochs",
+        "VT-x: DOS programs run: services, timer and keyboard interrupts, VGA, XMS, EMS, EXEC, batch files",
+        "VT-x: the DPMI host runs protected mode programs",
+        "VT-x: the DOS guest cannot drop the host's cache (INVD ends it)",
+        "VT-x: a 64-bit guest starts, does port I/O, and hostile ones end",
+    ],
+    run: g_vtx,
+};
+
 pub const DOS_DPMI: Group = Group {
     name: "dos-dpmi",
     needs: 0,

@@ -5,6 +5,7 @@
 use super::pci::{self, Bus};
 use super::vcpu::Vcpu;
 use super::{Legacy, Machine, OUTPUT_MAX, acpi, piix, pit, screen};
+use crate::vm::hv::Io;
 use alloc::string::String;
 use core::sync::atomic::Ordering::SeqCst;
 
@@ -13,13 +14,12 @@ const ACPI_MODE: u16 = 1;
 const SLEEP: u16 = 1 << 13;
 
 impl Vcpu {
-    pub(super) fn port(&mut self) -> Result<(), String> {
-        let (info, next) = self.control.exit_info();
-        if info & 0xC != 0 {
-            return self.string_port();
+    pub(super) fn port(&mut self, io: Io) -> Result<(), String> {
+        if io.string {
+            return self.string_port(io);
         }
-        let (port, bytes) = ((info >> 16) as u16, (info >> 4 & 7) as u8);
-        if info & 1 != 0 {
+        let Io { port, bytes, input, next, .. } = io;
+        if input {
             let value = self.port_in(port, bytes);
             self.control.set_accumulator(value, bytes);
         } else {

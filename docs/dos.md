@@ -1,12 +1,13 @@
 # DOS programs (the DOS machine)
 
 Issue #31: run DOS programs and games. This is the first step, a console DOS: `dos <file.com|file.exe> [arguments]`
-runs a program in a real mode guest of AMD-V (`kernel/src/vm`), with its own 1 MiB of memory and the DOS and BIOS
-services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` tells); without it the command says so.
+runs a program in a real mode guest (`kernel/src/vm`), with its own 1 MiB of memory and the DOS and BIOS
+services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel VT-x with EPT and unrestricted guest
+(`virt` tells); without it the command says so.
 
 ## How it works
 
-- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`).
+- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`, on Intel `vmcall`).
   A software interrupt leaves the guest with VMMCALL, the host serves it from the guest's registers and returns; the
   stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
 - Served: INT 10h (teletype and text, mode query; graphics modes other than 13h and the VESA ones end the program with a message), 11h, 12h, 13h
@@ -88,8 +89,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
   vector (an unhooked INT 8 would do nothing the host does not do already), and only when the guest's interrupt flag
   is set. `HLT` waits for the next interrupt the program asked for. The host looks at the guest only 100 times a
-  second, so ticks that are due are delivered in bursts: right before an IRET of the handler (an SVM intercept, only
-  while ticks wait) the next one goes in, up to 8 behind, so 140 Hz and more arrive in full. Other ports read 0xFF, writes are dropped.
+  second, so ticks that are due are delivered in bursts: right before an IRET of the handler (an SVM intercept, on VT-x an
+  exit for the open interrupt window; only while ticks wait) the next one goes in, up to 8 behind, so 140 Hz and more arrive in full. Other ports read 0xFF, writes are dropped.
 - Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
 - Ctrl+C stops the program.
 

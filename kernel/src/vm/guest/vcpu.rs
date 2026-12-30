@@ -6,7 +6,7 @@ use super::apic::Apic;
 use super::lapics::{Events, NOWHERE};
 use super::mtrr::Mtrr;
 use super::{Machine, Outside, apic};
-use crate::vm::svm::{Control, Registers};
+use crate::vm::hv::{Control, Reason, Registers};
 use crate::{cpu, task};
 use alloc::format;
 use alloc::string::String;
@@ -86,7 +86,7 @@ impl Vcpu {
                 continue;
             }
             self.interrupt();
-            let Some(code) = self.enter() else { continue };
+            let Some(reason) = self.enter() else { continue };
             self.control.redeliver();
             if self.iret.is_some_and(|at| at != self.control.rip_full()) {
                 (self.iret, self.nmi_blocked) = (None, false);
@@ -96,8 +96,8 @@ impl Vcpu {
             if class != self.apic.tpr >> 4 {
                 self.apic.tpr = class << 4;
             }
-            interrupted = matches!(code, 0x60..=0x62);
-            if let Err(reason) = self.exit(code) {
+            interrupted = matches!(reason, Reason::HostInterrupt);
+            if let Err(reason) = self.exit(reason) {
                 self.shared.stop(reason);
             }
         }
@@ -209,8 +209,8 @@ impl Vcpu {
         mailbox.halted.store(false, SeqCst);
     }
 
-    /// Runs the guest until it leaves: the exit code, or `None` if a message arrived first.
-    fn enter(&mut self) -> Option<u64> {
+    /// Runs the guest until it leaves: why it did, or `None` if a message arrived first.
+    fn enter(&mut self) -> Option<Reason> {
         let shared = &self.shared;
         let mailbox = shared.bus.mailbox(self.index);
         // with interrupts off from here on, one sent after the look at the mailbox ends the guest at once
@@ -219,10 +219,10 @@ impl Vcpu {
         let attention = self.index == 0 && shared.attention.load(SeqCst);
         self.put_off = attention && !self.put_off;
         let clear = !shared.bus.pending(self.index) && !self.put_off && !shared.stopped();
-        let code = clear.then(|| self.control.run_raw(&mut self.registers));
+        let reason = clear.then(|| self.control.run_raw(&mut self.registers));
         mailbox.host.store(NOWHERE, SeqCst);
         cpu::sti();
-        code
+        reason
     }
 
     /// Tells the processors that got something.
@@ -241,10 +241,18 @@ impl Vcpu {
 
     /// Delivers the next NMI or interrupt, or asks to be told when the guest can take it.
     fn interrupt(&mut self) {
-        if self.nmi && !self.nmi_blocked && self.control.takes_nmi() {
-            (self.nmi, self.nmi_blocked) = (false, true);
-            self.control.inject_nmi();
-            self.control.watch_iret(true);
+        if self.nmi && !self.nmi_blocked {
+            if self.control.takes_nmi() {
+                self.nmi = false;
+                self.control.inject_nmi();
+                // where the processor does not block NMIs until the IRET itself, the IRET is watched
+                if !self.control.blocks_nmi() {
+                    self.nmi_blocked = true;
+                    self.control.watch_iret(true);
+                }
+            } else {
+                self.control.want_nmi_window();
+            }
         }
         if !self.has_interrupt() {
             if self.apic.held_class().is_some() {
@@ -264,31 +272,29 @@ impl Vcpu {
         }
     }
 
-    fn exit(&mut self, code: u64) -> Result<(), String> {
-        match code {
-            // a host interrupt; the window for an interrupt is open
-            0x60..=0x62 => {} // INTR, NMI, SMI
-            0x18 => self.task_priority_write()?,
-            0x64 => self.control.close_window(),
-            0x72 => self.cpuid(),
-            0x74 => {
+    fn exit(&mut self, reason: Reason) -> Result<(), String> {
+        match reason {
+            // a host interrupt; the NMI waits for its turn in `interrupt`; the backend did it all
+            Reason::HostInterrupt | Reason::NmiWindow | Reason::Handled => {}
+            Reason::Cr8Write => self.task_priority_write()?,
+            Reason::Window => self.control.close_window(),
+            Reason::Cpuid => self.cpuid(),
+            Reason::Iret => {
                 // the NMI handler is about to return: this exit comes before the IRET, which now runs
                 self.iret = Some(self.control.rip_full());
                 self.control.watch_iret(false);
             }
-            0x7C => self.msr(),
-            0x78 => self.state = State::Halted,
+            Reason::Msr { write } => self.msr(write),
+            Reason::Halt => self.state = State::Halted,
             // INVD and WBINVD would act on the host's caches
-            0x76 => self.control.advance(2),
-            0x89 => self.control.advance(2),
-            0x7B => self.port()?,
-            // RDPMC, INVLPGA, the virtualisation instructions, RDTSCP, ICEBP, MONITOR, MWAIT, RDPRU: the guest's
-            // processor does not have them
-            0x6F | 0x7A | 0x80..=0x88 | 0x8A..=0x8C | 0x8E => self.control.inject_exception(6, None),
-            0x7F => return Err("the guest reset the processor".into()),
-            0x8D => self.xsetbv(),
-            0x400 => self.memory_fault()?,
-            code => return Err(format!("unsupported exit {code:#x} at {:#x}", self.control.rip_full())),
+            Reason::CacheDrop | Reason::CacheFlush => self.control.advance(2),
+            Reason::Io(io) => self.port(io)?,
+            // instructions the guest's processor does not have, and calls of a host it has none to
+            Reason::Undefined | Reason::Hypercall => self.control.inject_exception(6, None),
+            Reason::Shutdown => return Err("the guest reset the processor".into()),
+            Reason::Xsetbv => self.xsetbv(),
+            Reason::MemoryFault { address, error, fetch, walk } => self.memory_fault(address, error, fetch || walk)?,
+            Reason::Other(code) => return Err(format!("unsupported exit {code:#x} at {:#x}", self.control.rip_full())),
         }
         Ok(())
     }

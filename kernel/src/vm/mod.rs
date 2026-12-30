@@ -1,18 +1,20 @@
-//! Virtual machines with AMD-V (SVM) and nested paging. A guest is hostile input: it sees only its own memory,
+//! Virtual machines with AMD-V and nested paging or Intel VT-x and EPT (`hv`). A guest is hostile input: it sees only its own memory,
 //! every port, MSR and virtualisation instruction leaves the guest, and what it hands over is checked.
 
 pub mod guest;
+mod hv;
 mod memory;
 mod svm;
 mod test;
+mod vmx;
 
 pub mod dos;
 
-pub use svm::available;
+pub use hv::available;
 pub use test::vmtest;
 
+use hv::{Control, Reason, Registers};
 use memory::Memory;
-use svm::{Control, Registers};
 
 /// Why the guest stopped.
 pub enum Exit {
@@ -28,7 +30,7 @@ pub enum Exit {
         bytes: u8,
     },
     Halt,
-    /// VMMCALL at `cs:ip` (the services of the host: the guest's interrupt stubs).
+    /// VMMCALL (VMCALL on Intel) at `cs:ip` (the services of the host: the guest's interrupt stubs).
     Call {
         cs: u16,
         ip: u16,
@@ -37,7 +39,7 @@ pub enum Exit {
     Iret,
     /// An interrupt for the host arrived (already handled): just run again.
     Interrupted,
-    /// Anything else, by its SVM exit code.
+    /// Anything else, by the vendor's exit code.
     Other(u64),
 }
 
@@ -68,7 +70,7 @@ pub struct Machine {
 
 impl Machine {
     pub fn new(bytes: usize) -> Result<Machine, &'static str> {
-        svm::available()?;
+        hv::available()?;
         let memory = Memory::new(bytes)?;
         let control = Control::new(memory.root())?;
         Ok(Machine { control, registers: Registers::default(), memory })
@@ -144,13 +146,66 @@ impl Machine {
 
     pub fn run(&mut self) -> Exit {
         loop {
-            match self.control.enter(&mut self.registers) {
+            match self.control.run_raw(&mut self.registers) {
                 // CPUID and the model specific registers are the host's to answer: a 586 without extras
-                Exit::Other(0x72) => self.cpuid(),
-                Exit::Other(0x7C) => self.msr(),
-                exit => return exit,
+                Reason::Cpuid => self.cpuid(),
+                Reason::Msr { .. } => self.msr(),
+                // the host's caches stay as they are
+                Reason::CacheFlush => self.control.skip(),
+                Reason::Handled => {}
+                reason => return self.exit(reason),
             }
         }
+    }
+
+    fn exit(&mut self, reason: Reason) -> Exit {
+        match reason {
+            Reason::HostInterrupt | Reason::Window | Reason::NmiWindow => Exit::Interrupted,
+            Reason::Iret => Exit::Iret,
+            Reason::Halt => Exit::Halt,
+            // the caller continues after the 3 bytes of the call
+            Reason::Hypercall => {
+                let (cs, ip) = (self.control.segment(1), self.control.rip());
+                self.control.set_instruction(u64::from(ip) + 3);
+                Exit::Call { cs, ip }
+            }
+            Reason::Io(io) => {
+                if io.string {
+                    return Exit::Other(0x7B); // string and repeated forms are not served yet
+                }
+                self.control.set_instruction(io.next);
+                if io.input {
+                    return Exit::In { port: io.port, bytes: io.bytes };
+                }
+                let value = self.control.rax() & (u64::MAX >> (64 - 8 * u32::from(io.bytes.clamp(1, 4))));
+                Exit::Out { port: io.port, value: value as u32, bytes: io.bytes }
+            }
+            Reason::MemoryFault { address, error, .. } => {
+                // the guest touched memory that is not its RAM
+                let c = &self.control;
+                crate::println!(
+                    "[guest memory fault at {address:#x}, error {error:#x}, eip {:#x}, cs {:x?}, cr0 {:#x}, rsp {:#x} ss {:x?}]",
+                    c.rip_full(),
+                    c.descriptor(1),
+                    c.cr0(),
+                    c.rsp_full(),
+                    c.descriptor(2)
+                );
+                Exit::Other(0x400)
+            }
+            Reason::Shutdown => Exit::Other(0x7F),
+            Reason::Xsetbv => Exit::Other(0x8D),
+            Reason::Undefined | Reason::Cr8Write => Exit::Other(0x80),
+            Reason::CacheDrop => Exit::Other(0x76),
+            Reason::Other(code) => Exit::Other(code),
+            Reason::Cpuid | Reason::Msr { .. } | Reason::CacheFlush | Reason::Handled => Exit::Interrupted,
+        }
+    }
+
+    /// A stub in the guest that calls the host (VMMCALL or VMCALL) and ends with `last`.
+    pub fn call_stub(&self, last: u8) -> [u8; 4] {
+        let [a, b, c] = hv::call_instruction();
+        [a, b, c, last]
     }
 
     pub fn inject_forced(&mut self, vector: u8) -> bool {
@@ -207,7 +262,7 @@ impl Machine {
     }
 
     pub fn eax(&self) -> u32 {
-        self.control.eax_full()
+        self.control.eax()
     }
 
     pub fn set_eax(&mut self, value: u32) {

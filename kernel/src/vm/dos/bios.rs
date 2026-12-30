@@ -14,15 +14,18 @@ const TICKS: usize = 0x46C;
 
 impl<H: Host> Dos<H> {
     pub(super) fn install_bios(&mut self) {
+        // VMMCALL or VMCALL, then iret or retf
+        let (stub, far) = (self.machine.call_stub(0xCF), self.machine.call_stub(0xCB));
         let ram = self.machine.memory.ram();
         let base = (BIOS as usize) << 4;
         for vector in 0..256usize {
-            ram[base + vector * 4..base + vector * 4 + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCF]); // vmmcall; iret
+            ram[base + vector * 4..base + vector * 4 + 4].copy_from_slice(&stub);
         }
         ram[base + IRET_AT as usize] = 0xCF;
-        // the XMS entry: a short jump over a signature, then vmmcall and a far return
+        // the XMS entry: a short jump over a signature, then the call and a far return
         let entry = base + super::xms::ENTRY as usize;
-        ram[entry..entry + 9].copy_from_slice(&[0xEB, 0x03, 0x90, 0x90, 0x90, 0x0F, 0x01, 0xD9, 0xCB]);
+        ram[entry..entry + 5].copy_from_slice(&[0xEB, 0x03, 0x90, 0x90, 0x90]);
+        ram[entry + 5..entry + 9].copy_from_slice(&far);
         ram[base + TIMER_AT as usize..base + TIMER_AT as usize + 3].copy_from_slice(&[0xCD, 0x1C, 0xCF]);
         for vector in 0..256usize {
             let offset = match vector {
