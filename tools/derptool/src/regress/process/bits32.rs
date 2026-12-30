@@ -74,6 +74,9 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32sehr.exe",
         "echo alive",
         "run z32eh.exe noncontinuable",
+        "mount d0p1 -w",
+        "run znersc.exe",
+        "mount d0p1",
     ]
 }
 
@@ -356,5 +359,10 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "32 bit Windows program: a filter cannot go on behind a noncontinuable exception",
         !crate::c32::available() || o[68].contains("exit code -1073741787") && !o[68].contains("NOT STOPPED"),
+    );
+    let loaded = ["rcdata says hi|", "named type too|", "file|", "loaded ok", "exit code 8"];
+    r.check(
+        "16 bit program: loaded resources, file functions and accelerator tables",
+        loaded.iter().all(|w| o[70].contains(w)) && o[70].matches("rcdata says hi|").count() == 2,
     );
 }

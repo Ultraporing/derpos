@@ -98,6 +98,8 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("ZNERES.EXE", crate::ne16::damaged_resources()),
         ("ZNECODE.EXE", crate::ne16::code_write()),
         ("ZNEDLG.EXE", crate::ne16::dialog()),
+        ("ZNERSC.EXE", crate::ne16::loaded()),
+        ("ZNEMDL.EXE", crate::ne16::modeless()),
         ("Z32.EXE", crate::pe32::program()),
         ("Z32UNK.EXE", crate::pe32::unknown_import()),
         ("Z32FLT.EXE", crate::pe32::fault()),

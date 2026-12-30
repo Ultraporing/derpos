@@ -1,9 +1,8 @@
 //! The message loop of a 16 bit program: the events of its windows as 16 bit messages.
 
 use super::api::{Call, Enter, Far, Function, function};
-use super::{controls, user};
-use crate::gui::native::{self, WM_COMMAND, WM_PAINT, WM_QUIT, WM_TIMER};
-use crate::input::Mods;
+use super::{controls, dialog, user};
+use crate::gui::native::{self, WM_CLOSE, WM_COMMAND, WM_PAINT, WM_QUIT, WM_TIMER};
 use crate::process::{cpu, task};
 
 pub(super) const API: &[Function] = &[
@@ -20,8 +19,8 @@ pub(super) struct Message {
     pub message: u16,
     pub wparam: u16,
     pub lparam: u32,
-    /// Shift was held when it happened.
-    pub shift: bool,
+    /// The modifier keys held when it happened (`input::Mods`).
+    pub mods: u8,
 }
 
 fn post_quit(call: &mut Call) -> Option<u32> {
@@ -41,15 +40,14 @@ fn translate(call: &Call, id: u32, event: native::Event) -> Option<Message> {
             lparam = ((event.wparam >> 16) as u32) << 16 | control as u32;
         }
     }
-    let shift = event.mods & Mods::SHIFT != 0;
-    Some(Message { hwnd: windows.handle_of(id), message, wparam, lparam, shift })
+    Some(Message { hwnd: windows.handle_of(id), message, wparam, lparam, mods: event.mods })
 }
 
 /// The next message; with `wait` it sleeps until there is one.
 pub(super) fn next(call: &mut Call, only: u16, wait: bool) -> Option<Option<Message>> {
     let owner = call.process.id;
     let filter = call.process.win16.as_ref()?.windows.window(only).map(|w| w.0);
-    let quit = |code| Message { hwnd: 0, message: WM_QUIT as u16, wparam: code, lparam: 0, shift: false };
+    let quit = |code| Message { hwnd: 0, message: WM_QUIT as u16, wparam: code, lparam: 0, mods: 0 };
     loop {
         if let Some((id, event)) = native::next_message(owner, filter, cpu::ticks()) {
             return Some(Some(translate(call, id, event)?));
@@ -78,6 +76,8 @@ fn put_message(call: &mut Call, at: Far, m: &Message) -> Option<()> {
     }
     data[6..10].copy_from_slice(&m.lparam.to_le_bytes());
     data[10..14].copy_from_slice(&user::tick_count(call)?.to_le_bytes());
+    // what `TranslateAccelerator` and `GetKeyState` answer about: the message the program has now
+    call.process.win16.as_mut()?.windows.mods = m.mods;
     call.write(at, &data)
 }
 
@@ -96,6 +96,9 @@ fn peek_message(call: &mut Call) -> Option<u32> {
 }
 
 fn dispatch_message(call: &mut Call) -> Option<u32> {
+    if dialog::returned(call)? {
+        return Some(0);
+    }
     let at = call.far(0)?;
     let data: [u8; 10] = call.read(at)?;
     let word = |n: usize| u16::from_le_bytes([data[n], data[n + 1]]);
@@ -112,7 +115,13 @@ fn dispatch_message(call: &mut Call) -> Option<u32> {
     if message as u32 == WM_PAINT && windows.is_dialog(handle) {
         native::with(id, user::paint);
     }
-    call.enter(Enter::new(procedure, (handle, message, wparam, lparam), None));
+    // a modeless dialog that does not handle WM_CLOSE is cancelled: the call is made again to see
+    if message as u32 == WM_CLOSE && windows.is_modeless(handle) {
+        dialog::watch(call, id);
+        call.enter(Enter::again(procedure, (handle, message, wparam, lparam)));
+    } else {
+        call.enter(Enter::new(procedure, (handle, message, wparam, lparam), None));
+    }
     Some(0)
 }
 

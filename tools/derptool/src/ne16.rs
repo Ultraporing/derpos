@@ -4,9 +4,11 @@
 mod apps;
 mod dialogs;
 mod resources;
+mod rest;
 
 pub use apps::{startup, use_after_free, window};
 pub use dialogs::{code_write, damaged_resources, dialog, formats};
+pub use rest::{loaded, modeless};
 
 /// Iterations of the loop that the timer has to interrupt many times.
 const SPINS: u32 = 20_000_000;

@@ -64,6 +64,12 @@ pub(super) struct Windows {
     pub controls: Vec<controls::Control>,
     /// The modal dialogs that are open, the innermost last.
     pub modals: Vec<Modal>,
+    /// The windows of modeless dialogs.
+    pub modeless: Vec<u16>,
+    /// Calls that are made again after their procedure (SS:SP), and the window to cancel then.
+    pub waiting: Vec<((u16, u32), u32)>,
+    /// The modifier keys of the message the program got last.
+    pub mods: u8,
 }
 
 impl Windows {
@@ -105,7 +111,11 @@ impl Windows {
     }
 
     pub fn is_dialog(&self, handle: u16) -> bool {
-        self.modals.iter().any(|m| m.handle() == handle)
+        self.is_modeless(handle) || self.modals.iter().any(|m| m.handle() == handle)
+    }
+
+    pub fn is_modeless(&self, handle: u16) -> bool {
+        self.modeless.contains(&handle)
     }
 }
 

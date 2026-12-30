@@ -13,7 +13,12 @@ const LIST: u16 = 203;
 
 impl Program {
     /// Code that pushes values and calls a USER function.
-    fn api(&mut self, ordinal: u16, pushes: &[Push]) {
+    pub(super) fn api(&mut self, ordinal: u16, pushes: &[Push]) {
+        self.invoke(USER, ordinal, pushes);
+    }
+
+    /// Code that pushes values and calls a function of a module (from 1).
+    pub(super) fn invoke(&mut self, module: u16, ordinal: u16, pushes: &[Push]) {
         for push in pushes {
             match *push {
                 Push::Word(value) => self.word(&[0x68], value),
@@ -26,11 +31,11 @@ impl Program {
                 }
             }
         }
-        self.call(Target::Import(USER, ordinal));
+        self.call(Target::Import(module, ordinal));
     }
 
     /// `wsprintf` (`cdecl`): the arguments from the last to the first, then the format and the buffer.
-    fn wsprintf(&mut self, buffer: u16, format: u16, arguments: &[Push]) {
+    pub(super) fn wsprintf(&mut self, buffer: u16, format: u16, arguments: &[Push]) {
         let mut size = 8u8;
         let mut pushes = Vec::new();
         for push in arguments.iter().rev() {
@@ -43,26 +48,26 @@ impl Program {
     }
 
     /// A forward jump that is always taken; `land` sets its distance.
-    fn jump_always(&mut self) -> usize {
+    pub(super) fn jump_always(&mut self) -> usize {
         self.put(&[0xE9, 0, 0]);
         self.code.len() - 2
     }
 
     /// Leaves with exit code 1 if the flags say zero.
-    fn fail_if_zero(&mut self) {
+    pub(super) fn fail_if_zero(&mut self) {
         self.put(&[0x0F, 0x84]);
         self.fails.push(self.code.len());
         self.put(&[0; 2]);
     }
 
-    fn say(&mut self, buffer: u16) {
+    pub(super) fn say(&mut self, buffer: u16) {
         self.push_far(buffer);
         self.call(Target::Import(KERNEL, 115));
     }
 }
 
 #[derive(Clone, Copy)]
-enum Push {
+pub(super) enum Push {
     Word(u16),
     /// A far pointer to this place of the data segment.
     Text(u16),
@@ -185,11 +190,11 @@ pub fn damaged_resources() -> Vec<u8> {
     let damaged = p.resources.len();
     p.resources.push((STRING, 3, resources::strings()));
     p.resources.push((STRING, 2, resources::strings()));
-    p.resources.extend((100..360).map(|n| (MENU, n, resources::menu())));
+    p.resources.extend((100..1200).map(|n| (MENU, n, resources::menu())));
     let buffer = p.data.len() as u16;
     p.data.resize(p.data.len() + 16, 0);
     let (first, last) = (p.data.len() as u16, p.data.len() as u16 + 3);
-    p.data.extend_from_slice(b"#1\0#359\0");
+    p.data.extend_from_slice(b"#1\0#1199\0");
     p.api(176, &[Word(1), Word(17), Text(buffer), Word(16)]);
     p.expect(7);
     p.api(176, &[Word(1), Word(33), Text(buffer), Word(16)]);
@@ -223,21 +228,21 @@ pub fn code_write() -> Vec<u8> {
 }
 
 /// Jumps to the next message unless `[bp+12]` is this one; returns the place to `land`.
-fn is(p: &mut Program, message: u16) -> usize {
+pub(super) fn is(p: &mut Program, message: u16) -> usize {
     p.put(&[0x81, 0x7E, 12]); // cmp word [bp+12], message
     p.put(&message.to_le_bytes());
     p.jump(0x85) // jne
 }
 
 /// The same for the command id in `[bp+10]`.
-fn command(p: &mut Program, id: u16) -> usize {
+pub(super) fn command(p: &mut Program, id: u16) -> usize {
     p.put(&[0x81, 0x7E, 10]);
     p.put(&id.to_le_bytes());
     p.jump(0x85)
 }
 
 /// Returns `value` from a window or dialog procedure.
-fn answer(p: &mut Program, value: u16) {
+pub(super) fn answer(p: &mut Program, value: u16) {
     p.word(&[0xB8], value);
     p.put(&[0x31, 0xD2, 0x5E, 0x5D, 0xCA, 10, 0]); // xor dx, dx; pop si; pop bp; retf 10
 }
