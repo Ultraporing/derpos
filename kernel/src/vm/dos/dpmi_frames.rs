@@ -48,7 +48,7 @@ pub(super) enum Frame {
     /// A real mode callback runs: how it goes on is in the call structure the handler gives back.
     Callback,
     /// A hardware interrupt of real mode code is served by the protected mode handler; `eoi`: the host ends it.
-    Interrupt { interrupted: State, eoi: bool },
+    Interrupt { interrupted: State, eoi: Option<u8> },
     /// A software interrupt of real mode code that a protected mode handler serves.
     PassedUp { interrupted: State, vector: usize },
 }
@@ -375,7 +375,7 @@ impl<H: Host> Dos<H> {
     }
 
     /// Calls the program's handler for a hardware interrupt that came while real mode code runs.
-    pub(super) fn interrupt_enter(&mut self, target: (u16, u32), eoi: bool) -> bool {
+    pub(super) fn interrupt_enter(&mut self, target: (u16, u32), eoi: Option<u8>) -> bool {
         let interrupted = self.state();
         self.enter_handler(Frame::Interrupt { interrupted, eoi }, target, INTERRUPT_RET)
     }
@@ -390,8 +390,8 @@ impl<H: Host> Dos<H> {
         match self.dpmi.frames.pop() {
             Some(Frame::Interrupt { interrupted, eoi }) => {
                 self.set_state(&interrupted);
-                if eoi {
-                    self.pic_eoi();
+                if let Some(line) = eoi {
+                    self.pic_eoi(Some(line));
                 }
             }
             Some(Frame::PassedUp { interrupted, .. }) => {

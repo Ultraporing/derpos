@@ -7,9 +7,11 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
 
 ## How it works
 
-- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`, on Intel `vmcall`). A DPMI program that switches tasks in hardware is ended on Intel.
+- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`, on Intel `vmcall`).
   A software interrupt leaves the guest with VMMCALL, the host serves it from the guest's registers and returns; the
   stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
+- On Intel VT-x a program that switches tasks in hardware (a task gate, or a far `JMP` or `CALL` to a TSS) is ended
+  with a message; AMD-V carries the switch out.
 - Served: INT 10h (teletype and text, mode query; graphics modes other than 13h and the VESA ones end the program with a message), 11h, 12h, 13h
   (fails), 14h/17h (fail), 15h (a few), 16h (keyboard), 1Ah (ticks), 20h, 21h, 27h, 29h, 2Fh, 33h (no mouse driver).
   INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,
@@ -86,7 +88,9 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
   tablet's changes are turned into movement. The cursor is the program's to draw.
 - Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
   gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
-  PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
+  PIC end-of-interrupt (20h, specific or for the
+  highest line in service; a timer tick in service holds the next one back) and mask (21h) are taken. The BIOS stubs
+  of INT 8 and INT 9 end their interrupt themselves. An interrupt is delivered only if the program hooked the
   vector (an unhooked INT 8 would do nothing the host does not do already), and only when the guest's interrupt flag
   is set. `HLT` waits for the next interrupt the program asked for. The host looks at the guest only 100 times a
   second, so ticks that are due are delivered in bursts: right before an IRET of the handler (an SVM intercept, on VT-x an

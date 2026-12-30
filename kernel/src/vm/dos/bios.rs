@@ -1,15 +1,13 @@
 //! The BIOS: the interrupt table and stubs, the BIOS data area, and INT 10h (video), 11h, 12h, 13h, 15h, 16h (keyboard),
 //! 1Ah (time), 33h (mouse driver, see mouse.rs).
 
+use super::timer::{DEFAULT_8, DEFAULT_9, DEFAULT_IRET};
 use super::{BIOS, Dos, EXTENDED_KB, Host};
 use crate::vm::Reg;
 
 /// Vectors with a service; every other one points at a plain `iret`.
 const SERVED: [u8; 18] =
     [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x1A, 0x1C, 0x20, 0x21, 0x23, 0x24, 0x27, 0x29, 0x2F, 0x33];
-const IRET_AT: u16 = 0x800;
-/// INT 8 until a program hooks it: calls INT 1Ch (the user timer tick), ends the interrupt, then returns.
-const TIMER_AT: u16 = 0x820;
 const TICKS: usize = 0x46C;
 
 impl<H: Host> Dos<H> {
@@ -21,19 +19,23 @@ impl<H: Host> Dos<H> {
         for vector in 0..256usize {
             ram[base + vector * 4..base + vector * 4 + 4].copy_from_slice(&stub);
         }
-        ram[base + IRET_AT as usize] = 0xCF;
+        ram[base + DEFAULT_IRET as usize] = 0xCF;
         // the XMS entry: a short jump over a signature, then the call and a far return
         let entry = base + super::xms::ENTRY as usize;
         ram[entry..entry + 5].copy_from_slice(&[0xEB, 0x03, 0x90, 0x90, 0x90]);
         ram[entry + 5..entry + 9].copy_from_slice(&far);
-        // int 1Ch; push ax; mov al,60h; out 20h,al; pop ax; iret
+        // INT 8 until a program hooks it: int 1Ch (the user timer tick); push ax; mov al,60h; out 20h,al; pop ax; iret
         let tick = [0xCD, 0x1C, 0x50, 0xB0, 0x60, 0xE6, 0x20, 0x58, 0xCF];
-        ram[base + TIMER_AT as usize..base + TIMER_AT as usize + tick.len()].copy_from_slice(&tick);
+        ram[base + DEFAULT_8 as usize..base + DEFAULT_8 as usize + tick.len()].copy_from_slice(&tick);
+        // INT 9 likewise ends its interrupt, for a program's handler that chains to it
+        let key = [0x50, 0xB0, 0x61, 0xE6, 0x20, 0x58, 0xCF];
+        ram[base + DEFAULT_9 as usize..base + DEFAULT_9 as usize + key.len()].copy_from_slice(&key);
         for vector in 0..256usize {
             let offset = match vector {
-                8 => TIMER_AT,
+                8 => DEFAULT_8,
+                9 => DEFAULT_9,
                 _ if SERVED.contains(&(vector as u8)) => vector as u16 * 4,
-                _ => IRET_AT,
+                _ => DEFAULT_IRET,
             };
             ram[vector * 4..vector * 4 + 2].copy_from_slice(&offset.to_le_bytes());
             ram[vector * 4 + 2..vector * 4 + 4].copy_from_slice(&BIOS.to_le_bytes());

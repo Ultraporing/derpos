@@ -54,11 +54,11 @@ pub enum Reason {
     Undefined,
     /// Triple fault.
     Shutdown,
-    /// Anything else, by the vendor's exit code.
     /// A hardware task switch, which the processor leaves to the host (VT-x).
     TaskSwitch,
     /// #MC while the guest ran: the host's hardware failed (`run_raw` stops the host).
     MachineCheck,
+    /// Anything else, by the vendor's exit code.
     Other(u64),
 }
 

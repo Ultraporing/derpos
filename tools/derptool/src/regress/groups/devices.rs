@@ -40,6 +40,7 @@ pub const DOS: Group = Group {
         "DOS: expanded memory pages are mapped into the window and keep their contents",
         "DOS: text written straight to the screen memory is shown and kept as text",
         "DOS: a timer faster than the host tick (140 Hz) is delivered in full",
+        "DOS: a program that halts without a hooked interrupt is ended",
     ],
     run: g_dos,
 };

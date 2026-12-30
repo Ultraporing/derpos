@@ -28,6 +28,8 @@ pub fn g_dos(r: &mut R) {
     let (t28, t29) = (r.work.join("t28.com"), r.work.join("t29.com"));
     let _ = fs::write(&t28, T28);
     let _ = fs::write(&t29, T29);
+    let hlt = r.work.join("HLT.COM");
+    let _ = fs::write(&hlt, HLT);
     let (t1, t2, hello) = (r.work.join("t1.com"), r.work.join("t2.com"), r.work.join("hello.txt"));
     let _ = fs::write(&t1, T1);
     let _ = fs::write(&t2, T2);
@@ -102,6 +104,7 @@ pub fn g_dos(r: &mut R) {
             format!("HELLO.TXT={}", hello.display()),
             format!("T28.COM={}", t28.display()),
             format!("T29.COM={}", t29.display()),
+            format!("HLT.COM={}", hlt.display()),
             format!("H.EXE={}", exe1.display()),
             format!("W16.EXE={}", ne.display()),
         ],
@@ -160,7 +163,8 @@ pub fn g_dos(r: &mut R) {
             "dos -p T25.COM",
             "dos T26.COM",
             "dos T28.COM",
-            "dos T29.COM"
+            "dos T29.COM",
+            "dos HLT.COM"
         ],
     );
     // without AMD-V or VT-x (the host's QEMU does not offer it) there is nothing to run
@@ -222,6 +226,10 @@ pub fn g_dos(r: &mut R) {
         o[35].contains("exit code 16"),
     );
     r.check("DOS: a read behind the end of a file reads nothing", skip || o[36].contains("exit code 33"));
+    r.check(
+        "DOS: a program that halts without a hooked interrupt is ended",
+        skip || o[38].contains("nothing will wake it"),
+    );
     r.check(
         "DOS: the guest cannot drop the host's cache (INVD)",
         skip || (o[37].contains("the guest stopped") && !o[37].contains("exit code 5")),
