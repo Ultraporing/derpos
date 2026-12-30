@@ -83,8 +83,7 @@ impl Process {
         if !self.accessible(control, length, false) {
             return Err(EFAULT);
         }
-        // SAFETY: checked above to be readable
-        let raw = unsafe { core::slice::from_raw_parts(control as *const u8, length as usize) }.to_vec();
+        let raw: Vec<u8> = usercopy::vec(control, length as usize);
         let (long, header) = (self.long(), self.long() + 8);
         let (mut at, mut files) = (0, Vec::new());
         while at + header <= raw.len() {

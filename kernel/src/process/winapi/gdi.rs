@@ -111,10 +111,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let old =
                 crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.at, (a[1] as i32, a[2] as i32)));
             if let (Some(old), true) = (old, p.accessible(a[3], 8, true)) {
-                unsafe {
-                    (a[3] as *mut i32).write_unaligned(old.0);
-                    (a[3] as *mut i32).add(1).write_unaligned(old.1);
-                }
+                usercopy::write(a[3], [old.0, old.1]);
             }
             Done::Return(1)
         }
@@ -165,10 +162,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetTextExtentPoint32W" => {
             let Some(text) = p.text_of(a[1], a[2] as i32, true) else { return none };
             if p.accessible(a[3], 8, true) {
-                unsafe {
-                    (a[3] as *mut i32).write_unaligned(crate::gui::native::columns(text.chars()) * 8);
-                    (a[3] as *mut i32).add(1).write_unaligned(16);
-                }
+                usercopy::write(a[3], [crate::gui::native::columns(text.chars()) * 8, 16]);
             }
             Done::Return(1)
         }

@@ -152,7 +152,7 @@ impl Process {
         for i in 0..limit as u32 {
             let address = self.segment_address(at.segment, at.offset as u32 + i, 1, false)?;
             // SAFETY: a byte of the program's readable memory, checked
-            match unsafe { *(address as *const u8) } {
+            match usercopy::read::<u8>(address) {
                 b if b == end => return Some(text),
                 b => text.push(b),
             }
@@ -170,7 +170,7 @@ impl Process {
         }
         let address = self.segment_address(at.segment, at.offset as u32, data.len(), true)?;
         // SAFETY: the range is the program's writable memory (checked), `data` is the kernel's own
-        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) };
+        usercopy::write_slice(address, data);
         Some(())
     }
 }

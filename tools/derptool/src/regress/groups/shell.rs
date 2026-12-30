@@ -33,6 +33,7 @@ pub const SHELL: Group = Group {
         "checksum, compression and TLS crypto selftest",
         "the physical memory map is there and supervisor only",
         "the kernel image, heap and stacks are in the upper half",
+        "SMAP and SMEP are on",
     ],
     run: g_shell,
 };

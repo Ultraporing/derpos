@@ -297,10 +297,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             let n = units.len().min(room - 1);
-            unsafe {
-                core::ptr::copy_nonoverlapping(units.as_ptr(), a[1] as *mut u16, n);
-                (a[1] as *mut u16).add(n).write_unaligned(0);
-            }
+            usercopy::write_slice(a[1], &units[..n]);
+            usercopy::write(a[1] + n as u64 * 2, 0u16);
             Done::Return(n as u64)
         }
         "SetWindowTextW" if control_of(p, a[0]).is_some() => {

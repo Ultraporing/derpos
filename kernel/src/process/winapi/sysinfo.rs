@@ -50,11 +50,8 @@ impl Process {
         if address == 0 || capacity < needed || !self.accessible(address, needed, true) {
             return needed;
         }
-        // SAFETY: the range was checked, `text` lies in kernel memory
-        unsafe {
-            core::ptr::copy_nonoverlapping(text.as_ptr(), address as *mut u8, text.len());
-            ((address + text.len() as u64) as *mut u8).write(0);
-        }
+        usercopy::write_slice(address, text.as_bytes());
+        usercopy::write(address + text.len() as u64, 0u8);
         needed - 1
     }
 
@@ -106,13 +103,10 @@ impl Process {
             return length + 1;
         }
         for (i, b) in text.bytes().chain(core::iter::once(0)).enumerate() {
-            // SAFETY: the range was checked
-            unsafe {
-                if wide {
-                    (buffer as *mut u16).add(i).write_unaligned(u16::from(b));
-                } else {
-                    (buffer as *mut u8).add(i).write(b);
-                }
+            if wide {
+                usercopy::write(buffer + i as u64 * 2, u16::from(b));
+            } else {
+                usercopy::write(buffer + i as u64, b);
             }
         }
         length
@@ -298,8 +292,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if at == 0 || !p.accessible(at, from.len() as u64, true) {
                 return fail(p, INVALID_PARAMETER);
             }
-            // SAFETY: the range was checked, `from` lies in kernel memory
-            unsafe { core::ptr::copy_nonoverlapping(from.as_ptr(), at as *mut u8, from.len()) }
+            usercopy::write_slice(at, &from);
             Done::Return(a[0])
         }
         // GetSystemPowerStatus: on mains power, no battery
@@ -313,8 +306,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             status[2] = 255; // BatteryLifePercent: unknown
             status[4..8].copy_from_slice(&u32::MAX.to_le_bytes()); // BatteryLifeTime: unknown
             status[8..12].copy_from_slice(&u32::MAX.to_le_bytes()); // BatteryFullLifeTime: unknown
-            // SAFETY: just checked
-            unsafe { core::ptr::copy_nonoverlapping(status.as_ptr(), a[0] as *mut u8, 12) }
+            usercopy::write_slice(a[0], &status[..12]);
             yes
         }
         // GetSystemTimeAdjustment(&adjustment, &increment, &disabled): the clock runs at 15.625 ms steps, unadjusted

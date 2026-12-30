@@ -27,7 +27,7 @@ const HANDLES: &[&str] = &[
 
 fn read32(p: &mut Process, address: u64) -> Option<u32> {
     // SAFETY: four readable bytes of the program, checked
-    p.accessible(BASE + address, 4, false).then(|| unsafe { ((BASE + address) as *const u32).read_unaligned() })
+    p.accessible(BASE + address, 4, false).then(|| usercopy::read(BASE + address))
 }
 
 /// Runs the function of stub `number` with the program's stack at `esp`: Ok is its result, Err ends the program.

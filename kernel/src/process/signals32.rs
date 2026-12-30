@@ -132,8 +132,7 @@ impl Process {
             if !self.accessible(at, size, false) {
                 return false;
             }
-            // SAFETY: the range was checked; the buffer has that length
-            unsafe { core::ptr::copy_nonoverlapping(at as *const u8, vectors.bytes_mut().as_mut_ptr(), size as usize) }
+            usercopy::read_slice(at, &mut vectors.bytes_mut()[..size as usize]);
             vectors.sanitize();
             vectors.restore();
         }

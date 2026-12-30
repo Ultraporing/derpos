@@ -2,6 +2,7 @@
 //! from the program: the output is at most 1024 bytes with its NUL, as on Windows, and every read is checked.
 
 use super::api::{Call, Far, Function, function};
+use crate::usercopy;
 use alloc::vec::Vec;
 
 pub(super) const API: &[Function] =
@@ -135,7 +136,7 @@ fn string(call: &mut Call, from: Far, most: usize) -> Option<Vec<u8>> {
     for i in 0..most as u32 {
         let address = call.process.segment_address(from.segment, from.offset as u32 + i, 1, false)?;
         // SAFETY: a byte of the program's readable memory, checked
-        match unsafe { *(address as *const u8) } {
+        match usercopy::read::<u8>(address) {
             0 => break,
             byte => text.push(byte),
         }

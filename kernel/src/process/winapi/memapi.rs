@@ -220,8 +220,7 @@ impl Process {
         info[32..36].copy_from_slice(&state.to_le_bytes());
         info[36..40].copy_from_slice(&protect.to_le_bytes());
         info[40..44].copy_from_slice(&kind.to_le_bytes());
-        // SAFETY: just checked
-        unsafe { core::ptr::copy_nonoverlapping(info.as_ptr(), out as *mut u8, 48) }
+        usercopy::write_slice(out, &info[..48]);
         Done::Return(48)
     }
 

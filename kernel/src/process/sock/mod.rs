@@ -173,8 +173,7 @@ impl Process {
         if !self.accessible(address, length, false) {
             return Err(EFAULT);
         }
-        // SAFETY: checked above to be readable
-        Ok(unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec())
+        Ok(usercopy::vec(address, length as usize))
     }
 
     /// Writes an address and its length, as far as the program's room goes (`length` holds it).

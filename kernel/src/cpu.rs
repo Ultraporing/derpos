@@ -1,5 +1,6 @@
 //! Port I/O, GDT/TSS, IDT, local APIC timer.
 
+use crate::usercopy;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -108,6 +109,8 @@ impl Frame {
 }
 
 const YIELD_VECTOR: u32 = 0x81;
+/// EFLAGS.AC: with SMAP, set while `usercopy` is at work.
+const ALIGNMENT_CHECK: u64 = 1 << 18;
 const WAKE_VECTOR: u32 = 0x82; // IPI: look for runnable threads
 
 impl Frame {
@@ -184,6 +187,8 @@ fn compat_code(cs: u64) -> bool {
 }
 
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
+    // the CPU left EFLAGS.AC as the interrupted code had it, and a program sets it as it likes
+    usercopy::shut();
     let next = handle(pointer);
     // A program chooses where its threads, handlers and callbacks start. `iretq` to an address that is none would
     // fault in the kernel: such a program faults in its own mode instead.
@@ -220,8 +225,10 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
         let ended = crate::process::syscall(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
     }
-    // the kernel wrote to a page a program had made read only after the pointer was checked (another thread did it)
-    if vector == 14 && !from_user && frame.error & 7 == 3 {
+    // the kernel wrote to a page a program had made read only after the pointer was checked (another thread did it).
+    // With SMAP only a write through `usercopy` (AC set): any other is a missed access and must not be let through.
+    let through_door = !usercopy::smap() || frame.rflags & ALIGNMENT_CHECK != 0;
+    if vector == 14 && !from_user && frame.error & 7 == 3 && through_door {
         let address: u64;
         unsafe { asm!("mov {}, cr2", out(reg) address) }
         if crate::process::write_to_restricted(address) {
@@ -261,6 +268,9 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
             if vector == 3 { crate::console::BLUE } else { crate::console::RED },
         );
         crate::println!("\nCPU exception {vector}, error {:x}, RIP {:016x}, CR2 {cr2:016x}", frame.error, frame.rip);
+        if vector == 14 && !through_door && crate::process::user_range(cr2, 1) {
+            crate::println!("SMAP: the kernel touched a program's memory outside usercopy");
+        }
         if vector != 3 {
             crate::println!("System halted.");
             halt_forever();
@@ -439,6 +449,7 @@ fn timer_start() {
 pub fn init_ap(cpu: usize) {
     entry::load_ap_tables(cpu);
     harden();
+    guard_user_memory();
     if xsave_size() != 0 {
         enable_xsave(xsave_mask());
     }
@@ -495,16 +506,30 @@ fn harden() {
     }
 }
 
-/// What `harden` achieved on the calling CPU: (CR0.WP, EFER.NXE, SMEP, UMIP, SMAP offered by the CPU).
-pub fn hardening() -> (bool, bool, bool, bool, bool) {
+/// SMAP, on the calling CPU, where it has it: from here the kernel reaches a program's memory only through
+/// `usercopy`. Only with the kernel's own page tables, which mark nothing of the kernel as the user's.
+pub fn guard_user_memory() {
     use core::arch::x86_64::{__cpuid, __cpuid_count};
+    if __cpuid(0).eax < 7 || __cpuid_count(7, 0).ebx >> 20 & 1 == 0 {
+        return;
+    }
+    usercopy::use_smap();
+    unsafe {
+        let cr4: u64;
+        asm!("mov {}, cr4", out(reg) cr4);
+        asm!("mov cr4, {}", in(reg) cr4 | 1 << 21);
+    }
+    usercopy::shut();
+}
+
+/// What `harden` and `guard_user_memory` achieved on the calling CPU: (CR0.WP, EFER.NXE, SMEP, UMIP, SMAP).
+pub fn hardening() -> (bool, bool, bool, bool, bool) {
     let (cr0, cr4): (u64, u64);
     unsafe {
         asm!("mov {}, cr0", out(reg) cr0);
         asm!("mov {}, cr4", out(reg) cr4);
     }
-    let smap = __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx >> 20 & 1 != 0;
-    (cr0 >> 16 & 1 != 0, efer() >> 11 & 1 != 0, cr4 >> 20 & 1 != 0, cr4 >> 11 & 1 != 0, smap)
+    (cr0 >> 16 & 1 != 0, efer() >> 11 & 1 != 0, cr4 >> 20 & 1 != 0, cr4 >> 11 & 1 != 0, cr4 >> 21 & 1 != 0)
 }
 
 /// XSAVE on the boot CPU; the others follow in `init_ap`.

@@ -138,7 +138,7 @@ impl Process {
                 return None;
             }
             for i in 0..count as u64 {
-                units.push(unsafe { ((address + i * 2) as *const u16).read_unaligned() });
+                units.push(usercopy::read::<u16>(address + i * 2));
             }
             return Some(units);
         }
@@ -146,7 +146,7 @@ impl Process {
             if !self.accessible(address + i * 2, 2, false) {
                 return None;
             }
-            units.push(unsafe { ((address + i * 2) as *const u16).read_unaligned() });
+            units.push(usercopy::read::<u16>(address + i * 2));
             if units.last() == Some(&0) {
                 return Some(units);
             }
@@ -165,7 +165,7 @@ impl Process {
             return Done::Return(0);
         }
         for (i, u) in units.iter().enumerate() {
-            unsafe { (address as *mut u16).add(i).write_unaligned(*u) }
+            usercopy::write(address + i as u64 * 2, *u);
         }
         Done::Return(units.len() as u64)
     }
@@ -208,7 +208,7 @@ impl Process {
                 return Done::Return(0);
             }
             if capacity != 0 {
-                unsafe { core::ptr::copy_nonoverlapping(key.as_ptr(), to as *mut u8, key.len()) }
+                usercopy::write_slice(to, &key);
             }
             return Done::Return(key.len() as u64);
         }
@@ -250,10 +250,8 @@ impl Process {
             self.set_error(122);
             return Done::Return(0);
         }
-        unsafe {
-            core::ptr::copy_nonoverlapping(text.as_ptr(), data as *mut u8, text.len());
-            *(data as *mut u8).add(text.len()) = 0;
-        }
+        usercopy::write_slice(data, text.as_bytes());
+        usercopy::write(data + text.len() as u64, 0u8);
         Done::Return(needed)
     }
 }
@@ -285,7 +283,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Some(units) if p.accessible(a[3], units.len() as u64 * 2, true) => {
                 for (i, &u) in units.iter().enumerate() {
                     let kind = if a[0] == 1 { character_type(u) } else { 0 };
-                    unsafe { (a[3] as *mut u16).add(i).write_unaligned(kind) }
+                    usercopy::write(a[3] + i as u64 * 2, kind);
                 }
                 Done::Return(1)
             }

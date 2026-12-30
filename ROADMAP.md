@@ -39,7 +39,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 
 ## Next
 1. More system calls (files, memory), kernel moved to the high half (#15; image, heap and stacks are there; open:
-   drop the identity map, which firmware calls and Linux driver modules still use) so that ordinary
+   drop the identity map, which firmware calls and Linux driver modules still use; SMAP is on, #234) so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser with places sidebar and mounting, text editor, start menu, power menu, clock);
    open: .ds scripts in the explorer, built-in commands still one at a time for all terminals (programs run per terminal, side by side)

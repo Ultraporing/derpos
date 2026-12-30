@@ -133,8 +133,7 @@ impl Process {
             if !self.accessible(address + done, n, false) {
                 return false;
             }
-            // SAFETY: just checked
-            let bytes = unsafe { core::slice::from_raw_parts((address + done) as *const u8, n as usize) };
+            let bytes: Vec<u8> = usercopy::vec(address + done, n as usize);
             let at = (offset + done) as usize;
             for file in self.files.iter_mut().flatten().filter(|f| f.path == path && !f.dir && f.ranged.is_none()) {
                 if file.writing && file.data.len() < at + bytes.len() {
@@ -298,8 +297,7 @@ impl Process {
             let Some(block) = self.map_block(pages, 3, None) else {
                 return self.mapping_fail(8);
             };
-            // SAFETY: both blocks are mapped and the view lies inside the mapping
-            unsafe { core::ptr::copy_nonoverlapping((base + offset) as *const u8, block as *mut u8, length as usize) }
+            usercopy::copy(base + offset, block, length as usize);
             (view.address, view.copy) = (block, Some((block, pages)));
             if reading {
                 (0..pages).for_each(|page| self.make_read_only(block + page * PAGE));

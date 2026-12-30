@@ -39,7 +39,7 @@ impl Process {
         if address % 4 != 0 || !self.accessible(address, 4, false) {
             return EFAULT;
         }
-        if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+        if usercopy::UserU32::at(address).load(Ordering::Relaxed) != expected as u32 {
             return EAGAIN;
         }
         let mut deadline = None;
@@ -47,7 +47,7 @@ impl Process {
             if !self.accessible(timeout, 16, false) {
                 return EFAULT;
             }
-            let [seconds, nanoseconds] = unsafe { (timeout as *const [u64; 2]).read_unaligned() };
+            let [seconds, nanoseconds] = usercopy::read::<[u64; 2]>(timeout);
             deadline = Some(futex_deadline(seconds, nanoseconds, absolute, realtime));
         }
         self.futex_wait_until(address, expected, deadline)
@@ -64,7 +64,7 @@ impl Process {
             // the value is compared and the waiter entered under the lock `futex_wake` takes: a thread that changes
             // the word and wakes in between would otherwise find no waiter, and this one would wait for good (#73)
             let mut waiters = FUTEX.lock();
-            if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+            if usercopy::UserU32::at(address).load(Ordering::Relaxed) != expected as u32 {
                 return EAGAIN;
             }
             waiters.push(Waiter { process: self.id, address, ticket, woken: false });
@@ -119,7 +119,7 @@ impl Process {
         // a thread that waits for this one (pthread_join) listens here
         let address = task::clear_tid();
         if address != 0 && self.accessible(address, 4, true) {
-            unsafe { (address as *mut u32).write_volatile(0) }
+            usercopy::write(address, 0u32);
             self.futex_wake(address, u64::MAX);
         }
     }
@@ -157,7 +157,7 @@ impl Process {
         self.own.threads.lock().push(handle);
         for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
             if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {
-                unsafe { (address as *mut u32).write_volatile(tid) }
+                usercopy::write(address, tid);
             }
         }
         tid as i64

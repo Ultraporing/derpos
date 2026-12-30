@@ -126,7 +126,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         271 => process.poll(a, b, c, true, d, e),
         23 => process.select(a, [b, c, d], e, true, 0),
         270 if f == 0 || process.accessible(f, 16, false) => {
-            let mask = if f == 0 { 0 } else { unsafe { (f as *const u64).read_unaligned() } };
+            let mask = if f == 0 { 0 } else { usercopy::read(f) };
             process.select(a, [b, c, d], e, false, mask)
         }
         270 => EFAULT,
@@ -166,7 +166,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             for (i, text) in ["Linux", "derpos", "5.10.0-derpos", "DerpOS", "x86_64", "(none)"].iter().enumerate() {
                 fields[i * 65..i * 65 + text.len()].copy_from_slice(text.as_bytes());
             }
-            unsafe { core::ptr::copy_nonoverlapping(fields.as_ptr(), a as *mut u8, 390) }
+            usercopy::write_slice(a, &fields[..390]);
             0
         }
         // sysinfo: uptime, memory (in bytes, mem_unit 1)
@@ -178,14 +178,14 @@ pub fn syscall(frame: &mut Frame) -> bool {
             out[5] = free as u64;
             out[10] = 1; // procs
             out[13] = 1; // mem_unit, at byte 104
-            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr() as *const u8, a as *mut u8, 112) }
+            usercopy::write_slice(a, &out[..14]);
             0
         }
         // getcwd: files are all found from the shell's directory, shown as "/"
         79 => process.getcwd(a, b),
         // gettimeofday and clock_gettime
         96 if process.accessible(a, 16, true) => {
-            unsafe { (a as *mut [u64; 2]).write_unaligned([crate::clock::unix_time(), 0]) }
+            usercopy::write(a, [crate::clock::unix_time(), 0]);
             0
         }
         228 if process.accessible(b, 16, true) && a <= 7 => {
@@ -195,7 +195,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             } else {
                 (ticks / cpu::TIMER_HZ, ticks % cpu::TIMER_HZ * (1_000_000_000 / cpu::TIMER_HZ))
             };
-            unsafe { (b as *mut [u64; 2]).write_unaligned([seconds, nanoseconds]) }
+            usercopy::write(b, [seconds, nanoseconds]);
             0
         }
         // getrandom: not for cryptography
@@ -204,7 +204,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             while done < b {
                 let chunk = random_bytes::<64>();
                 let n = (b - done).min(64) as usize;
-                unsafe { core::ptr::copy_nonoverlapping(chunk.as_ptr(), (a + done) as *mut u8, n) }
+                usercopy::write_slice(a + done, &chunk[..n]);
                 done += n as u64;
             }
             b as i64
@@ -244,7 +244,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         35 | 230 if number == 35 || b == 0 => {
             let at = if number == 35 { a } else { c };
             if process.accessible(at, 16, false) {
-                let [seconds, nanoseconds] = unsafe { (at as *const [u64; 2]).read_unaligned() };
+                let [seconds, nanoseconds] = usercopy::read::<[u64; 2]>(at);
                 let ticks =
                     seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
                 let until = cpu::ticks() + ticks;
@@ -275,7 +275,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // the CPUs the program may run on: all of them
         204 if b >= 8 && process.accessible(c, 8, true) => {
             let cpus = task::cpus().len().clamp(1, 64) as u32;
-            unsafe { (c as *mut u64).write_unaligned(if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 }) }
+            usercopy::write(c, if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 });
             8
         }
         // arch_prctl(ARCH_SET_FS): thread local storage
