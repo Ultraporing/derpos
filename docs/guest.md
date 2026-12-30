@@ -115,8 +115,9 @@ vector with a copy of the image that ends at 4 GiB; its console is the serial on
 nothing to boot, opens the UEFI shell, which runs a `startup.nsh`. Systems without virtio drivers can use these disks. At least 128 MiB; `-f` goes with `-m`, `-t`, `-d`, `-n`, `-g` and `-G`.
 
 - There is no flash: the firmware keeps its variables (boot entries) in memory, and they are gone when the guest ends.
-- A reboot resets the processors and devices and keeps the memory, the firmware region and what was written to the
-  disks, so variables survive it and an installer can go on. The time limit and Ctrl+] hold across reboots.
+- A reboot resets the processors and devices, loads the firmware image again and keeps the memory and what was written
+  to the disks, so variables survive it and an installer can go on. Input not yet taken is dropped. The time limit and
+  Ctrl+] hold across reboots.
 - With `-g` the machine has QEMU's `ramfb` (a `fw_cfg` file, `etc/ramfb`): OVMF's driver reserves guest memory for the
   picture, offers it as the graphics output (GOP) and names its place and size. DerpOS shows it only if it is a 32 bit
   picture of 320x200 to 1920x1200 that lies wholly in the guest's memory; the window takes its size. The firmware picks

@@ -1,6 +1,6 @@
 //! A firmware guest that reboots gets its machine back as at power on: the processors at the reset vector, the devices
-//! reset. What a real machine keeps over a warm reset stays: the RAM (where OVMF holds its variables), the firmware
-//! region and what was written to the disks. A kernel that was started directly has no firmware to start again, so its
+//! reset. What a real machine keeps over a warm reset stays: the RAM (where OVMF holds its variables) and what was
+//! written to the disks; the firmware region is the image again. A kernel that was started directly has no firmware to start again, so its
 //! reboot ends the guest.
 
 use super::vcpu::Vcpu;
@@ -24,6 +24,7 @@ impl Guest {
     /// Resets the machine; no processor of it may be running.
     pub(super) fn reboot(&mut self) -> Result<(), &'static str> {
         let shared = self.boot.shared.clone();
+        shared.ram.restore_rom();
         shared.bus.reset();
         {
             let mut pci = shared.pci.lock();

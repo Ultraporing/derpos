@@ -160,7 +160,8 @@ pub(super) fn run(r: &mut R) {
         extra,
         steps![
             "mount d0p1",
-            line("guest -m 512 -p 4 -t 500 -f OVMF.FD -d d1p1"),
+            // two boots of firmware and Linux
+            line("guest -m 512 -p 4 -t 1100 -f OVMF.FD -d d1p1"),
             Step::A("~ # ", 400.0),
             line("busybox mount -t proc p /proc; echo count-$(busybox nproc); busybox reboot -f"),
             Step::A("SECOND-BOOT", 200.0),

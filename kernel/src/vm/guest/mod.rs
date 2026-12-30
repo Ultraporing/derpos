@@ -78,6 +78,8 @@ pub trait Console {
     fn report(&mut self) -> Option<Report> {
         None
     }
+    /// The machine is about to start again: what waits for the old one is dropped.
+    fn rebooted(&mut self) {}
     /// The picture of the guest, `frame.bytes()` long, handed over now and then.
     fn picture(&mut self, _bytes: &[u8], _frame: Frame) {}
 }
@@ -374,6 +376,7 @@ impl Guest {
                 return end;
             }
             // the time limit and Ctrl+] hold across reboots: the processor looks before it enters the guest
+            outside.console.rebooted();
             outside.console.output(b"\nguest: the guest rebooted\n");
             if let Err(e) = self.reboot() {
                 return e.into();

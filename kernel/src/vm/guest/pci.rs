@@ -108,18 +108,20 @@ impl Bus {
     /// Every device as at power on; the disks keep what was written to them.
     pub fn reset(&mut self) {
         self.address = 0;
-        let mut disks = 0;
-        for (i, slot) in self.slots.iter_mut().enumerate() {
+        // as `new` numbers them: the AHCI controller has no ports and takes none of the numbers
+        let (mut disks, mut ported) = (0, 0);
+        for slot in &mut self.slots {
             (slot.memory, slot.raised) = (0, false);
             match &mut slot.device {
                 Device::Disk(disk) => {
                     disk.write(virtio::STATUS, 0);
-                    (slot.command, slot.ports, slot.line) = (1, PORTS + i as u16 * SPAN, LINES[disks]);
-                    disks += 1;
+                    (slot.command, slot.ports, slot.line) = (1, PORTS + ported * SPAN, LINES[disks]);
+                    (disks, ported) = (disks + 1, ported + 1);
                 }
                 Device::Net(nic) => {
                     nic.write(virtio::STATUS, 0);
-                    (slot.command, slot.ports, slot.line) = (1, PORTS + i as u16 * SPAN, NET_LINE);
+                    (slot.command, slot.ports, slot.line) = (1, PORTS + ported * SPAN, NET_LINE);
+                    ported += 1;
                 }
                 Device::Sata(sata) => {
                     sata.reset();
