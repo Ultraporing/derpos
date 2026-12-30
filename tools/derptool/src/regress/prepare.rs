@@ -117,6 +117,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("Z32WAIT.DLL", crate::pe32::waiting()),
         ("Z32FLG.EXE", crate::pe32::flags()),
         ("Z32WIN.EXE", crate::pe32::window()),
+        ("Z32DLG.EXE", crate::pe32::dialogs()),
     ]
     .into_iter()
     .map(|(name, bytes)| {

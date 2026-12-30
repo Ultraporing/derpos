@@ -45,7 +45,9 @@ unsafe extern "system" {
     fn ShowWindow(window: isize, show: i32) -> i32;
     fn AdjustWindowRect(rect: *mut [i32; 4], style: u32, menu: i32) -> i32;
     fn DefWindowProcW(window: isize, message: u32, wparam: usize, lparam: isize) -> isize;
+    #[cfg_attr(target_arch = "x86", link_name = "GetWindowLongW")]
     fn GetWindowLongPtrW(window: isize, index: i32) -> isize;
+    #[cfg_attr(target_arch = "x86", link_name = "SetWindowLongW")]
     fn SetWindowLongPtrW(window: isize, index: i32, value: isize) -> isize;
     fn GetDlgItem(window: isize, id: i32) -> isize;
     fn EnableWindow(window: isize, enable: i32) -> i32;
@@ -57,11 +59,11 @@ unsafe extern "system" {
     fn GetWindowTextW(window: isize, text: *mut u16, max: i32) -> i32;
 }
 
-// the window's extra bytes (the kernel keeps five slots)
+// the window's extra bytes (the kernel keeps five slots), one after the other as wide as a pointer
 const DWLP_MSGRESULT: i32 = 0;
-const DWLP_DLGPROC: i32 = 8;
-const ENDED: i32 = 24;
-const RESULT: i32 = 32;
+const DWLP_DLGPROC: i32 = size_of::<usize>() as i32;
+const ENDED: i32 = 3 * DWLP_DLGPROC;
+const RESULT: i32 = 4 * DWLP_DLGPROC;
 
 const DS_SETFONT: u32 = 0x40;
 const WS_CHILD: u32 = 0x4000_0000;

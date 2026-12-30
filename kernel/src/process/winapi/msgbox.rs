@@ -16,8 +16,9 @@ const BUTTON: (i32, i32) = (80, 26);
 const BACKGROUND: u32 = 0xF0F0F0;
 /// Width the icon takes beside the text.
 const ICON: i32 = 44;
-/// `DerpBoxOpen` gives the answer at once with this bit, instead of a window.
-const UNASKED: u64 = 1 << 32;
+/// `DerpBoxOpen` gives the answer at once with this bit, instead of a window; no window handle has it, and it fits the
+/// register of a 32 bit program.
+const UNASKED: u64 = 1 << 31;
 const WS_TABSTOP: u32 = 0x1_0000;
 const WS_GROUP: u32 = 0x2_0000;
 const VK_RETURN: u64 = 0x0D;
