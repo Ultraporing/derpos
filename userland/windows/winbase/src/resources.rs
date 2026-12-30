@@ -148,18 +148,62 @@ unsafe fn level(menu: isize, mut at: *const u8, depth: u32) -> Option<*const u8>
     None
 }
 
-/// A menu from a template in memory (the standard kind; `MENUEX` templates are not read).
+/// Appends the items of one level of a `MENUEX` template; answers where the level ends. An item is type, state, id,
+/// flags and text, padded to four bytes from the start of the template; a submenu has a help id before its items.
+///
+/// # Safety
+/// `base + at` points into a menu template that marks the last item of each level.
+unsafe fn extended_level(menu: isize, base: *const u8, mut at: usize, depth: u32) -> Option<usize> {
+    const POPUP: u16 = 0x01;
+    const END: u16 = 0x80;
+    // MFS_GRAYED (two bits, MF_GRAYED here) and MFS_CHECKED
+    const GRAYED: u32 = 0x3;
+    const CHECKED: u32 = 0x8;
+    for _ in 0..64 {
+        let [kind, state, id]: [u32; 3] = unsafe { read(base.add(at)) };
+        let flags: u16 = unsafe { read(base.add(at + 12)) };
+        let text = unsafe { base.add(at + 14) }.cast::<u16>();
+        let mut length = 0;
+        while length < 256 && unsafe { read::<u16>(text.add(length).cast()) } != 0 {
+            length += 1;
+        }
+        at = (at + 14 + length * 2 + 2 + 3) & !3;
+        let mut made = (kind & MF_SEPARATOR) | (state & CHECKED) | u32::from(state & GRAYED != 0);
+        if flags & POPUP != 0 {
+            if depth >= 8 {
+                return None;
+            }
+            let popup = unsafe { CreatePopupMenu() };
+            at = unsafe { extended_level(popup, base, at + 4, depth + 1)? };
+            made |= u32::from(MF_POPUP);
+            unsafe { AppendMenuW(menu, made, popup as usize, text) };
+        } else {
+            unsafe { AppendMenuW(menu, made, id as usize, text) };
+        }
+        if flags & END != 0 {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// A menu from a template in memory, of the standard kind (version 0) or `MENUEX` (version 1).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn LoadMenuIndirectW(template: *const u8) -> isize {
-    if template.is_null() || unsafe { read::<u16>(template) } != 0 {
+    if template.is_null() {
+        return 0;
+    }
+    let version = unsafe { read::<u16>(template) };
+    if version > 1 {
         return 0;
     }
     let menu = unsafe { CreateMenu() };
     let skip = unsafe { read::<u16>(template.add(2)) } as usize;
-    match unsafe { level(menu, template.add(4 + skip), 0) } {
-        Some(_) => menu,
-        None => 0,
-    }
+    let read_all = match version {
+        0 => unsafe { level(menu, template.add(4 + skip), 0) }.is_some(),
+        _ => unsafe { extended_level(menu, template, 4 + skip, 0) }.is_some(),
+    };
+    if read_all { menu } else { 0 }
 }
 
 #[unsafe(no_mangle)]

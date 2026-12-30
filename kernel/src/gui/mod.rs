@@ -16,6 +16,8 @@ pub mod mouse;
 mod msgbox;
 pub mod native;
 pub mod native_children;
+pub mod native_common;
+mod native_common_draw;
 pub mod native_dialog;
 mod native_draw;
 pub mod native_keys;

@@ -2,6 +2,8 @@
 
 use super::draw::{Canvas, Rect};
 use super::native_children::{BUTTON, CHECKBOX, Child, EDIT, GROUP, LIST_ROW, LISTBOX, RADIO};
+use super::native_common::{COMBO, PROGRESS, STATUS};
+use super::native_common_draw as common;
 use super::native_dialog::split_mnemonic;
 use alloc::string::String;
 
@@ -99,6 +101,7 @@ pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
     // a window the user made smaller than its program laid it out does not show what hangs over
     canvas.clip(Some(content));
     let cues = super::native::peek(id, |w| w.cues) == Some(true);
+    let mut open = None;
     for (child, pressed, focused) in super::native_children::children(id) {
         let (x, y, w, h) = child.rect;
         let r = Rect::new(content.x + x, content.y + y, w, h);
@@ -108,12 +111,23 @@ pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
             GROUP => group(canvas, r, &child),
             LISTBOX => list(canvas, r, &child),
             BUTTON => push(canvas, r, &child, pressed),
+            COMBO => common::combo(canvas, r, &child, focused),
+            PROGRESS => common::progress(canvas, r, &child),
+            STATUS => common::status(canvas, content, &child),
             _ if child.prefix => marked(canvas, (r.x, r.y + (r.h - 16).max(0) / 2), &child.text, r.w, ink(&child)),
             _ => canvas.label(r.x, r.y + (r.h - 16).max(0) / 2, &child.text, r.w, ink(&child)),
         }
         if focused && cues && child.kind != EDIT {
-            canvas.frame(Rect::new(r.x - 2, r.y - 1, r.w + 4, r.h + 2), 0x2060C0);
+            let h = if child.kind == COMBO { r.h.min(super::native_common::FIELD) } else { r.h };
+            canvas.frame(Rect::new(r.x - 2, r.y - 1, r.w + 4, h + 2), 0x2060C0);
         }
+        if focused && child.kind == COMBO && child.common.dropped {
+            open = Some(child);
+        }
+    }
+    if let Some(child) = open {
+        let height = super::native::peek(id, |w| w.height).unwrap_or(content.h);
+        common::list(canvas, content, height, &child);
     }
     canvas.clip(None);
 }

@@ -3,7 +3,8 @@
 use super::stubs::MISSING;
 use super::table;
 use super::*;
-use crate::gui::native_children::CHILD_BASE;
+use crate::gui::native_children::{self as children, CHILD_BASE, LISTBOX};
+use crate::gui::native_common::{COMBO, PROGRESS, STATUS};
 use crate::process::winapi;
 
 /// ERROR_NOT_SUPPORTED
@@ -47,16 +48,27 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
         let pointer = function.pointers >> i & 1 != 0 && v != 0;
         *value = v as u64 + if pointer { BASE } else { 0 };
     }
-    window_arguments(function.name, &mut args);
+    let mut name = function.name;
+    // as derpbase.dll does for a 64 bit program: the control of the dialog, then its message
+    if name == "SendDlgItemMessageW" {
+        let control = winapi::call32(p, BASE + FRAME, "GetDlgItem", [args[0], args[1], 0, 0])?;
+        args = core::array::from_fn(|i| match i {
+            0 => control,
+            1..=3 => args[i + 1],
+            _ => 0,
+        });
+        name = "SendMessageW";
+    }
+    window_arguments(name, &mut args);
     if HANDLES.contains(&function.name) {
         args[0] = threads::handle(args[0]);
     }
     let first: [u64; 8] = core::array::from_fn(|i| args[i]);
-    if let Some(answer) = local::call(p, function.name, &first) {
+    if let Some(answer) = local::call(p, name, &first) {
         keep_error(p);
         return answer;
     }
-    match function.name {
+    match name {
         // the structures of overlapped I/O and of security differ between 32 and 64 bits
         "ReadFile" | "WriteFile" if args[4] != 0 => return Ok(refuse(p, 0)),
         "CreateFileA" | "CreateFileW" => {
@@ -78,14 +90,15 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     // own place, and only functions that have such arguments write there
     let teb = task::gs_base();
     let rsp = if teb == BASE + TEB { BASE + FRAME } else { teb + PAGE };
-    let count = (function.arguments as usize).saturating_sub(4);
+    // SendMessageW has four arguments, also when it came as SendDlgItemMessageW
+    let count = if name == function.name { (function.arguments as usize).saturating_sub(4) } else { 0 };
     for (i, value) in args[4..4 + count].iter().enumerate() {
         p.store_qword(rsp + 0x28 + i as u64 * 8, *value);
     }
     // the lists may only be looked at under the process's lock, which functions that wait do not hold: none of those
     // calls back
     let depth = if function.calls_back { p.win32.as_ref().map_or(0, |w| w.depth()) } else { 0 };
-    let result = winapi::call32(p, rsp, function.name, [args[0], args[1], args[2], args[3]]);
+    let result = winapi::call32(p, rsp, name, [args[0], args[1], args[2], args[3]]);
     keep_error(p);
     // the stub of such a function goes through a list in any case: one with nothing to call holds the answer
     if function.calls_back
@@ -105,9 +118,20 @@ fn window_arguments(name: &str, args: &mut [u64; 16]) {
         "CreateWindowExW" if (BASE..BASE + 0x1_0000).contains(&args[1]) => args[1] -= BASE,
         // a window of -1: the messages posted to the thread only
         "GetMessageW" | "PeekMessageW" if args[1] == u32::MAX as u64 => args[1] = u64::MAX,
-        // LB_ADDSTRING, LB_INSERTSTRING and LB_GETTEXT of a list box take a text
-        "SendMessageW" if matches!(args[1], 0x180 | 0x181 | 0x189) && args[3] != 0 => {
-            if (CHILD_BASE..CHILD_BASE + 0x1000_0000).contains(&args[0]) {
+        // messages to a control whose lparam is an address: which ones depends on its kind
+        "SendMessageW" if args[3] != 0 && (CHILD_BASE..CHILD_BASE + 0x1000_0000).contains(&args[0]) => {
+            let pointer = match (children::child_kind(args[0]), args[1]) {
+                // LB_ADDSTRING, LB_INSERTSTRING, LB_GETTEXT
+                (Some(LISTBOX), 0x180 | 0x181 | 0x189) => true,
+                // CB_ADDSTRING, CB_GETLBTEXT, CB_INSERTSTRING
+                (Some(COMBO), 0x143 | 0x148 | 0x14A) => true,
+                // SB_SETPARTS, SB_SETTEXTW, SB_GETTEXTW
+                (Some(STATUS), 0x404 | 0x40B | 0x40D) => true,
+                // PBM_GETRANGE
+                (Some(PROGRESS), 0x407) => true,
+                _ => false,
+            };
+            if pointer {
                 args[3] += BASE;
             }
         }
