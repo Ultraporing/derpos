@@ -6,8 +6,10 @@
 use super::fwcfg::FwCfg;
 use super::pci::Bus;
 use super::ram::Ram;
-use super::{Guest, lapics};
+use super::vcpu::Vcpu;
+use super::{Guest, Machine, lapics};
 use crate::vm::hv::{self, Control, Registers};
+use alloc::sync::Arc;
 
 const IMAGE_MIN: usize = 64 << 10;
 /// Below the I/O APIC at 0xFEC00000.
@@ -40,9 +42,20 @@ impl Guest {
         let pci = Bus::with_south_bridge(disks, overlay, network);
         let cpus = cpus.clamp(1, lapics::MAX);
         let firmware = FwCfg::new(bytes as u64, &pci.interrupts(), screen, cpus as u8);
-        let mut control = Control::new(ram.root())?;
-        control.reset_vector();
-        let registers = Registers { rdx: SIGNATURE, ..Registers::default() };
+        let (control, registers) = at_reset(ram.root())?;
         Guest::assemble(control, registers, ram, pci, cpus, None, Some(firmware))
     }
+}
+
+/// A processor as it comes out of reset.
+fn at_reset(root: u64) -> Result<(Control, Registers), &'static str> {
+    let mut control = Control::new(root)?;
+    control.reset_vector();
+    Ok((control, Registers { rdx: SIGNATURE, ..Registers::default() }))
+}
+
+/// The boot processor of a machine that is reset.
+pub(super) fn boot_processor(shared: Arc<Machine>) -> Result<Vcpu, &'static str> {
+    let (control, registers) = at_reset(shared.ram.root())?;
+    Ok(Vcpu::new(0, control, registers, shared))
 }

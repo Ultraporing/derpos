@@ -20,7 +20,8 @@ APIC; they talk through the same APIC (interrupts to one, several or all of them
 atomic mailboxes (`lapics.rs`), and a processor's own APIC and timer need no lock. The small devices share one lock
 that is held for a few instructions, the PCI devices with their disks another one. The first processor serves disks,
 network, keyboard and screen. The guest ends when one processor resets or powers off the machine, or when all of them
-have halted with interrupts off.
+have halted with interrupts off. Under firmware (`-f`) a reboot (keyboard controller or port 0xCF9) does not end it:
+the machine is reset and the firmware starts again (`vm/guest/reboot.rs`).
 
 ## Screen, keyboard and mouse
 
@@ -73,7 +74,8 @@ read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks w
 - Kernel files given by path are read from any mounted volume. Command line: `console=ttyS0 reboot=k panic=-1
   pci=off tsc=reliable no_timer_check tsc_early_khz=<host rate>` (`pci=conf1` with disks), then the arguments of the installed system
   and the `-c` text.
-- `reboot -f` in the guest ends it (keyboard controller reset); so do `poweroff` (ACPI) and a triple fault.
+- `reboot -f` in a directly started guest ends it (keyboard controller reset), as there is no firmware to start again;
+  so do `poweroff` (ACPI) and a triple fault, with firmware too.
 - Control sequences of the guest are removed from its output; a backspace erases only what the guest printed on the
   current line.
 
@@ -112,8 +114,10 @@ vector with a copy of the image that ends at 4 GiB; its console is the serial on
 `-d` (a disk, a volume, or an image with or without a partition table), which sit on an AHCI controller, and, finding
 nothing to boot, opens the UEFI shell, which runs a `startup.nsh`. Systems without virtio drivers can use these disks. At least 128 MiB; `-f` goes with `-m`, `-t`, `-d`, `-n`, `-g` and `-G`.
 
-- There is no flash: the firmware keeps its variables (boot entries) in memory, and they are gone when the guest ends
-  (a reboot of the guest ends it too).
+- There is no flash: the firmware keeps its variables (boot entries) in memory, and they are gone when the guest ends.
+- A reboot resets the processors and devices, loads the firmware image again and keeps the memory and what was written
+  to the disks, so variables survive it and an installer can go on. Input not yet taken is dropped. The time limit and
+  Ctrl+] hold across reboots.
 - With `-g` the machine has QEMU's `ramfb` (a `fw_cfg` file, `etc/ramfb`): OVMF's driver reserves guest memory for the
   picture, offers it as the graphics output (GOP) and names its place and size. DerpOS shows it only if it is a 32 bit
   picture of 320x200 to 1920x1200 that lies wholly in the guest's memory; the window takes its size. The firmware picks

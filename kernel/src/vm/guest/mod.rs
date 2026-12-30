@@ -31,6 +31,7 @@ mod pit;
 mod ports;
 mod queue;
 mod ram;
+mod reboot;
 mod screen;
 mod space;
 mod stringio;
@@ -77,6 +78,8 @@ pub trait Console {
     fn report(&mut self) -> Option<Report> {
         None
     }
+    /// The machine is about to start again: what waits for the old one is dropped.
+    fn rebooted(&mut self) {}
     /// The picture of the guest, `frame.bytes()` long, handed over now and then.
     fn picture(&mut self, _bytes: &[u8], _frame: Frame) {}
 }
@@ -101,6 +104,23 @@ pub(super) struct Legacy {
 }
 
 impl Legacy {
+    /// The devices of a machine with `cpus` processors as they are at power on.
+    fn new(cpus: usize, screen: Option<Frame>, firmware: Option<fwcfg::FwCfg>) -> Legacy {
+        let mut irqs = Irqs::new();
+        irqs.ioapic.set_id(cpus as u8);
+        Legacy {
+            irqs,
+            pit: Pit::default(),
+            uart: Uart::default(),
+            keys: I8042::default(),
+            cmos_index: 0,
+            firmware,
+            screen,
+            output: Vec::new(),
+            flush: false,
+        }
+    }
+
     fn serial_line(&mut self, bus: &Lapics) {
         let level = self.uart.interrupting();
         self.irqs.set(4, level, bus);
@@ -314,19 +334,7 @@ impl Guest {
         firmware: Option<fwcfg::FwCfg>,
     ) -> Result<Guest, &'static str> {
         let has_firmware = firmware.is_some();
-        let mut irqs = Irqs::new();
-        irqs.ioapic.set_id(cpus as u8);
-        let legacy = Legacy {
-            irqs,
-            pit: Pit::default(),
-            uart: Uart::default(),
-            keys: I8042::default(),
-            cmos_index: 0,
-            firmware,
-            screen,
-            output: Vec::new(),
-            flush: false,
-        };
+        let legacy = Legacy::new(cpus, screen, firmware);
         let shared = Arc::new(Machine {
             ram,
             bus: Lapics::new(cpus),
@@ -342,11 +350,7 @@ impl Guest {
             end: Lock::new(None),
         });
         shared.publish_ports(&shared.pci.lock());
-        let mut others = Vec::new();
-        for index in 1..shared.bus.count() {
-            let control = Control::new(shared.ram.root())?;
-            others.push(Vcpu::new(index, control, Registers::default(), shared.clone()));
-        }
+        let others = Guest::secondaries(&shared)?;
         Ok(Guest { boot: Vcpu::new(0, control, registers, shared), others })
     }
 
@@ -356,16 +360,27 @@ impl Guest {
 
     /// Runs the guest until it ends; why it did.
     pub fn run(&mut self, console: &mut dyn Console, backing: &mut dyn Backing, link: &mut dyn Link) -> String {
-        // every further processor gets a thread, which the scheduler spreads over the host's cores
-        let threads: Vec<task::Handle> =
-            self.others.drain(..).map(|mut other| task::spawn(move || other.run(None))).collect();
         let mut outside = Outside { console, backing, link, shown: 0, output: Vec::new(), picture: Vec::new() };
-        self.boot.run(Some(&mut outside));
-        threads.iter().for_each(task::Handle::join);
-        let rest = core::mem::take(&mut self.boot.shared.legacy.lock().output);
-        if !rest.is_empty() {
-            outside.console.output(&rest);
+        loop {
+            // every further processor gets a thread, which the scheduler spreads over the host's cores
+            let threads: Vec<task::Handle> =
+                self.others.drain(..).map(|mut other| task::spawn(move || other.run(None))).collect();
+            self.boot.run(Some(&mut outside));
+            threads.iter().for_each(task::Handle::join);
+            let rest = core::mem::take(&mut self.boot.shared.legacy.lock().output);
+            if !rest.is_empty() {
+                outside.console.output(&rest);
+            }
+            let end = self.boot.shared.end.lock().take().unwrap_or_default();
+            if !self.boot.shared.firmware || end != ports::REBOOTED {
+                return end;
+            }
+            // the time limit and Ctrl+] hold across reboots: the processor looks before it enters the guest
+            outside.console.rebooted();
+            outside.console.output(b"\nguest: the guest rebooted\n");
+            if let Err(e) = self.reboot() {
+                return e.into();
+            }
         }
-        self.boot.shared.end.lock().take().unwrap_or_default()
     }
 }

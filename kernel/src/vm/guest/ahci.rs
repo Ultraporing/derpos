@@ -156,6 +156,12 @@ impl Ahci {
         Ahci { disks, ghc: AE, turn: 0, bounce: Vec::new() }
     }
 
+    /// The controller as at power on; the disks keep what was written to them.
+    pub fn reset(&mut self) {
+        (self.ghc, self.turn) = (AE, 0);
+        self.disks.iter_mut().for_each(|(p, _)| p.reset());
+    }
+
     fn pending(&self) -> u32 {
         let ports = self.disks.iter().enumerate();
         ports.fold(0, |bits, (i, (p, _))| bits | u32::from(p.is & p.ie != 0) << i)
