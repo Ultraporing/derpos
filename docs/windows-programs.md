@@ -356,12 +356,11 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   `RaiseException`, `RtlUnwind`, vectored handlers, the unhandled exception filter and CPU faults reach the handlers
   the program registers at `fs:[0]`, so `__try`/`__except`/`__finally` and C++ exceptions of Microsoft's compiler work
   in every thread. A registration must lie in the thread's stack, aligned and above the one before it; else the walk
-  ends. An exception nobody handles ends that program only: with its code, or for a fault as before (exit code 139).
+  ends. An exception may leave a window procedure or a `DllMain` for a handler outside it. An exception nobody handles
+  ends that program only, at once (no DLL hears of it): with its code, or for a fault as before (exit code 139).
 - Not yet: stack overflows as exceptions (they end the program), the SafeSEH tables are not consulted, `__finally`
-  blocks do not run when the unhandled exception filter asks to run the handler. An exception that leaves a window
-  procedure or `DllMain` for a handler outside it is not told to the kernel, which still waits for that call to
-  return. APCs, thread pools, child processes, overlapped I/O.
-  FS points to the thread environment block with the usual first fields. Tested with programs made for
+  blocks do not run when the unhandled exception filter asks to run the handler. APCs, thread pools, child processes,
+  overlapped I/O. FS points to the thread environment block with the usual first fields. Tested with programs made for
   this repository (`z32win.exe` for the windows), one of them (by hand) a `cl /MD` program with a DLL.
 
 ## File mappings

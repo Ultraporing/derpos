@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
+#pragma comment(lib, "user32.lib")
 
 static volatile int zero;
 static int *volatile nowhere;
@@ -178,6 +179,51 @@ static int threads(void) {
     return good;
 }
 
+// an exception out of a DllMain: the loader lock is free again, so another thread can load a DLL
+static unsigned __stdcall loads(void *) {
+    return LoadLibraryA("z32lib.dll") != NULL;
+}
+
+static int left_dllmain(void) {
+    DWORD code = 0;
+    __try {
+        LoadLibraryA("z32rai.dll");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        code = GetExceptionCode();
+    }
+    HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, loads, NULL, 0, NULL);
+    return code == 0xE0000006 && WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0;
+}
+
+// exceptions out of a window procedure, more often than the calls of a program may nest
+static LRESULT CALLBACK throwing(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_USER) RaiseException(0xE0000007, 0, 0, NULL);
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+static int left_window(void) {
+    WNDCLASSW kind = {};
+    kind.lpfnWndProc = throwing;
+    kind.lpszClassName = L"c32eh";
+    RegisterClassW(&kind);
+    HWND window = CreateWindowExW(0, L"c32eh", L"c32eh", 0, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    if (!window) return -1;
+    int caught = 0;
+    for (int i = 0; i < 600; i++) {
+        __try {
+            SendMessageW(window, WM_USER, 0, 0);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            caught++;
+        }
+    }
+    DestroyWindow(window);
+    return caught;
+}
+
+static LONG WINAPI go_on(EXCEPTION_POINTERS *) {
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
 static LONG WINAPI last_resort(EXCEPTION_POINTERS *info) {
     printf("c32eh: filter saw %lx\n", info->ExceptionRecord->ExceptionCode);
     fflush(stdout);
@@ -190,6 +236,12 @@ int main(int argc, char **argv) {
         fflush(stdout);
         if (!strcmp(argv[1], "throw")) throw 1;
         if (!strcmp(argv[1], "filter")) SetUnhandledExceptionFilter(last_resort);
+        if (!strcmp(argv[1], "noncontinuable")) {
+            SetUnhandledExceptionFilter(go_on);
+            RaiseException(0xE0000008, EXCEPTION_NONCONTINUABLE, 0, NULL);
+        }
+        // a DLL that would say so if it heard of the end
+        if (!strcmp(argv[1], "raise")) LoadLibraryA("z32plg.dll");
         if (!strcmp(argv[1], "raise") || !strcmp(argv[1], "filter")) RaiseException(0xE0000005, 0, 0, NULL);
         else *nowhere = 1;
         printf("c32eh: NOT STOPPED\n");
@@ -210,5 +262,7 @@ int main(int argc, char **argv) {
         printf("c32eh: destructors %d\n", cleaned);
     }
     printf("c32eh: threads %d\n", threads());
+    printf("c32eh: left DllMain %d\n", left_dllmain());
+    printf("c32eh: left window procedure %d\n", left_window());
     return 7;
 }

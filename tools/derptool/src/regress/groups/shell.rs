@@ -115,6 +115,7 @@ pub const STICK: Group = Group {
         "32 bit Windows program of Microsoft's compiler: __try, CPU faults, filters, C++ exceptions, threads",
         "32 bit Windows program of Microsoft's compiler: unhandled exceptions end only that program",
         "32 bit Windows program: a looping list of handlers and a handler that raises again and again end it only",
+        "32 bit Windows program: a filter cannot go on behind a noncontinuable exception",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

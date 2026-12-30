@@ -13,7 +13,7 @@ use core::arch::naked_asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use context::{Context, capture, resume};
-use dispatch::{Record, dispatch_exception, state, terminate};
+use dispatch::{Record, STATUS_NONCONTINUABLE_EXCEPTION, dispatch_exception, state, terminate};
 
 const MAXIMUM_PARAMETERS: u32 = 15;
 /// The vectors of the CPU for exceptions of the x87 and the SSE unit.
@@ -47,27 +47,36 @@ fn find_handler(record: *mut Record, context: *mut Context) -> bool {
     vectored::run_exception(record, context) || dispatch_exception(record, context.cast())
 }
 
+/// Goes on in `context`; a fault that was dispatched is over.
+fn go_on(context: *mut Context) -> ! {
+    unsafe {
+        (*state()).fault = core::ptr::null_mut();
+        resume(context)
+    }
+}
+
 /// Dispatches the exception; goes on in `context` if a handler says so. Else the filter of the program decides (-1
 /// goes on), else it ends; a CPU fault the program did not handle ends as it always did.
 fn run(record: *mut Record, context: *mut Context, fault: bool) -> ! {
     if find_handler(record, context) {
         vectored::run_continue(record, context);
-        unsafe { resume(context) };
+        go_on(context);
     }
     let filter = FILTER.load(Ordering::Acquire);
     if filter != 0 {
         let pointers = Pointers { record, context };
         let filter: TopFilter = unsafe { core::mem::transmute(filter) };
         match unsafe { filter(&pointers) } {
-            -1 => unsafe { resume(context) },
-            1 => terminate(unsafe { (*record).code }),
+            -1 if unsafe { (*record).flags } & dispatch::EXCEPTION_NONCONTINUABLE == 0 => go_on(context),
+            -1 => terminate(STATUS_NONCONTINUABLE_EXCEPTION, true),
+            1 => terminate(unsafe { (*record).code }, false),
             _ => {}
         }
     }
     if fault {
         stopped(record);
     }
-    terminate(unsafe { (*record).code })
+    terminate(unsafe { (*record).code }, true)
 }
 
 unsafe extern "C" fn raise(code: u32, flags: u32, count: u32, arguments: *const u32, context: *mut Context) -> ! {

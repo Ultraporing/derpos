@@ -59,6 +59,7 @@ pub const GUI_WIN: Group = Group {
         "desktop: a Windows program opens a window, gets clicks and keys",
         "desktop: a 32 bit Windows program opens a window, paints, runs its message loop and gets input",
         "desktop: a 32 bit Windows program's menu, accelerator, dialog from resources and message box",
+        "desktop: exceptions leave a 32 bit window procedure, more often than its calls may nest",
         "desktop: MessageBox of a Windows program waits for a button",
         "desktop: a 16 bit Windows program opens a window and runs its message loop",
         "desktop: a 16 bit Windows program's menu, button, modal dialog and controls",

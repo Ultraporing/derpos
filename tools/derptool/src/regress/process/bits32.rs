@@ -73,6 +73,7 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32sehl.exe",
         "run z32sehr.exe",
         "echo alive",
+        "run z32eh.exe noncontinuable",
     ]
 }
 
@@ -324,6 +325,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "c32eh: c++ 5",
         "c32eh: destructors 21",
         "c32eh: threads 3",
+        "c32eh: left DllMain 1",
         "exit code 7",
     ];
     r.check(
@@ -335,6 +337,9 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         !crate::c32::available()
             || o[60].contains("exit code 3")
                 && o[61].contains("exit code -536870907")
+                && o[61].contains("Windows exception 0xe0000005: not handled")
+                && o[61].contains("plugin attach")
+                && !o[61].contains("plugin detach")
                 && o[62].contains("filter saw e0000005")
                 && o[62].contains("exit code -536870907")
                 && o[63].contains("CPU exception 14")
@@ -343,6 +348,13 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     );
     r.check(
         "32 bit Windows program: a looping list of handlers and a handler that raises again and again end it only",
-        o[65].contains("exit code -536870903") && o[66].contains("CPU exception 14") && o[67].contains("alive"),
+        o[65].contains("Windows exception 0xe0000009: not handled")
+            && o[65].contains("exit code -536870903")
+            && o[66].contains("CPU exception 14")
+            && o[67].contains("alive"),
+    );
+    r.check(
+        "32 bit Windows program: a filter cannot go on behind a noncontinuable exception",
+        !crate::c32::available() || o[68].contains("exit code -1073741787") && !o[68].contains("NOT STOPPED"),
     );
 }

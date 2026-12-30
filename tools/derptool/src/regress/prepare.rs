@@ -121,6 +121,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("Z32SEH.EXE", crate::pe32::exceptions()),
         ("Z32SEHL.EXE", crate::pe32::looping_handlers()),
         ("Z32SEHR.EXE", crate::pe32::raising_handler()),
+        ("Z32RAI.DLL", crate::pe32::raising_library()),
     ]
     .into_iter()
     .map(|(name, bytes)| {

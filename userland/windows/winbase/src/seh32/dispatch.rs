@@ -13,7 +13,7 @@ pub const EXCEPTION_EXIT_UNWIND: u32 = 4;
 const EXCEPTION_STACK_INVALID: u32 = 8;
 const EXCEPTION_NESTED_CALL: u32 = 0x10;
 const STATUS_UNWIND: u32 = 0xC000_0027;
-const STATUS_NONCONTINUABLE_EXCEPTION: u32 = 0xC000_0025;
+pub const STATUS_NONCONTINUABLE_EXCEPTION: u32 = 0xC000_0025;
 const STATUS_INVALID_DISPOSITION: u32 = 0xC000_0026;
 const STATUS_BAD_STACK: u32 = 0xC000_0028;
 const STATUS_INVALID_UNWIND_TARGET: u32 = 0xC000_0029;
@@ -48,12 +48,13 @@ type Routine = unsafe extern "C" fn(*mut Record, u32, *mut u8, *mut u32) -> i32;
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
-    fn ExitProcess(code: u32) -> !;
+    /// DerpOS' own: ends the program at once, without the DLL detach calls; `say` prints that nobody handled it.
+    fn DerpUnhandled(code: u32, say: u32) -> !;
 }
 
-/// Ends the program: the exception was not handled, or the stack was damaged.
-pub fn terminate(code: u32) -> ! {
-    unsafe { ExitProcess(code) }
+/// Ends the program: the exception was not handled, or the stack was damaged. `say`: the console is told.
+pub fn terminate(code: u32, say: bool) -> ! {
+    unsafe { DerpUnhandled(code, say.into()) }
 }
 
 /// What exception handling keeps for each thread, in the fields of the thread environment block that Windows leaves to
@@ -174,7 +175,7 @@ fn raise_from(record: *mut Record, code: u32) -> ! {
     let mut nested = Record::new(code, EXCEPTION_NONCONTINUABLE, 0);
     nested.nested = record;
     unsafe { super::RtlRaiseException(&mut nested) };
-    terminate(code)
+    terminate(code, true)
 }
 
 /// The first pass: asks the handlers of the frames, the newest first. True: one said to go on with `context` (which it
@@ -220,22 +221,24 @@ pub extern "system" fn unwind(target: u32, record: *mut Record, context: *mut u8
     let mut local = Record::new(STATUS_UNWIND, 0, 0);
     let record = if record.is_null() { &raw mut local } else { record };
     let extra = if target == 0 { EXCEPTION_EXIT_UNWIND } else { 0 };
+    // the handler of a fault may go on elsewhere: its record is over
+    unsafe { (*state()).fault = null_mut() };
     unsafe { (*record).flags |= EXCEPTION_UNWINDING | extra };
     let mut frame = teb(0);
     while frame != target && !(target == 0 && frame == END) {
         if target != 0 && frame > target {
             // also the end of the list: the target is no frame of it
-            terminate(STATUS_INVALID_UNWIND_TARGET);
+            terminate(STATUS_INVALID_UNWIND_TARGET, true);
         }
-        let Some((_, handler)) = read(frame) else { terminate(STATUS_BAD_STACK) };
+        let Some((_, handler)) = read(frame) else { terminate(STATUS_BAD_STACK, true) };
         let mut named = 0;
         match unsafe { execute(record, frame, context, &mut named, handler, unwind_guard) } {
             CONTINUE_SEARCH => {}
             // go on with the frame the other unwind had reached
             COLLIDED if named > frame => frame = named,
-            _ => terminate(STATUS_INVALID_DISPOSITION),
+            _ => terminate(STATUS_INVALID_DISPOSITION, true),
         }
-        let Some((next, _)) = read(frame) else { terminate(STATUS_BAD_STACK) };
+        let Some((next, _)) = read(frame) else { terminate(STATUS_BAD_STACK, true) };
         set_head(next);
         frame = next;
     }

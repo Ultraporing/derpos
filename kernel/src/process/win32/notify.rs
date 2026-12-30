@@ -286,6 +286,20 @@ impl Win32 {
         Ok(Err(op))
     }
 
+    /// Takes out the calling thread's newest list, whose running call an exception left: what was not called yet
+    /// starts with a later load. Returns the modules that were to go.
+    fn abandon(&mut self) -> Vec<u32> {
+        let tid = task::current_tid();
+        let Some(op) = self.ops.iter_mut().find(|o| o.0 == tid).and_then(|o| o.1.pop()) else { return Vec::new() };
+        for call in op.calls {
+            if let Some(i) = self.loader.index(call.module) {
+                let m = &mut self.loader.modules[i];
+                m.queued &= m.started;
+            }
+        }
+        op.dead
+    }
+
     /// Drops the lists of a thread that ends.
     pub(super) fn forget_thread(&mut self, tid: u32) {
         self.ops.retain(|o| o.0 != tid);
@@ -293,6 +307,14 @@ impl Win32 {
 }
 
 impl Process {
+    /// `DROP_CALLS`: an exception unwinds past the calls of the newest list.
+    pub(super) fn drop_calls(&mut self) {
+        let dead = self.win32.as_mut().map_or_else(Vec::new, Win32::abandon);
+        if !dead.is_empty() {
+            self.unload(&dead);
+        }
+    }
+
     /// `NEXT_CALL`: `esp` holds what the call before returned; the next one is written there (1), or the list's result
     /// behind it (0). Err ends the program.
     pub(super) fn next_call(&mut self, esp: u64) -> Result<u64, i32> {

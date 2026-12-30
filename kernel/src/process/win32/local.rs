@@ -98,6 +98,14 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Resul
             p.set_error(super::calls::NOT_SUPPORTED);
             0
         }
+        // at once, as Windows ends it: no DLL or TLS callback hears of it
+        "DerpUnhandled" => {
+            if args[1] != 0 {
+                let text = alloc::format!("\nWindows exception 0x{:x}: not handled\n", args[0] as u32);
+                console::print_for(p.output_terminal, &text);
+            }
+            return Some(Err(args[0] as i32));
+        }
         // the record's details are behind it: vector, error code, eip and the address that was accessed
         "DerpFaultStopped" => {
             if p.accessible(args[0], 32, false) {
