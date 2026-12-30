@@ -10,7 +10,9 @@
 
 mod buffer;
 mod device;
+mod format;
 mod mem;
+mod methods;
 mod mix;
 mod sys;
 

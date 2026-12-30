@@ -1,6 +1,7 @@
 //! The exports of `dsound.dll` and `IDirectSound8`, the device that makes the buffers.
 
-use crate::buffer::{self, Buffer, Format, LARGEST, PRIMARY};
+use crate::buffer::{self, Buffer, LARGEST, PRIMARY};
+use crate::format::Format;
 use crate::*;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicU32, Ordering};
