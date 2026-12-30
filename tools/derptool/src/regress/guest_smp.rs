@@ -1,15 +1,17 @@
 //! A guest with more than one processor: made-up kernels that start them by INIT and start-up messages, and, if the
-//! Alpine kernel of `derptool linuxvm` is there, Linux on four processors, started directly and under the firmware.
+//! Alpine kernel of `derptool linuxvm` is there, Linux on four processors, started directly and under the firmware,
+//! where it also reboots once.
 
 use super::*;
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "guest: a started processor runs, and the machine ends once all of them have halted",
     "guest: a storm of INIT and start-up messages is ended by the time limit",
     "guest: a count of processors outside 1 to 8 is refused",
     "guest: Linux runs on four processors, takes one offline and starts it again, and reboots",
     "guest: Linux under the firmware finds four processors",
     "guest: what a guest leaves behind does not keep a larger one from starting",
+    "guest: a firmware guest with four processors reboots and keeps its disk changes and UEFI variables",
 ];
 
 /// mov rax,`code`; mov [0x8000],rax: what a processor started at vector 8 runs.
@@ -74,7 +76,11 @@ pub(super) fn run(r: &mut R) {
         let boot = "vmlinuz.efi initrd=\\initrd console=ttyS0 no_timer_check rdinit=/bin/sh";
         let _ = fs::copy(cache.join("vmlinuz-virt"), disk.join("vmlinuz.efi"));
         let _ = fs::copy(cache.join("initramfs-virt"), disk.join("initrd"));
-        let _ = fs::write(disk.join("startup.nsh"), format!("fs0:\r\n{boot}\r\n"));
+        // the first boot leaves a file and a boot entry behind, which the one after the reboot shows
+        let entry = "bcfg boot add 0 fs0:\\startup.nsh KEPTENTRY";
+        let first = format!("if not exist fs0:\\again.txt then\r\n echo x > fs0:\\again.txt\r\n {entry}\r\n");
+        let second = "else\r\n echo SECOND-BOOT\r\n bcfg boot dump\r\nendif";
+        let _ = fs::write(disk.join("startup.nsh"), format!("fs0:\r\n{first}{second}\r\n{boot}\r\n"));
     }
 
     // one emulation thread: QEMU's SVM emulation can triple fault the test machine when several of its processors run
@@ -113,7 +119,7 @@ pub(super) fn run(r: &mut R) {
             "no Alpine kernel in {} (derptool linuxvm): Linux on four processors not tested",
             cache.display()
         ));
-        NAMES[3..5].iter().for_each(|name| r.check(name, true));
+        [NAMES[3], NAMES[4], NAMES[6]].iter().for_each(|name| r.check(name, true));
         return;
     }
     let cpu3 = "/sys/devices/system/cpu/cpu3/online";
@@ -145,6 +151,7 @@ pub(super) fn run(r: &mut R) {
     if !firmware {
         r.say(format!("no firmware image at {code}: Linux on four processors under it not tested"));
         r.check(NAMES[4], true);
+        r.check(NAMES[6], true);
         return;
     }
     extra.extend(sv!["-drive", "format=raw,file=fat:smpdisk,if=none,id=sd,readonly=on"]);
@@ -155,7 +162,10 @@ pub(super) fn run(r: &mut R) {
             "mount d0p1",
             line("guest -m 512 -p 4 -t 500 -f OVMF.FD -d d1p1"),
             Step::A("~ # ", 400.0),
-            line("busybox mount -t proc p /proc; echo count-$(busybox nproc); busybox poweroff -f"),
+            line("busybox mount -t proc p /proc; echo count-$(busybox nproc); busybox reboot -f"),
+            Step::A("SECOND-BOOT", 200.0),
+            Step::A("~ # ", 400.0),
+            line("busybox mount -t proc p /proc; echo again-$(busybox nproc); busybox poweroff -f"),
             Step::A("derp> ", 120.0),
             "echo done"
         ],
@@ -163,4 +173,9 @@ pub(super) fn run(r: &mut R) {
     let all = o.0.join("\n");
     eprintln!("=====\n{all}");
     r.check(NAMES[4], all.contains("count-4") && all.contains("guest: the guest powered off"));
+    let after = all.split_once("guest: the guest rebooted").map_or("", |(_, after)| after);
+    r.check(
+        NAMES[6],
+        after.contains("SECOND-BOOT") && after.contains("Desc    - KEPTENTRY") && after.contains("again-4"),
+    );
 }

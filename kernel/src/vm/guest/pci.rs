@@ -7,7 +7,7 @@ use super::guestmem::Mem;
 use super::netdev::{Link, Nic};
 use super::overlay::{Backing, Overlay};
 use super::piix::Piix;
-use super::virtio::Block;
+use super::virtio::{self, Block};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
@@ -103,6 +103,33 @@ impl Bus {
             bus.slots.insert(0, slot);
         }
         Bus { south: Some(Piix::default()), ..bus }
+    }
+
+    /// Every device as at power on; the disks keep what was written to them.
+    pub fn reset(&mut self) {
+        self.address = 0;
+        let mut disks = 0;
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            (slot.memory, slot.raised) = (0, false);
+            match &mut slot.device {
+                Device::Disk(disk) => {
+                    disk.write(virtio::STATUS, 0);
+                    (slot.command, slot.ports, slot.line) = (1, PORTS + i as u16 * SPAN, LINES[disks]);
+                    disks += 1;
+                }
+                Device::Net(nic) => {
+                    nic.write(virtio::STATUS, 0);
+                    (slot.command, slot.ports, slot.line) = (1, PORTS + i as u16 * SPAN, NET_LINE);
+                }
+                Device::Sata(sata) => {
+                    sata.reset();
+                    (slot.command, slot.ports, slot.line) = (0, 0, LINES[0]);
+                }
+            }
+        }
+        if let Some(south) = &mut self.south {
+            *south = Piix::default();
+        }
     }
 
     pub fn is_empty(&self) -> bool {
