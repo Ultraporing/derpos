@@ -7,6 +7,7 @@ use core::arch::{global_asm, naked_asm};
 
 use super::context::Context;
 use super::dispatch::Record;
+use super::float::floating_point_code;
 use super::resume::RtlRestoreContext;
 use super::thread::state;
 use super::{find_handler, unhandled, vectored};
@@ -70,20 +71,6 @@ const CONTEXT_FROM_RSP: u64 = 0x28 + 0x28;
 pub fn faulting_context(pc: u64, rsp: u64) -> Option<Context> {
     let range = seh_fault_entry as *const () as u64..(&raw const seh_fault_entry_end) as u64;
     range.contains(&pc).then(|| unsafe { ((rsp + CONTEXT_FROM_RSP) as *const Context).read() })
-}
-
-/// The code of a floating point exception, from the exceptions that happened and are not masked (the bits are the same
-/// in both units), in the order Windows looks at them. It calls a denormal operand invalid.
-fn floating_point_code(happened: u32) -> u32 {
-    const INVALID: u32 = 0xC000_0090;
-    match happened.trailing_zeros() {
-        0 | 1 => INVALID,
-        2 => 0xC000_008E, // divide by zero
-        3 => 0xC000_0091, // overflow
-        4 => 0xC000_0093, // underflow
-        5 => 0xC000_008F, // inexact
-        _ => INVALID,
-    }
 }
 
 /// Which of the units' exceptions it was only shows in their status, which the kernel leaves to this side.

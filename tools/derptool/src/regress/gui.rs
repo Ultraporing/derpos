@@ -285,6 +285,10 @@ pub fn g_gui_win(r: &mut R) {
         ],
     );
     r.check("desktop: a 32 bit Windows program's menu, accelerator, dialog from resources and message box", ok);
+    // exceptions out of a window procedure, caught outside (`userland/windows/c32/c32eh.cpp`)
+    let steps = ["cmd:mount d0p1", "type:gui", "wait:2", "type:run z32eh.exe", "expect:left window procedure 600"];
+    let works = !crate::c32::available() || r.gui("gui-win32-seh", Some(&udisk), &steps).0;
+    r.check("desktop: exceptions leave a 32 bit window procedure, more often than its calls may nest", works);
     // message boxes: Enter takes the default button, Escape cancels, a click chooses
     let (ok, _) = r.gui(
         "gui",

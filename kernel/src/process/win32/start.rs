@@ -49,10 +49,28 @@ impl Code<'_> {
         self.number(&[0xE8], target.wrapping_sub(next));
     }
 
+    /// The handler of `drive`'s registration at `fs:[0]`: an unwind that passes it leaves the call that was running,
+    /// so the kernel is told (`number`) to drop the list.
+    fn unwound(&mut self, number: u32) -> u32 {
+        let handler = self.here();
+        // mov eax, [esp+4]; test dword [eax+4], EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND; jz over the call
+        self.put(&[0x8B, 0x44, 0x24, 0x04, 0xF7, 0x40, 0x04, 0x06, 0, 0, 0, 0x74, 0x07]);
+        self.system(number);
+        self.number(&[0xB8], 1); // continue search
+        self.put(&[0xC3]);
+        handler
+    }
+
     /// The function that makes the calls of the list the kernel was just told to make, and returns its result in EAX.
-    fn drive(&mut self) -> u32 {
+    /// `dropped` is the number that drops the list.
+    fn drive(&mut self, dropped: u32) -> u32 {
+        let handler = self.unwound(dropped);
         let drive = self.here();
-        self.put(&[0x53, 0x83, 0xEC, 0x14, 0x89, 0xE3]); // push ebx; sub esp, 20; mov ebx, esp
+        self.put(&[0x53]); // push ebx
+        self.number(&[0x68], handler);
+        self.put(&[0x64, 0xFF, 0x35, 0, 0, 0, 0]); // push dword fs:[0]
+        self.put(&[0x64, 0x89, 0x25, 0, 0, 0, 0]); // mov fs:[0], esp
+        self.put(&[0x83, 0xEC, 0x14, 0x89, 0xE3]); // sub esp, 20; mov ebx, esp
         let top = self.here();
         self.system(NEXT_CALL);
         self.put(&[0x85, 0xC0]); // test eax, eax
@@ -61,7 +79,8 @@ impl Code<'_> {
         self.put(&[0x58, 0xFF, 0xD0, 0x89, 0xDC, 0x89, 0x04, 0x24]);
         self.jump(top);
         self.land(done);
-        self.put(&[0x8B, 0x44, 0x24, 0x04, 0x83, 0xC4, 0x14, 0x5B, 0xC3]); // eax = [esp+4]; add esp, 20; pop ebx; ret
+        self.put(&[0x8B, 0x44, 0x24, 0x04, 0x83, 0xC4, 0x14]); // mov eax, [esp+4]; add esp, 20
+        self.put(&[0x64, 0x8F, 0x05, 0, 0, 0, 0, 0x83, 0xC4, 0x04, 0x5B, 0xC3]); // pop fs:[0]; add esp, 4; pop ebx; ret
         drive
     }
 
@@ -110,7 +129,9 @@ pub(super) struct Entries {
 /// ends and the process ends, and what loads and frees DLLs.
 pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
     let mut c = Code(stubs);
-    let drive = c.drive();
+    // the calls of the lists made under the loader lock, and those of window procedures
+    let drive = c.drive(DROP_LOCKED_CALLS);
+    let drive_free = c.drive(DROP_CALLS);
 
     // ExitProcess(code): the first thread to ask makes the detach calls, then the kernel
     let exit_process = c.here();
@@ -161,7 +182,7 @@ pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
     for (number, function) in table::functions().enumerate().filter(|f| f.1.calls_back) {
         let at = c.here();
         c.system(number as u32);
-        c.call_at(drive);
+        c.call_at(drive_free);
         c.put(&[0xC2, function.arguments * 4, 0]); // ret n
         c.patch(function.name, &[], at);
     }

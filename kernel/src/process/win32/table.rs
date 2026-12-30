@@ -46,6 +46,10 @@ pub(super) fn find(dll: &str, name: &str) -> Option<usize> {
 
 const KERNEL32: &[Function] = &[
     f("ExitProcess", 1, 0),
+    // derpbase32.dll: no handler took a CPU fault
+    f("DerpFaultStopped", 1, 1),
+    // derpbase32.dll: an exception nobody handled ends the program (code, whether to say so)
+    f("DerpUnhandled", 2, 0),
     f("GetStdHandle", 1, 0),
     f("WriteFile", 5, 0b11010),
     f("ReadFile", 5, 0b11010),
@@ -116,16 +120,13 @@ const KERNEL32: &[Function] = &[
     f("LeaveCriticalSection", 1, 1),
     f("LoadLibraryExW", 3, 1),
     f("MultiByteToWideChar", 6, 0b010100),
-    f("RaiseException", 4, 0),
     f("ReadConsoleW", 5, 0b01010),
     f("SetEndOfFile", 1, 0),
     f("SetEnvironmentVariableW", 2, 0b11),
     // the distance is 64 bits in two arguments, so the address of the new position is the fourth
     f("SetFilePointerEx", 5, 0b01000),
     f("SetStdHandle", 2, 0),
-    f("SetUnhandledExceptionFilter", 1, 0),
     f("TerminateProcess", 2, 0),
-    f("UnhandledExceptionFilter", 1, 1),
     f("VirtualProtect", 4, 0b1001),
     f("WideCharToMultiByte", 8, 0b11010100),
     // what the DLLs of the C runtime (cl /MD) import besides

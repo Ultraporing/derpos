@@ -63,6 +63,17 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32load.exe",
         "echo alive",
         "run z32flg.exe",
+        "run z32seh.exe",
+        "run z32eh.exe",
+        "run z32eh.exe throw",
+        "run z32eh.exe raise",
+        "run z32eh.exe filter",
+        "run z32eh.exe fault",
+        "echo alive",
+        "run z32sehl.exe",
+        "run z32sehr.exe",
+        "echo alive",
+        "run z32eh.exe noncontinuable",
     ]
 }
 
@@ -300,5 +311,50 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "32 bit Windows program: LoadLibraryEx flags, GetModuleHandleEx, VirtualAlloc among DLLs, GetProcAddress",
         flags.iter().all(|w| o[57].contains(w)),
+    );
+    let handlers = ["raised exception handled", "fault handled", "unwound", "exit code -536870903"];
+    r.check(
+        "32 bit Windows program: handlers at fs:[0], RaiseException, a fault, RtlUnwind, an unhandled exception",
+        handlers.iter().all(|w| o[58].contains(w)) && !o[58].contains("NOT STOPPED"),
+    );
+    let exceptions = [
+        "c32eh: raise 1 finally 11 continue 1",
+        "c32eh: faults c0000005 c0000094 80000003 c0000005",
+        "c32eh: repaired 1",
+        "c32eh: vectored 1 1",
+        "c32eh: c++ 5",
+        "c32eh: destructors 21",
+        "c32eh: threads 3",
+        "c32eh: left DllMain 4",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program of Microsoft's compiler: __try, CPU faults, filters, C++ exceptions, threads",
+        !crate::c32::available() || exceptions.iter().all(|w| o[59].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program of Microsoft's compiler: unhandled exceptions end only that program",
+        !crate::c32::available()
+            || o[60].contains("exit code 3")
+                && o[61].contains("exit code -536870907")
+                && o[61].contains("Windows exception 0xe0000005: not handled")
+                && o[61].contains("plugin attach")
+                && !o[61].contains("plugin detach")
+                && o[62].contains("filter saw e0000005")
+                && o[62].contains("exit code -536870907")
+                && o[63].contains("CPU exception 14")
+                && (60..64).all(|i| !o[i].contains("NOT STOPPED"))
+                && o[64].contains("alive"),
+    );
+    r.check(
+        "32 bit Windows program: a looping list of handlers and a handler that raises again and again end it only",
+        o[65].contains("Windows exception 0xe0000009: not handled")
+            && o[65].contains("exit code -536870903")
+            && o[66].contains("CPU exception 14")
+            && o[67].contains("alive"),
+    );
+    r.check(
+        "32 bit Windows program: a filter cannot go on behind a noncontinuable exception",
+        !crate::c32::available() || o[68].contains("exit code -1073741787") && !o[68].contains("NOT STOPPED"),
     );
 }

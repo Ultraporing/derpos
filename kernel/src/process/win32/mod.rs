@@ -8,6 +8,7 @@
 
 mod calls;
 mod dlls;
+mod faults;
 mod image;
 mod load;
 mod local;
@@ -41,6 +42,8 @@ pub(super) struct Win32 {
     tls: Vec<Option<Vec<u8>>>,
     /// The code a new thread starts with.
     thread_start: u32,
+    /// `KiUserExceptionDispatcher` of derpbase32.dll, where a thread that faulted goes on.
+    dispatcher: u32,
     /// The threads the program made that have not ended.
     threads: Vec<threads::Thread>,
     shared: threads::Shared,
@@ -90,6 +93,8 @@ impl Process {
             let slot = import.slot as usize;
             image.data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());
         }
+        // where faults go: every program has DerpOS's DLL, whatever it imports
+        let dispatcher = loader.resolve(dlls::OWN, "KiUserExceptionDispatcher", 0, None, &mut *fetch)?;
         // the program's thread local storage comes first, as on Windows
         let mut templates = Vec::new();
         start::tls_template(&mut templates, &mut image)?;
@@ -140,8 +145,19 @@ impl Process {
         let callbacks = image.tls.map_or_else(Vec::new, |t| t.callbacks);
         let image = image.base;
         let (ops, extra_tls, shared) = Default::default();
-        self.win32 =
-            Some(Win32 { image, callbacks, loader, ops, extra_tls, tls_taken: 0, tls, thread_start, threads, shared });
+        self.win32 = Some(Win32 {
+            image,
+            callbacks,
+            loader,
+            ops,
+            extra_tls,
+            tls_taken: 0,
+            tls,
+            thread_start,
+            dispatcher,
+            threads,
+            shared,
+        });
         let descriptor = cpu::UserDesc { entry: u32::MAX, base: TEB as u32, limit: 0xFFF, flags: 0x41 };
         let tls = descriptor.descriptor().ok_or("no segment for the thread environment block")?;
         Ok(Start { entry: entries.main as u64, stack: stack - 4, tls, teb: BASE + TEB })
@@ -218,9 +234,16 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
         stubs::THREAD_LEAVES => Ok(process.leaving()),
         stubs::PROC_LOCKED => Ok(process.procedure_locked(esp)),
         stubs::NEXT_CALL => process.next_call(esp),
+        stubs::DROP_CALLS | stubs::DROP_LOCKED_CALLS => {
+            let dropped = process.drop_calls();
+            if number == stubs::DROP_LOCKED_CALLS {
+                process.unlock_loader(false);
+            }
+            dropped
+        }
         stubs::BEGIN_START | stubs::BEGIN_ATTACH | stubs::BEGIN_DETACH => Ok(process.begin(number)),
         // a thread that comes second is stopped on the way back
-        stubs::EXIT_CLAIM => Ok(process.claim_exit().unwrap_or(0)),
+        stubs::EXIT_CLAIM => Ok(process.claim_exit(esp).unwrap_or(0)),
         stubs::THREAD_END => {
             let code = process.peek32(BASE + esp + 4);
             process.end_thread32(code);
