@@ -323,7 +323,7 @@ pub fn g_smp16(r: &mut R) {
     let vm = r.boot(sv!["-cpu", "max"], steps!["virt", "vmtest", "vmtest"]);
     r.check(
         "a real mode guest runs under AMD-V",
-        !vm[0].contains("nested paging: yes") || vm[1].contains("vmtest: OK") && vm[2].contains("vmtest: OK"),
+        vm[0].contains("virtual machines: no") || vm[1].contains("vmtest: OK") && vm[2].contains("vmtest: OK"),
     );
     let om = r.boot(sv!["-smp", "16", "-m", "16384"], steps!["mem", "cpus", "memtest", "threadtest"]);
     r.check(

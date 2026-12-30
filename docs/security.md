@@ -491,15 +491,23 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
 
 ## DOS guest
 
-The DOS machine (`kernel/src/vm`, `docs/dos.md`) runs a hostile real mode program under AMD-V with nested paging: the guest
-sees only its own 1 MiB, every port, MSR, CPUID and SVM instruction leaves it, and the host never trusts what it hands
+The DOS machine (`kernel/src/vm`, `docs/dos.md`) runs a hostile real mode program under AMD-V with nested paging or VT-x with EPT: the guest
+sees only its own 1 MiB, every port, MSR, CPUID and virtualisation instruction leaves it, and the host never trusts what it hands
 over: addresses are checked against the guest's RAM, lengths are bounded, unknown calls end the guest. Its file calls go through the shell's volume like any program's: a volume mounted
 read-only stays untouched, one mounted with `-w` can be changed by the program (that is what the user asked for), and
 `derpos.users` and `derpos.conf` are closed to it. `logout` clears the screen, the scrollback and the command history. The stub area the guest can overwrite only changes what its own interrupts do.
 
+## Guests on Intel processors
+
+L1TF lets a guest read what lies in the first level data cache. On CPUs that do not report RDCL_NO, DerpOS flushes it
+before every VM entry (IA32_FLUSH_CMD, needs the microcode that offers it; without it there is no defence). A flush does
+not help against a sibling hyper-thread, which shares that cache while the guest runs: with Hyper-Threading on, a hostile
+guest may read data of whatever runs on the sibling. DerpOS does not stop siblings; turn Hyper-Threading off in the
+firmware where that matters.
+
 ## Linux guest
 
-`guest` (`docs/guest.md`) runs a kernel that is assumed to be hostile. Nested paging maps only the guest's own zeroed
+`guest` (`docs/guest.md`) runs a kernel that is assumed to be hostile. Nested paging (EPT) maps only the guest's own zeroed
 memory; there is no DMA, disk or device behind it. Every port and MSR leaves the guest except the registers that
 VMLOAD/VMSAVE swap; CPUID is an allow list, so no state the host does not swap is announced. An exit that is not
 handled ends the guest, as do a triple fault and memory beyond its RAM. String port access is emulated with every byte

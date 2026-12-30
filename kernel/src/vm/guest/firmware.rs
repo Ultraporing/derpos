@@ -6,8 +6,8 @@
 use super::fwcfg::FwCfg;
 use super::pci::Bus;
 use super::ram::Ram;
-use super::{Guest, lapics, svm};
-use crate::vm::svm::{Control, Registers};
+use super::{Guest, lapics};
+use crate::vm::hv::{self, Control, Registers};
 
 const IMAGE_MIN: usize = 64 << 10;
 /// Below the I/O APIC at 0xFEC00000.
@@ -29,7 +29,7 @@ impl Guest {
         screen: bool,
         cpus: usize,
     ) -> Result<Guest, &'static str> {
-        svm::available()?;
+        hv::available()?;
         if image.len() < IMAGE_MIN || image.len() > IMAGE_MAX || image.len() % 4096 != 0 {
             return Err("not a firmware image (64 KiB to 16 MiB, in whole pages, such as OVMF_CODE.fd)");
         }

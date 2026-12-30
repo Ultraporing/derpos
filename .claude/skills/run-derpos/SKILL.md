@@ -36,3 +36,5 @@ steps are listed at the top of `driver.rs`. Look at the screenshots you take.
 - Runs in parallel need no `--port`: derptool listens on free ports of its own and QEMU connects to them.
 - Wait for a line of `gui trace` (`expect:`, `new:`) instead of a fixed `wait:` before keys, clicks or typing.
 - QEMU ignores memory caching types: caching mistakes do not show up here.
+- QEMU's TCG has no Intel VT-x: test it in Bochs with `derptool bochs` and regress group `vtx` (`BOCHS_DIR`,
+  docs/guest.md). Never start Bochs by hand: its warnings open dialogs even without a window.

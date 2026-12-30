@@ -1,16 +1,14 @@
 //! The SVM hardware: the control block (VMCB), entering the guest and reading why it left.
 //! Offsets are those of the AMD64 manual, volume 2, appendix B.
 
-mod long;
 mod world;
 
-use super::Exit;
+use super::hv::{Event, Hardware, Io, Reason, Registers};
 use super::memory::Block;
 use crate::cpu;
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
-pub use world::Registers;
-use world::{debug_swap, set_xcr0, svm_enter, vector_swap};
+use world::svm_enter;
 
 const EFER: u32 = 0xC000_0080;
 const VM_CR: u32 = 0xC001_0114;
@@ -43,6 +41,26 @@ const RSP: usize = 0x5D8;
 const SEGMENTS: usize = 0x400; // ES, CS, SS, DS, FS, GS: selector, attributes, limit, base (16 bytes each)
 const RAX: usize = 0x5F8;
 const PAT: usize = 0x668;
+const CR4: usize = 0x548;
+const CR3: usize = 0x550;
+const CPL: usize = 0x4CB;
+const CR2: usize = 0x640;
+const EXIT_INT_INFO: usize = 0x88;
+const NEXT_RIP: usize = 0xC8;
+const INTERCEPTS_CR: usize = 0;
+/// Writes of CR8 (bit 16 + 8 of the CR intercept word at the start of the control block).
+const INTERCEPT_CR8_WRITE: u32 = 1 << 24;
+const INTERCEPTS_1_VINTR: u32 = 1 << 4;
+const INTERCEPTS_1_RDPMC: u32 = 1 << 15;
+/// RDTSCP (it shows the host's TSC_AUX), WBINVD, RDPRU.
+const INTERCEPTS_2_LINUX: u32 = 1 << 7 | 1 << 9 | 1 << 14;
+const EFER_SVME: u64 = 1 << 12;
+
+/// MSRs that VMLOAD and VMSAVE swap: the guest may use them without an exit.
+const PASSED: [u32; 10] =
+    [0x174, 0x175, 0x176, 0xC000_0081, 0xC000_0082, 0xC000_0083, 0xC000_0084, 0xC000_0100, 0xC000_0101, 0xC000_0102];
+
+pub const VMMCALL: [u8; 3] = [0x0F, 0x01, 0xD9];
 
 /// Can this CPU run guests the way `Machine` needs?
 pub fn available() -> Result<(), &'static str> {
@@ -90,141 +108,154 @@ fn reset_block(vmcb: &mut Block, io_map: u64, msr_map: u64, nested_root: u64) {
     vmcb.write(PAT, 0x0007_0406_0007_0406u64);
 }
 
-/// The vector state of a reset machine; XSTATE_BV (XSAVE header) stays 0, which loads the initial value of the rest.
-fn reset_fpu(fpu: &mut Block) {
-    fpu.write(0, 0x037Fu16);
-    fpu.write(24, 0x1F80u32);
-}
-
-pub struct Control {
+pub struct Svm {
     vmcb: Block,
     host_save: Block,  // VM_HSAVE_PA
     host_extra: Block, // FS, GS, TR and system call registers of the host (vmsave)
-    // VMRUN does not swap x87, SSE and AVX registers: the guest would see (and change) those of the host thread that
-    // runs it. `enter` saves the host's into `host_fpu` and loads the guest's own from `guest_fpu`, and back.
-    host_fpu: Block,
-    guest_fpu: Block,
-    // XCR0 is not in the VMCB either: the guest's (XSETBV), loaded while it runs
-    guest_xcr0: u64,
-    // DR0-DR3 are not swapped by VMRUN either (DR6 and DR7 are in the VMCB); `run_raw` keeps the guest's here
-    guest_dr: [u64; 4],
-    _io_map: Block,
+    io_map: Block,
     msr_map: Block,
 }
 
-impl Control {
-    pub fn new(nested_root: u64) -> Result<Control, &'static str> {
+impl Svm {
+    pub fn new(nested_root: u64) -> Result<Svm, &'static str> {
         let mut io_map = Block::new(3 * 4096)?;
         let mut msr_map = Block::new(2 * 4096)?;
         io_map.bytes().fill(0xFF); // every port leaves the guest
         msr_map.bytes().fill(0xFF); // and every MSR
         let mut vmcb = Block::new(4096)?;
-        let fpu_bytes = cpu::xsave_size().max(512).next_multiple_of(4096);
-        let mut guest_fpu = Block::new(fpu_bytes)?;
         reset_block(&mut vmcb, io_map.phys(), msr_map.phys(), nested_root);
-        reset_fpu(&mut guest_fpu);
-        Ok(Control {
-            vmcb,
-            host_save: Block::new(4096)?,
-            host_extra: Block::new(4096)?,
-            host_fpu: Block::new(fpu_bytes)?,
-            guest_fpu,
-            guest_xcr0: 1,
-            guest_dr: [0; 4],
-            _io_map: io_map,
-            msr_map,
-        })
+        Ok(Svm { vmcb, host_save: Block::new(4096)?, host_extra: Block::new(4096)?, io_map, msr_map })
     }
 
-    /// Back to the state `new` left it in (INIT of a processor), in the same memory.
-    pub fn reset(&mut self) {
+    fn intercept_cr8_writes(&mut self, on: bool) {
+        let cr: u32 = self.vmcb.read(INTERCEPTS_CR);
+        self.vmcb.write(INTERCEPTS_CR, if on { cr | INTERCEPT_CR8_WRITE } else { cr & !INTERCEPT_CR8_WRITE });
+    }
+
+    fn exit(&mut self) -> Reason {
+        let (info, address): (u64, u64) = (self.vmcb.read(EXIT_INFO_1), self.vmcb.read(EXIT_INFO_2));
+        match self.vmcb.read::<u64>(EXIT_CODE) {
+            // #DB and #AC are handed back to the guest and count as an interrupt of the host
+            0x41 => {
+                self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 1);
+                Reason::HostInterrupt
+            }
+            0x51 => {
+                self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 17 | 1 << 11);
+                Reason::HostInterrupt
+            }
+            0x18 => Reason::Cr8Write,
+            0x52 => Reason::MachineCheck,
+            0x60..=0x62 => Reason::HostInterrupt, // INTR, NMI, SMI
+            0x64 => Reason::Window,
+            0x72 => Reason::Cpuid,
+            0x74 => Reason::Iret,
+            0x76 => Reason::CacheDrop,
+            0x89 => Reason::CacheFlush,
+            0x78 => Reason::Halt,
+            // RDPMC, INVLPGA, the virtualisation instructions, RDTSCP, ICEBP, MONITOR, MWAIT, RDPRU
+            0x81 => Reason::Hypercall,
+            0x6F | 0x7A | 0x80 | 0x82..=0x88 | 0x8A..=0x8C | 0x8E => Reason::Undefined,
+            0x7B => Reason::Io(Io {
+                port: (info >> 16) as u16,
+                bytes: (info >> 4 & 7) as u8,
+                input: info & 1 != 0,
+                string: info & 0xC != 0,
+                next: address,
+            }),
+            0x7C => Reason::Msr { write: info & 1 != 0 },
+            0x7F => Reason::Shutdown,
+            0x8D => Reason::Xsetbv,
+            0x400 => Reason::MemoryFault { address, error: info, fetch: info & 1 << 4 != 0, walk: info & 1 << 33 != 0 },
+            code => Reason::Other(code),
+        }
+    }
+
+    fn window(&mut self, priority: u64) {
+        // V_IRQ; V_INTR_MASKING and the guest's task priority (V_TPR) stay
+        let tpr = u64::from(self.task_class());
+        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | 1 << 8 | priority | tpr);
+        let first: u32 = self.vmcb.read(INTERCEPTS_1);
+        self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_VINTR);
+        // while a window is wanted, the host carries out CR8 writes: it looks again itself, and QEMU 11.1 asserts on
+        // one that would open the window (helper_write_crN without the big lock)
+        self.intercept_cr8_writes(true);
+    }
+}
+
+impl Hardware for Svm {
+    fn enter(&mut self, registers: &mut Registers) -> Reason {
+        self.vmcb.write(TLB_CONTROL, 1u8); // flush: the thread may come from another CPU
+        cpu::wrmsr(EFER, cpu::rdmsr(EFER) | EFER_SVME);
+        cpu::wrmsr(VM_HSAVE_PA, self.host_save.phys());
+        // With GIF clear and IF set, a host interrupt ends the guest and is taken after STGI.
+        // SAFETY: interrupts are off, the control block and the two pages are ours, and `svm_enter` keeps the ABI.
+        unsafe {
+            asm!("clgi", "sti", options(nostack));
+            svm_enter(self.vmcb.phys(), self.host_extra.phys(), registers);
+            asm!("cli", "stgi", options(nostack));
+        }
+        self.exit()
+    }
+
+    fn reset(&mut self) {
         let nested_root = self.vmcb.read(NESTED_ROOT);
         self.vmcb.bytes().fill(0);
-        reset_block(&mut self.vmcb, self._io_map.phys(), self.msr_map.phys(), nested_root);
+        reset_block(&mut self.vmcb, self.io_map.phys(), self.msr_map.phys(), nested_root);
         self.msr_map.bytes().fill(0xFF);
-        self.guest_fpu.bytes().fill(0);
-        reset_fpu(&mut self.guest_fpu);
-        (self.guest_xcr0, self.guest_dr) = (1, [0; 4]);
     }
 
-    pub fn set_instruction(&mut self, rip: u64) {
+    fn whole_machine(&mut self) {
+        let first: u32 = self.vmcb.read(INTERCEPTS_1);
+        let second: u32 = self.vmcb.read(INTERCEPTS_2);
+        self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_RDPMC);
+        self.vmcb.write(INTERCEPTS_2, second | INTERCEPTS_2_LINUX);
+        for msr in PASSED {
+            // two bits per MSR (read, write); the second 2 KiB cover 0xC0000000 on
+            let base = if msr >= 0xC000_0000 { 0x800 } else { 0 };
+            let bit = (msr & 0x1FFF) as usize * 2;
+            self.msr_map.bytes()[base + bit / 8] &= !(3 << (bit % 8));
+        }
+    }
+
+    fn rax(&self) -> u64 {
+        self.vmcb.read(RAX)
+    }
+
+    fn set_rax(&mut self, value: u64) {
+        self.vmcb.write(RAX, value);
+    }
+
+    fn rip_full(&self) -> u64 {
+        self.vmcb.read(RIP)
+    }
+
+    fn set_instruction(&mut self, rip: u64) {
         self.vmcb.write(RIP, rip);
     }
 
-    /// Can the guest take an interrupt now (IF set, not right after STI or a stack segment load)?
-    pub fn interrupts_enabled(&self) -> bool {
-        self.rflags() & 1 << 9 != 0 && self.vmcb.read::<u64>(INTERRUPT_SHADOW) & 1 == 0
+    fn rsp_full(&self) -> u64 {
+        self.vmcb.read(RSP)
     }
 
-    /// The guest's interrupt flag alone (a pending shadow of STI does not count).
-    pub fn interrupt_flag(&self) -> bool {
-        self.rflags() & 1 << 9 != 0
+    fn set_rsp_full(&mut self, value: u64) {
+        self.vmcb.write(RSP, value);
     }
 
-    /// The guest was halted and is let go: no interrupt shadow keeps an interrupt out.
-    pub fn wake(&mut self) {
-        self.vmcb.write(INTERRUPT_SHADOW, 0u64);
+    fn flags(&self) -> u64 {
+        self.vmcb.read(RFLAGS)
     }
 
-    /// Puts the external interrupt `vector` into the guest at its next entry, if it can take one now.
-    pub fn inject(&mut self, vector: u8) -> bool {
-        if !self.ready() {
-            return false;
-        }
-        self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | vector as u64);
-        true
+    fn set_flags(&mut self, value: u64) {
+        self.vmcb.write(RFLAGS, value);
     }
 
-    /// Can the guest take an interrupt now, and does none wait for its next entry already?
-    pub fn ready(&self) -> bool {
-        self.interrupts_enabled() && self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 == 0
-    }
-
-    /// Leave the guest after its next IRET (to deliver the next waiting timer interrupt at once).
-    pub fn watch_iret(&mut self, on: bool) {
-        let bits: u32 = self.vmcb.read(INTERCEPTS_1);
-        self.vmcb.write(INTERCEPTS_1, if on { bits | 1 << 20 } else { bits & !(1 << 20) });
-    }
-
-    /// Is the guest in protected mode (a DOS extender switched it on)?
-    pub fn protected(&self) -> bool {
-        self.vmcb.read::<u64>(CR0) & 1 != 0
-    }
-
-    /// Goes behind the 2 byte instruction (CPUID, RDMSR, WRMSR) that stopped the guest.
-    pub fn skip(&mut self) {
-        let rip: u64 = self.vmcb.read(RIP);
-        self.vmcb.write(RIP, rip + 2);
-    }
-
-    pub fn eax(&self) -> u32 {
-        self.vmcb.read::<u64>(RAX) as u32
-    }
-
-    pub fn set_eax(&mut self, value: u32) {
-        self.vmcb.write(RAX, value as u64);
-    }
-
-    /// Like `inject`, but also while the interrupt flag is clear: for the moment right before an IRET.
-    pub fn inject_forced(&mut self, vector: u8) -> bool {
-        if self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 != 0 {
-            return false;
-        }
-        self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | vector as u64);
-        true
-    }
-
-    // ---- protected mode (the DPMI host) ----
-
-    /// Segment register `index` as the guest's CPU holds it: (selector, attributes, limit, base).
-    pub fn descriptor(&self, index: usize) -> (u16, u16, u32, u64) {
+    fn descriptor(&self, index: usize) -> (u16, u16, u32, u64) {
         let at = SEGMENTS + index * 16;
         (self.vmcb.read(at), self.vmcb.read(at + 2), self.vmcb.read(at + 4), self.vmcb.read(at + 8))
     }
 
-    /// Sets a segment register (0 ES, 1 CS, 2 SS, 3 DS, 4 FS, 5 GS) or a table register (6 GDTR, 7 LDTR, 8 IDTR,
-    /// 9 TR) with all of its cached parts.
-    pub fn set_descriptor(&mut self, index: usize, selector: u16, attributes: u16, limit: u32, base: u64) {
+    fn set_descriptor(&mut self, index: usize, selector: u16, attributes: u16, limit: u32, base: u64) {
         let at = SEGMENTS + index * 16;
         self.vmcb.write(at, selector);
         self.vmcb.write(at + 2, attributes);
@@ -232,168 +263,151 @@ impl Control {
         self.vmcb.write(at + 8, base);
     }
 
-    pub fn cr0(&self) -> u64 {
-        self.vmcb.read(CR0)
-    }
-
-    pub fn set_cr0(&mut self, value: u64) {
-        self.vmcb.write(CR0, value);
-    }
-
-    /// The privilege level the guest runs at (the host keeps its DPMI clients at 0).
-    pub fn set_cpl(&mut self, level: u8) {
-        self.vmcb.write(0x4CB, level);
-    }
-
-    pub fn rip_full(&self) -> u64 {
-        self.vmcb.read(RIP)
-    }
-
-    pub fn rsp_full(&self) -> u64 {
-        self.vmcb.read(RSP)
-    }
-
-    pub fn set_rsp_full(&mut self, value: u64) {
-        self.vmcb.write(RSP, value);
-    }
-
-    pub fn eflags(&self) -> u32 {
-        self.vmcb.read::<u64>(RFLAGS) as u32
-    }
-
-    pub fn set_eflags(&mut self, value: u32) {
-        self.vmcb.write(RFLAGS, value as u64 | 2);
-    }
-
-    pub fn eax_full(&self) -> u32 {
-        self.vmcb.read::<u64>(RAX) as u32
-    }
-
-    pub fn rip(&self) -> u16 {
-        self.vmcb.read::<u64>(RIP) as u16
-    }
-
-    pub fn rsp(&self) -> u16 {
-        self.vmcb.read::<u64>(RSP) as u16
-    }
-
-    pub fn set_rsp(&mut self, value: u16) {
-        let old: u64 = self.vmcb.read(RSP);
-        self.vmcb.write(RSP, old & !0xFFFF | value as u64);
-    }
-
-    pub fn rflags(&self) -> u16 {
-        self.vmcb.read::<u64>(RFLAGS) as u16
-    }
-
-    pub fn set_rflags(&mut self, value: u16) {
-        let old: u64 = self.vmcb.read(RFLAGS);
-        self.vmcb.write(RFLAGS, old & !0xFFFF | value as u64 | 2);
-    }
-
-    pub fn accumulator(&self) -> u16 {
-        self.vmcb.read::<u64>(RAX) as u16
-    }
-
-    /// Segment register `index` (0 ES, 1 CS, 2 SS, 3 DS, 4 FS, 5 GS) as a real mode segment.
-    pub fn segment(&self, index: usize) -> u16 {
-        self.vmcb.read::<u16>(SEGMENTS + index * 16)
-    }
-
-    pub fn set_segment(&mut self, index: usize, selector: u16) {
+    fn set_segment(&mut self, index: usize, selector: u16) {
         self.vmcb.write(SEGMENTS + index * 16, selector);
         self.vmcb.write(SEGMENTS + index * 16 + 8, (selector as u64) << 4);
     }
 
-    pub fn set_accumulator(&mut self, value: u32, bytes: u8) {
-        let old: u64 = self.vmcb.read(RAX);
-        let new = match bytes {
-            1 => old & !0xFF | (value & 0xFF) as u64,
-            2 => old & !0xFFFF | (value & 0xFFFF) as u64,
-            _ => value as u64,
+    fn cr0(&self) -> u64 {
+        self.vmcb.read(CR0)
+    }
+
+    fn set_cr0(&mut self, value: u64) {
+        self.vmcb.write(CR0, value);
+    }
+
+    fn cr3(&self) -> u64 {
+        self.vmcb.read(CR3)
+    }
+
+    fn set_cr3(&mut self, value: u64) {
+        self.vmcb.write(CR3, value);
+    }
+
+    fn cr4(&self) -> u64 {
+        self.vmcb.read(CR4)
+    }
+
+    fn set_cr4(&mut self, value: u64) {
+        self.vmcb.write(CR4, value);
+    }
+
+    fn set_cr2(&mut self, address: u64) {
+        self.vmcb.write(CR2, address);
+    }
+
+    fn efer(&self) -> u64 {
+        self.vmcb.read::<u64>(GUEST_EFER) & !EFER_SVME
+    }
+
+    fn set_efer(&mut self, value: u64) {
+        self.vmcb.write(GUEST_EFER, value | EFER_SVME); // SVME must stay set
+    }
+
+    fn pat(&self) -> u64 {
+        self.vmcb.read(PAT)
+    }
+
+    fn set_pat(&mut self, value: u64) {
+        self.vmcb.write(PAT, value);
+    }
+
+    fn cpl(&self) -> u8 {
+        self.vmcb.read(CPL)
+    }
+
+    fn set_cpl(&mut self, level: u8) {
+        self.vmcb.write(CPL, level);
+    }
+
+    fn shadow(&self) -> bool {
+        self.vmcb.read::<u64>(INTERRUPT_SHADOW) & 1 != 0
+    }
+
+    fn end_shadow(&mut self) {
+        self.vmcb.write(INTERRUPT_SHADOW, 0u64);
+    }
+
+    fn pending(&self) -> bool {
+        self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 != 0
+    }
+
+    fn put(&mut self, event: Event) {
+        let value = match event {
+            Event::Interrupt(vector) => vector.into(),
+            Event::Nmi => 2 << 8 | 2,
+            Event::Exception { vector, error } => {
+                let code = error.map_or(0, |e| 1 << 11 | u64::from(e) << 32);
+                3 << 8 | u64::from(vector) | code
+            }
         };
-        self.vmcb.write(RAX, new);
+        self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | value);
     }
 
-    /// Runs the guest until it leaves.
-    pub fn enter(&mut self, registers: &mut Registers) -> Exit {
-        self.run_raw(registers);
-        self.exit()
+    fn redeliver(&mut self) {
+        let cut: u64 = self.vmcb.read(EXIT_INT_INFO);
+        if cut >> 31 & 1 != 0 && !self.pending() {
+            self.vmcb.write(EVENT_INJECTION, cut);
+        }
     }
 
-    /// Runs the guest until it leaves; the SVM exit code. #DB and #AC are handed back to the guest and count as an
-    /// interrupt of the host.
-    pub fn run_raw(&mut self, registers: &mut Registers) -> u64 {
-        self.vmcb.write(TLB_CONTROL, 1u8); // flush: the thread may come from another CPU
-        let enabled = cpu::interrupts_enabled();
-        cpu::cli(); // stay on this CPU
-        cpu::wrmsr(EFER, cpu::rdmsr(EFER) | 1 << 12);
-        cpu::wrmsr(VM_HSAVE_PA, self.host_save.phys());
-        // With GIF clear and IF set, a host interrupt ends the guest and is taken after STGI.
-        // interrupts are off until the guest runs (GIF is clear inside), so no thread switch can see the guest's
-        // vector registers or lose the host thread's
-        vector_swap(self.host_fpu.virt(), self.guest_fpu.virt());
-        debug_swap(&mut self.guest_dr);
-        set_xcr0(self.guest_xcr0);
-        unsafe {
-            asm!("clgi", "sti", options(nostack));
-            svm_enter(self.vmcb.phys(), self.host_extra.phys(), registers);
-            asm!("cli", "stgi", options(nostack));
-        }
-        set_xcr0(cpu::xsave_mask());
-        vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
-        debug_swap(&mut self.guest_dr);
-        if enabled {
-            cpu::sti();
-        }
-        match self.vmcb.read::<u64>(EXIT_CODE) {
-            0x41 => self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 1),
-            0x51 => self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 17 | 1 << 11),
-            code => return code,
-        }
-        0x60
+    fn advance(&mut self, length: u64) {
+        let rip = self.rip_full();
+        let next: u64 = self.vmcb.read(NEXT_RIP);
+        let known = next.wrapping_sub(rip).wrapping_sub(1) < 15;
+        self.set_instruction(if known { next } else { rip.wrapping_add(length) });
+        self.end_shadow();
     }
 
-    fn exit(&mut self) -> Exit {
-        match self.vmcb.read::<u64>(EXIT_CODE) {
-            0x41 | 0x51 => Exit::Interrupted,
-            0x60 | 0x61 => Exit::Interrupted,
-            0x74 => Exit::Iret,
-            0x78 => Exit::Halt,
-            // VMMCALL: the caller continues after its 3 bytes
-            0x81 => {
-                let (cs, ip) = (self.segment(1), self.rip());
-                self.set_instruction(ip as u64 + 3);
-                Exit::Call { cs, ip }
-            }
-            0x7B => {
-                let info: u64 = self.vmcb.read(EXIT_INFO_1);
-                let (port, bytes) = ((info >> 16) as u16, (info >> 4 & 7) as u8);
-                if info & 0xC != 0 {
-                    return Exit::Other(0x7B); // string and repeated forms are not served yet
-                }
-                let next: u64 = self.vmcb.read(EXIT_INFO_2);
-                self.set_instruction(next);
-                if info & 1 != 0 {
-                    return Exit::In { port, bytes };
-                }
-                let value = self.vmcb.read::<u64>(RAX) & (u64::MAX >> (64 - 8 * bytes.clamp(1, 4) as u32));
-                Exit::Out { port, value: value as u32, bytes }
-            }
-            0x400 => {
-                // nested page fault: the guest touched memory that is not its RAM
-                let (info, address): (u64, u64) = (self.vmcb.read(EXIT_INFO_1), self.vmcb.read(EXIT_INFO_2));
-                crate::println!(
-                    "[guest memory fault at {address:#x}, error {info:#x}, eip {:#x}, cs {:x?}, cr0 {:#x}, rsp {:#x} ss {:x?}]",
-                    self.rip_full(),
-                    self.descriptor(1),
-                    self.cr0(),
-                    self.rsp_full(),
-                    self.descriptor(2)
-                );
-                Exit::Other(0x400)
-            }
-            code => Exit::Other(code),
-        }
+    fn sees_iret(&self) -> bool {
+        true
+    }
+
+    fn watch_iret(&mut self, on: bool) {
+        let bits: u32 = self.vmcb.read(INTERCEPTS_1);
+        self.vmcb.write(INTERCEPTS_1, if on { bits | 1 << 20 } else { bits & !(1 << 20) });
+    }
+
+    fn want_window(&mut self) {
+        // priority 15, V_IGN_TPR
+        self.window(1 << 20 | 0xF << 16);
+    }
+
+    // A window at the priority of the interrupt would open at once on QEMU 11.1, over and over.
+    fn watch_task_priority(&mut self) {
+        self.close_window();
+        self.intercept_cr8_writes(true);
+    }
+
+    fn close_window(&mut self) {
+        let tpr = u64::from(self.task_class());
+        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | tpr);
+        let first: u32 = self.vmcb.read(INTERCEPTS_1);
+        self.vmcb.write(INTERCEPTS_1, first & !INTERCEPTS_1_VINTR);
+        self.intercept_cr8_writes(false);
+    }
+
+    fn task_class(&self) -> u8 {
+        self.vmcb.read::<u8>(VIRTUAL_INTERRUPTS) & 0xF
+    }
+
+    fn set_task_class(&mut self, class: u8) {
+        self.vmcb.write(VIRTUAL_INTERRUPTS, class & 0xF);
+    }
+
+    // the host keeps track itself (`Vcpu::nmi_blocked`)
+    fn in_nmi(&self) -> bool {
+        false
+    }
+
+    fn takes_nmi(&self) -> bool {
+        !self.pending() && !self.shadow()
+    }
+
+    // NMIs are tracked by watching the IRET instead
+    fn want_nmi_window(&mut self) {}
+
+    fn blocks_nmi(&self) -> bool {
+        false
     }
 }
