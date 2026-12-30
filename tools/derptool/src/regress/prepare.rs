@@ -118,6 +118,9 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("Z32FLG.EXE", crate::pe32::flags()),
         ("Z32WIN.EXE", crate::pe32::window()),
         ("Z32DLG.EXE", crate::pe32::dialogs()),
+        ("Z32SEH.EXE", crate::pe32::exceptions()),
+        ("Z32SEHL.EXE", crate::pe32::looping_handlers()),
+        ("Z32SEHR.EXE", crate::pe32::raising_handler()),
     ]
     .into_iter()
     .map(|(name, bytes)| {
@@ -126,9 +129,11 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         format!("{name}={}", file.display())
     })
     .collect();
-    if let Some(built) = crate::c32::build(root, work) {
-        let program = built.unwrap_or_else(|e| fatal(&format!("cl.exe does not build c32.c: {e}")));
-        ne.push(format!("Z32C.EXE={}", program.display()));
+    for (source, name) in crate::c32::PROGRAMS {
+        if let Some(built) = crate::c32::build(root, work, source, name) {
+            let program = built.unwrap_or_else(|e| fatal(&format!("cl.exe does not build {source}: {e}")));
+            ne.push(format!("{name}={}", program.display()));
+        }
     }
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
     fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));

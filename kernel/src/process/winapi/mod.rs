@@ -130,7 +130,7 @@ mod dll;
 mod dllcalls;
 mod dllsearch;
 mod environ;
-mod faults;
+pub(in crate::process) mod faults;
 mod fileops;
 mod files;
 mod find;

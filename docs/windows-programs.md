@@ -311,7 +311,8 @@ beside the program or in the installation, that one is used. `memcpy`, `strlen`,
 `derpbase.dll`, with unwind information, so that a fault in them can be caught.
 
 Not yet: the history table of `RtlLookupFunctionEntry`, dynamic exception specifications (`throw(type)`, removed in
-C++17), an exception in a `__finally` block that leaves a running unwind (a collided unwind), and faults of 32 bit programs.
+C++17), and an exception in a `__finally` block that leaves a running unwind (a collided unwind). 32-bit programs have
+their own, frame based handling (below).
 
 ## 32-bit programs (PE32)
 
@@ -351,9 +352,16 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   one at a time under a loader lock. `ExitProcess`, the return of the entry point and the end of the last thread
   give them the process detach call, after the other threads are stopped; critical sections and mutexes those held
   do not block it.
-- An exception (`RaiseException`, a C++ `throw`, a fault) ends the program, whichever thread it is in.
-- Not yet: exception handlers, APCs, thread pools, child processes, overlapped
-  I/O. FS points to the thread environment block with the usual first fields. Tested with programs made for
+- Exceptions (frame based, `userland/windows/winbase/src/seh32`, in `derpbase32.dll`, which every 32-bit program has):
+  `RaiseException`, `RtlUnwind`, vectored handlers, the unhandled exception filter and CPU faults reach the handlers
+  the program registers at `fs:[0]`, so `__try`/`__except`/`__finally` and C++ exceptions of Microsoft's compiler work
+  in every thread. A registration must lie in the thread's stack, aligned and above the one before it; else the walk
+  ends. An exception nobody handles ends that program only: with its code, or for a fault as before (exit code 139).
+- Not yet: stack overflows as exceptions (they end the program), the SafeSEH tables are not consulted, `__finally`
+  blocks do not run when the unhandled exception filter asks to run the handler. An exception that leaves a window
+  procedure or `DllMain` for a handler outside it is not told to the kernel, which still waits for that call to
+  return. APCs, thread pools, child processes, overlapped I/O.
+  FS points to the thread environment block with the usual first fields. Tested with programs made for
   this repository (`z32win.exe` for the windows), one of them (by hand) a `cl /MD` program with a DLL.
 
 ## File mappings
