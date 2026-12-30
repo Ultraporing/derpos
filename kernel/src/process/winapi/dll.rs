@@ -209,10 +209,7 @@ impl Process {
         let found = match stem.as_str() {
             "shlwapi" => Found::File(String::from("/@windows/shlwapi.dll"), SHLWAPI.to_vec()),
             "derpbase" => Found::File(String::from("/@windows/derpbase.dll"), DERPBASE.to_vec()),
-            "dsound" => match self.find_dll(name, by_path, fetch) {
-                Found::Missing => Found::File(String::from("/@windows/dsound.dll"), DSOUND.to_vec()),
-                found => found,
-            },
+            "dsound" => self.find_dsound(name, by_path, fetch),
             _ => self.find_dll(name, by_path, fetch),
         };
         let (path, file) = match found {
@@ -270,6 +267,21 @@ impl Process {
             self.winx.init.push(dllcalls::Notify { function: entry, module: base, main: true });
         }
         Some(self.needed(base))
+    }
+
+    /// `dsound.dll`: the program's own file wins, DerpOS's stands in for a name that finds none and for the path of
+    /// the installed one. Any other path without a file finds nothing.
+    fn find_dsound(&mut self, name: &str, by_path: bool, fetch: &mut Fetch<'_>) -> Found {
+        const OWN: &str = "/@windows/dsound.dll";
+        let installed = by_path && installed_dsound(name);
+        if installed && let Some(base) = self.loaded_from(OWN) {
+            return Found::Loaded(base);
+        }
+        let found = if installed { Found::Missing } else { self.find_dll(name, by_path, fetch) };
+        match found {
+            Found::Missing if installed || !by_path => Found::File(String::from(OWN), DSOUND.to_vec()),
+            found => found,
+        }
     }
 
     /// The DLL that is being mapped, if there is one, needs the DLL at `base`.

@@ -6,6 +6,8 @@ use crate::*;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+/// Devices that are open: they share the channel and the primary volume, which last as long as there is one.
+static DEVICES: AtomicU32 = AtomicU32::new(0);
 const MAGIC: u32 = 0x4453_4456;
 const IID_DIRECTSOUND: u128 = guid_of(0x279A_FA83, 0x4981, 0x11CE, 0xA521_0020_AF0B_E560);
 const IID_DIRECTSOUND8: u128 = guid_of(0xC50A_7E93, 0xF395, 0x4834, 0x9EF6_7FA9_9DE5_0966);
@@ -38,6 +40,32 @@ unsafe fn this<'a>(this: *mut u8) -> Option<&'a mut Device> {
     unsafe { (this as *mut Device).as_mut() }.filter(|d| d.magic == MAGIC)
 }
 
+pub fn any_open() -> bool {
+    DEVICES.load(Ordering::Relaxed) != 0
+}
+
+/// Counts a new device in; false without a sound card.
+fn join() -> bool {
+    let _guard = sys::lock();
+    // SAFETY: plain call
+    if unsafe { sys::DerpAudioOpen() } == 0 {
+        return false;
+    }
+    if DEVICES.fetch_add(1, Ordering::Relaxed) == 0 {
+        mix::MASTER.store(mix::FULL, Ordering::Relaxed);
+    }
+    true
+}
+
+/// Counts a device out; the lock is held.
+fn leave() {
+    if DEVICES.fetch_sub(1, Ordering::Relaxed) == 1 {
+        mix::MASTER.store(mix::FULL, Ordering::Relaxed);
+        // SAFETY: plain call
+        unsafe { sys::DerpAudioClose() };
+    }
+}
+
 /// A new device, if there is a sound card.
 ///
 /// # Safety
@@ -50,13 +78,14 @@ unsafe fn open(out: *mut *mut Device, outer: usize) -> u32 {
     if outer != 0 {
         return NOAGGREGATION;
     }
-    // SAFETY: plain call
-    if unsafe { sys::DerpAudioOpen() } == 0 {
-        return NODRIVER;
-    }
     let device = sys::alloc(size_of::<Device>()) as *mut Device;
     if device.is_null() {
         return OUTOFMEMORY;
+    }
+    if !join() {
+        // SAFETY: just made, and nobody else has it
+        unsafe { sys::free(device as *mut u8) };
+        return NODRIVER;
     }
     // SAFETY: new memory of a device's size, and `out` as above
     unsafe {
@@ -141,6 +170,7 @@ unsafe extern "system" fn release(object: *mut u8) -> u32 {
             let _guard = sys::lock();
             device.magic = 0;
             buffer::silence(device);
+            leave();
         }
         // SAFETY: the last reference is gone
         unsafe { sys::free(object) };

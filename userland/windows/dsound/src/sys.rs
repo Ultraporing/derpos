@@ -24,6 +24,8 @@ unsafe extern "system" {
     pub fn DerpAudioWrite(samples: *const i16, frames: u32) -> u32;
     /// Frames queued and not yet taken by the mixer.
     pub fn DerpAudioQueued() -> u32;
+    /// Gives the channel back.
+    pub fn DerpAudioClose() -> u32;
 }
 
 /// Zeroed memory of its own pages (the process heap never gives memory back); null if there is none.

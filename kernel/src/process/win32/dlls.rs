@@ -25,7 +25,7 @@ static DERPBASE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase32.
 const OWN: &str = "derpbase32";
 /// `userland/windows/dsound`: for programs without a `dsound.dll` of their own.
 static DSOUND32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dsound32.dll"));
-const DSOUND_PATH: &str = "/@windows/dsound32.dll";
+pub(super) const DSOUND_PATH: &str = "/@windows/dsound32.dll";
 /// The functions of USER32 that run in the program, from that DLL.
 const IN_PROGRAM: &[&str] = &[
     "MessageBoxA",
@@ -161,6 +161,8 @@ pub(super) fn candidates(folders: &[String], file: &str, stem: &str, no_installe
         // a copy planted beside a program must not replace the system's two C runtimes
         "msvcrt" | "ucrtbase" => list.insert(0, installed),
         _ if RUNTIME_DLLS.contains(&stem) && !no_installed => list.push(installed),
+        // after the program's own file; a path never ends here (`load.rs`)
+        "dsound" => list.push(String::from(DSOUND_PATH)),
         _ => {}
     }
     list
@@ -310,9 +312,11 @@ impl Loader {
         // DerpOS's own DLL is never a file of the volume
         let found = match stem {
             OWN => Some((String::from("/@windows/derpbase32.dll"), DERPBASE32.to_vec())),
-            _ => list.iter().find_map(|path| fetch(path).map(|file| (path.clone(), file))),
+            _ => list.iter().find_map(|path| match path.as_str() {
+                DSOUND_PATH => Some((path.clone(), DSOUND32.to_vec())),
+                _ => fetch(path).map(|file| (path.clone(), file)),
+            }),
         };
-        let found = found.or_else(|| (stem == "dsound").then(|| (String::from(DSOUND_PATH), DSOUND32.to_vec())));
         let Some((path, file)) = found else { return Ok(None) };
         // the size only chooses the place: the file is checked as it is loaded
         let size = image::size_of(&file).filter(|&s| s <= image::IMAGE_LIMIT).ok_or("not a PE32 DLL")?;

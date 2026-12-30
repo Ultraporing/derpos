@@ -35,6 +35,10 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "DerpAudioOpen" => p.audio_open(),
         "DerpAudioWrite" => p.audio_write(a[0], a[1]),
         "DerpAudioQueued" => p.winx.audio.as_ref().map_or(0, Stream::queued),
+        "DerpAudioClose" => {
+            p.winx.audio = None;
+            0
+        }
         _ => return Done::Next,
     })
 }

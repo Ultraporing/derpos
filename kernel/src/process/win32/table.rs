@@ -191,4 +191,5 @@ const KERNEL32: &[Function] = &[
     f("DerpAudioOpen", 0, 0),
     f("DerpAudioWrite", 2, 0b01),
     f("DerpAudioQueued", 0, 0),
+    f("DerpAudioClose", 0, 0),
 ];

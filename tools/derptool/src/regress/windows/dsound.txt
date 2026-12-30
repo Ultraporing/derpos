@@ -9,3 +9,6 @@ ds: another rate ok
 ds: half the volume ok
 ds: no joystick ok
 ds: released ok
+ds: timer ok
+ds: library by path ok
+ds: opened again ok

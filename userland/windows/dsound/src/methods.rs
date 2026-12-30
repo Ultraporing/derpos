@@ -67,7 +67,7 @@ methods! {
             let _guard = sys::lock();
             let block = b.format.block();
             let heard = b.heard() * block;
-            let mixed = if b.playing && !b.ended { b.position % b.frames().max(1) * block } else { heard };
+            let mixed = if b.playing { b.write_frame() * block } else { heard };
             (heard, mixed)
         };
         // SAFETY: either may be null
@@ -131,8 +131,7 @@ methods! {
         let offset = if flags & 1 != 0 {
             let _guard = sys::lock();
             b.heard();
-            let mixed = b.position % b.frames().max(1);
-            mixed * b.format.block()
+            b.write_frame() * b.format.block()
         } else {
             offset
         };
@@ -154,6 +153,9 @@ methods! {
     }
     fn play(b, _reserved: u32, _priority: u32, flags: u32) {
         let _guard = sys::lock();
+        if !crate::device::any_open() {
+            return INVALIDCALL;
+        }
         b.heard();
         b.looping = flags & 1 != 0;
         if !b.shared.is_null() && !mix::start() {

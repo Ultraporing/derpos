@@ -50,8 +50,25 @@ unsafe fn run() {
         report("half the volume", sounds::quieter(device));
         let mut mm = [0u32; 4];
         report("no joystick", joyGetNumDevs() == 0 && joyGetPos(0, mm.as_mut_ptr()) == 165);
+        let (mut caps, mut time) = ([0; 2], [0; 3]);
+        let timer = timeGetDevCaps(&mut caps, 8) == 0 && caps[0] == 1 && timeGetSystemTime(&mut time, 12) == 0;
+        report("timer", timer && time[0] == 1);
+        report("library by path", paths());
         // left playing without a sound: the program ends with the mixer thread at work
         report("released", sounds::left_playing(device) && device.release() == 0);
+        let mut again = com::null_mut();
+        let reopened = DirectSoundCreate8(null(), &mut again, 0) == 0 && sounds::left_playing(again);
+        report("opened again", reopened);
+    }
+}
+
+/// A path with no file loads nothing; the installed Windows' path loads DerpOS's, once.
+unsafe fn paths() -> bool {
+    // SAFETY: names that end in zero
+    unsafe {
+        let nowhere = LoadLibraryA(c"C:\\nowhere\\dsound.dll".as_ptr().cast());
+        let installed = LoadLibraryA(c"C:\\Windows\\System32\\dsound.dll".as_ptr().cast());
+        nowhere == 0 && installed != 0 && installed == LoadLibraryA(c"dsound.dll".as_ptr().cast())
     }
 }
 

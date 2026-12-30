@@ -96,4 +96,5 @@ pub(super) const MORE_API: &[&str] = &[
     "DerpAudioOpen",
     "DerpAudioWrite",
     "DerpAudioQueued",
+    "DerpAudioClose",
 ];

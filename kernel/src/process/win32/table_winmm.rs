@@ -7,6 +7,8 @@ pub(super) const WINMM: &[Function] = &[
     f("timeGetTime", 0, 0),
     f("timeBeginPeriod", 1, 0),
     f("timeEndPeriod", 1, 0),
+    f("timeGetDevCaps", 2, 0b01),
+    f("timeGetSystemTime", 2, 0b01),
     f("joyGetNumDevs", 0, 0),
     f("joyGetPos", 2, 0b10),
     f("joyGetPosEx", 2, 0b10),

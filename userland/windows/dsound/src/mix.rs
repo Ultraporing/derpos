@@ -62,12 +62,11 @@ pub fn start() -> bool {
 
 unsafe extern "system" fn run(_: usize) -> u32 {
     loop {
-        {
+        // the lock is free between two chunks, so that the program's calls do not wait for a whole refill
+        loop {
             let _guard = sys::lock();
-            while buffer::any_playing() && queued() < AHEAD {
-                if !chunk() {
-                    break;
-                }
+            if !(buffer::any_playing() && queued() < AHEAD && chunk()) {
+                break;
             }
         }
         // SAFETY: plain call

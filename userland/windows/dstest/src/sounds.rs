@@ -70,8 +70,18 @@ unsafe fn run_out(buffer: Buffer, bytes: u32) -> bool {
     let (mut last, mut steps) = (0, 0);
     // SAFETY: a live buffer
     unsafe {
+        let mut written = 0;
         for _ in 0..500 {
             let now = position(buffer);
+            let mut write = u32::MAX;
+            buffer.get_current_position(nothing(), &mut write);
+            // the write cursor never goes back to the start while the sound plays
+            if status(buffer) != 0 {
+                if write >= bytes || write < written {
+                    return false;
+                }
+                written = write;
+            }
             if status(buffer) == 0 {
                 Sleep(200);
                 return steps >= 3 && position(buffer) == 0;

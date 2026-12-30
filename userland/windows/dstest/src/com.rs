@@ -20,6 +20,7 @@ imports! { "kernel32";
     pub fn GetStdHandle(which: u32) -> usize;
     pub fn WriteFile(file: usize, data: *const u8, length: u32, written: *mut u32, overlapped: usize) -> i32;
     pub fn GetModuleHandleA(name: *const u8) -> usize;
+    pub fn LoadLibraryA(name: *const u8) -> usize;
     pub fn GetProcAddress(module: usize, name: *const u8) -> *const c_void;
 }
 
@@ -32,6 +33,8 @@ imports! { "dsound";
 
 imports! { "winmm";
     pub fn joyGetNumDevs() -> u32;
+    pub fn timeGetDevCaps(caps: *mut [u32; 2], size: u32) -> u32;
+    pub fn timeGetSystemTime(time: *mut [u32; 3], size: u32) -> u32;
     pub fn joyGetPos(number: u32, info: *mut u32) -> u32;
 }
 

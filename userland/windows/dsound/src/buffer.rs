@@ -88,6 +88,13 @@ impl Buffer {
         offset.checked_div(self.format.block()).unwrap_or(0)
     }
 
+    /// The frame the mixer takes next. A sound played once that is all mixed stays at its last frame: going back to
+    /// 0 would tell the program that all of it may be written again.
+    pub fn write_frame(&self) -> u32 {
+        let frames = self.frames().max(1);
+        if self.looping { self.position % frames } else { self.position.min(frames - 1) }
+    }
+
     pub fn frames(&self) -> u32 {
         if self.shared.is_null() { 0 } else { self.frame_of(self.bytes) }
     }
