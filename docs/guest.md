@@ -155,7 +155,8 @@ Alpine Linux and OVMF to their shells. Not tried: real Intel hardware.
 
 Open: under Bochs, which has one processor, a Linux guest with two or more (`-p`) stops while it starts the second
 one, and DerpOS with it. It does so on the AMD-V model too and did before VT-x; QEMU with one processor runs such a
-guest. Guests with several processors are therefore untested on VT-x.
+guest (also with `-icount`). The host timer is armed at the last entry, which still never leaves: this looks like a
+fault of the emulation. Guests with several processors are therefore untested on VT-x.
 
 ## Tests
 
