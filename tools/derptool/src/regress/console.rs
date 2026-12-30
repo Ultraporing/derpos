@@ -60,6 +60,10 @@ pub fn g_shell(r: &mut R) {
         o[0].contains("identity map: not in the page tables of the kernel and of programs"),
     );
     r.check(
+        "no page of the kernel image is both writable and executable",
+        o[0].contains("kernel image pages:            none both writable and executable"),
+    );
+    r.check(
         "the kernel image, heap and stacks are in the upper half",
         o[0].contains("kernel image, heap and stacks: in the upper half"),
     );

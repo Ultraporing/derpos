@@ -1,14 +1,18 @@
 //! Moves the kernel image into the higher half, first thing after the firmware is left. Its pages get a second mapping
-//! at `WINDOW + physical address` (PML4 slot 510), its base relocations are applied for that address and execution
+//! (writable and executable until `paging::init` replaces it with one per section) at `WINDOW + physical address` (PML4 slot 510), its base relocations are applied for that address and execution
 //! continues there; the identity map is kept only for the code that needs it (`paging::drop_identity`). Heap and stacks
 //! follow once the physical map exists (`mem::rebase`).
 
 use core::arch::asm;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Where the image window starts: the image at physical address `p` is found at `WINDOW + p`.
 pub const WINDOW: u64 = 0xFFFF_FF00_0000_0000;
 /// PML4 slot of the window.
 pub const SLOT: usize = 510;
+
+/// Where the image lies in physical memory.
+static BASE: AtomicU64 = AtomicU64::new(0);
 
 const PRESENT_WRITE: u64 = 3;
 const HUGE: u64 = 0x80;
@@ -41,10 +45,34 @@ unsafe fn headers(base: u64) -> Image {
     }
 }
 
-/// The entry of the window for the kernel's own page tables.
-pub fn entry() -> u64 {
-    // SAFETY: written once by `enter`, before anything else runs
-    unsafe { (&raw const ROOT).cast::<u64>().add(SLOT).read() }
+/// A part of the image and what may be done with it.
+pub struct Part {
+    pub physical: u64,
+    pub length: u64,
+    pub writable: bool,
+    pub executable: bool,
+}
+
+/// The headers and the sections of the image, as its headers name them; nothing else of it is ever used.
+pub fn parts(mut visit: impl FnMut(Part)) {
+    let base = BASE.load(Ordering::Relaxed);
+    // SAFETY: the headers of the running image, which the firmware loaded and checked, seen through the window
+    unsafe {
+        let at = WINDOW + base;
+        let read = |offset: u64| ((at + offset) as *const u32).read_unaligned() as u64;
+        let header = read(0x3C);
+        let sections = read(header + 6) & 0xFFFF;
+        let table = header + 24 + (read(header + 20) & 0xFFFF);
+        visit(Part { physical: base, length: read(header + 24 + 60), writable: false, executable: false });
+        for section in 0..sections {
+            let entry = table + 40 * section;
+            let (length, offset, kind) = (read(entry + 8), read(entry + 12), read(entry + 36));
+            // IMAGE_SCN_MEM_WRITE and IMAGE_SCN_MEM_EXECUTE
+            let (writable, executable) = (kind & 0x8000_0000 != 0, kind & 0x2000_0000 != 0);
+            assert!(offset % 4096 == 0 && !(writable && executable), "a section the window cannot protect");
+            visit(Part { physical: base + offset, length, writable, executable });
+        }
+    }
 }
 
 /// Builds tables that are the firmware's plus the window, and switches to them.
@@ -112,6 +140,7 @@ pub unsafe fn enter(base: u64, then: extern "win64" fn(u64) -> !, argument: u64)
     let target = then as usize as u64 + WINDOW;
     // SAFETY: the caller's promise
     unsafe {
+        BASE.store(base, Ordering::Relaxed);
         let image = headers(base);
         map_window(base, image.size);
         relocate(base, &image);

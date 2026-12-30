@@ -72,7 +72,7 @@ pub use request::{NOT_OF_SYSTEM, Request, Response, encode_listing};
 pub use run::run;
 use sigfault::exit_code_of;
 use signals::killed_for;
-pub use space::write_to_restricted;
+pub use space::{user_page, write_to_restricted};
 pub use statfs::encode_space;
 pub use stats::job_stats;
 pub use syscalls::syscall;
@@ -96,8 +96,8 @@ const LOW_START: u64 = 0x20_0000;
 const LOW_END: u64 = 1 << 30;
 
 /// For the `security` command: a new program's page tables have nothing in the lower half, where the identity map was.
-pub fn starts_without_identity_map() -> bool {
-    Process::new().is_ok_and(|p| crate::paging::lower_half_empty(p.root))
+pub fn starts_without_identity_map() -> Option<bool> {
+    Process::new().ok().map(|p| crate::paging::lower_half_empty(p.root))
 }
 
 /// Whether the range lies where programs have memory at all (the window of any program, or the fixed range of those

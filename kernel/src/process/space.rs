@@ -101,11 +101,11 @@ fn leaf(frame: u64, protection: u64) -> u64 {
     frame | PRESENT | USER | EXACT | write | execute
 }
 
-/// Did the kernel fault because it wrote to a page of the running program that was restricted on purpose?
-pub fn write_to_restricted(address: u64) -> bool {
-    let user = (LOW_START..LOW_END).contains(&address) || (BASE..BASE + elf32::WINDOW32).contains(&address);
-    if !user {
-        return false;
+/// The page table entry the running tables have for a page of a program; None if the address is no program's or
+/// nothing is mapped there.
+fn running_entry(address: u64) -> Option<u64> {
+    if !user_range(address, 1) {
+        return None;
     }
     let mut table: u64;
     // SAFETY: reading CR3
@@ -114,11 +114,21 @@ pub fn write_to_restricted(address: u64) -> bool {
         // SAFETY: the running tables, seen through the physical map
         let entry = unsafe { *phys::ptr::<u64>(table & ADDRESS).add((address >> shift & 511) as usize) };
         if entry & PRESENT == 0 || (shift > 12 && entry & HUGE != 0) {
-            return false;
+            return None;
         }
         table = entry;
     }
-    table & (USER | EXACT | WRITABLE) == USER | EXACT
+    Some(table)
+}
+
+/// Is `address` in a page of the running program (one with the user bit)?
+pub fn user_page(address: u64) -> bool {
+    running_entry(address).is_some_and(|entry| entry & USER != 0)
+}
+
+/// Did the kernel fault because it wrote to a page of the running program that was restricted on purpose?
+pub fn write_to_restricted(address: u64) -> bool {
+    running_entry(address).is_some_and(|entry| entry & (USER | EXACT | WRITABLE) == USER | EXACT)
 }
 
 impl Process {
@@ -128,6 +138,9 @@ impl Process {
 
     /// The entry of a page that the program has (with or without rights).
     pub(super) fn mapped(&mut self, page: u64) -> Option<u64> {
+        if !self.user_address(page) {
+            return None;
+        }
         // SAFETY: an entry of this process's tables
         let entry = unsafe { *self.leaf_of(page)? };
         (entry & ADDRESS != 0 && entry & RETIRED == 0).then_some(entry)

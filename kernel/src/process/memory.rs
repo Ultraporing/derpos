@@ -32,6 +32,10 @@ impl Process {
                     }
                     *entry = self.page()? | PRESENT | WRITABLE | USER;
                 }
+                // a program's tables hold none: below a huge page of the kernel's maps lies data, not a table
+                if shift < 39 && *entry & HUGE != 0 {
+                    return Ok(None);
+                }
                 table = *entry & ADDRESS;
             }
         }
@@ -167,6 +171,10 @@ impl Process {
         execute: bool,
     ) -> Result<(), &'static str> {
         while !data.is_empty() {
+            // the addresses may come from the program: the rest of its tables are the kernel's
+            if !self.user_address(address) {
+                return Err("address outside the user window");
+            }
             let offset = address % PAGE;
             let length = data.len().min((PAGE - offset) as usize);
             // a page that has rights keeps them: the frame is written

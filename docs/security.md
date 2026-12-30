@@ -116,8 +116,9 @@ Out of scope for now: physical attacks, side channels between processes on one C
   only and without execution. Page tables, device registers, DMA addresses and program frames go through one boundary
   (`phys.rs`).
 - **Higher half**: the kernel image runs at `0xffffff0000000000` plus its physical address (relocated at boot,
-  `higher.rs`), heap and stacks are in the physical memory map (not executable). The image window is not yet split
-  into read-only and writable sections, and the physical map shows the same pages writable (not executable).
+  `higher.rs`), heap and stacks are in the physical memory map (not executable). The image window has 4 KiB pages
+  with each section's rights (code read-only, data not executable, nothing else mapped); the physical map shows the
+  same pages writable (not executable).
 - **No identity map**: neither the kernel's page tables nor a program's have anything in the lower half except the
   program's own pages, so a null or stray low pointer in the kernel faults instead of reaching memory, and a program's
   tables no longer lead to all of memory there, writable and executable. A second root keeps the identity map (writable

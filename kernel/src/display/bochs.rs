@@ -75,7 +75,7 @@ impl Bochs {
 
     fn read(&self, register: u16) -> u16 {
         match self.registers {
-            // SAFETY: the card's register block, in the uncached identity map
+            // SAFETY: the card's register block, in the uncached part of the physical map
             Some(at) => unsafe { ((at + u64::from(register) * 2) as *const u16).read_volatile() },
             None => {
                 cpu::outw(INDEX_PORT, register);

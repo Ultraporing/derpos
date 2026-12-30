@@ -229,8 +229,16 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("no-execute pages (EFER.NXE):   {}", word(nx));
             println!("SMEP (no kernel code from user pages): {}", if smep { "on" } else { "not offered by this CPU" });
             let kernel = crate::paging::lower_half_empty(task::kernel_root());
-            let gone = if kernel && crate::process::starts_without_identity_map() { "not" } else { "STILL" };
-            println!("identity map: {gone} in the page tables of the kernel and of programs");
+            match crate::process::starts_without_identity_map() {
+                Some(program) => {
+                    let gone = if kernel && program { "not" } else { "STILL" };
+                    println!("identity map: {gone} in the page tables of the kernel and of programs");
+                }
+                None => println!("identity map: could not check (no memory for a program's page tables)"),
+            }
+            let image = crate::paging::image_is_protected(task::kernel_root());
+            let split = if image { "none both writable and executable" } else { "NOT protected" };
+            println!("kernel image pages:            {split}");
             if crate::phys::check() {
                 let base = crate::phys::BASE;
                 println!("physical memory map: at {base:#x}, supervisor only, not executable");

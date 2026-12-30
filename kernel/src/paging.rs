@@ -157,6 +157,47 @@ pub fn alias(address: u64) -> u64 {
     ALIAS | phys::virt_to_phys(address)
 }
 
+/// The entry of the 4 KiB page at `at` in the tables of `root`, created if absent.
+unsafe fn leaf(root: *mut u64, at: u64) -> *mut u64 {
+    let index = |shift: u32| (at >> shift & 511) as usize;
+    // SAFETY: tables that the caller may change
+    unsafe {
+        let pdpt = next(root.add(index(39)));
+        let directory = next(pdpt.add(index(30)));
+        next(directory.add(index(21))).add(index(12))
+    }
+}
+
+/// The window on the kernel's image as it stays: each section in 4 KiB pages with its own rights, nothing else.
+unsafe fn map_image(root: *mut u64) {
+    higher::parts(|part| {
+        let write = if part.writable { PRESENT_WRITE } else { 1 };
+        let flags = write | if part.executable { 0 } else { NO_EXECUTE };
+        for page in (part.physical..part.physical + part.length).step_by(4096) {
+            // SAFETY: the caller's tables
+            unsafe { *leaf(root, higher::WINDOW + page) = page | flags }
+        }
+    });
+}
+
+/// For the `security` command: the window on the image has 4 KiB pages only, none both writable and executable.
+pub fn image_is_protected(root: u64) -> bool {
+    fn walk(table: u64, level: u32) -> bool {
+        (0..512).all(|i| {
+            // SAFETY: a table of the kernel's own, read through the physical map
+            let entry = unsafe { phys::ptr::<u64>(table).add(i).read_volatile() };
+            match level {
+                _ if entry & 1 == 0 => true,
+                0 => entry & 2 == 0 || entry & NO_EXECUTE != 0,
+                _ => entry & HUGE == 0 && walk(entry & ADDRESS, level - 1),
+            }
+        })
+    }
+    // SAFETY: as above
+    let entry = unsafe { phys::ptr::<u64>(root).add(higher::SLOT).read_volatile() };
+    entry & 1 != 0 && walk(entry & ADDRESS, 2)
+}
+
 /// Maps the page of `address` (below 512 GiB) at its alias too: code read-only, data without execution.
 pub fn alias_page(address: u64, execute: bool) {
     let _tables = TABLES.lock();
@@ -166,11 +207,7 @@ pub fn alias_page(address: u64, execute: bool) {
     unsafe {
         let root: u64;
         asm!("mov {}, cr3", out(reg) root);
-        let index = |shift: u32| (at >> shift & 511) as usize;
-        let pdpt = next(phys::ptr::<u64>(root & ADDRESS).add(index(39)));
-        let directory = next(pdpt.add(index(30)));
-        let table = next(directory.add(index(21)));
-        *table.add(index(12)) = page | if execute { 1 } else { PRESENT_WRITE | NO_EXECUTE };
+        *leaf(phys::ptr(root & ADDRESS), at) = page | if execute { 1 } else { PRESENT_WRITE | NO_EXECUTE };
     }
 }
 
@@ -239,7 +276,7 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
 
         init_cpu();
         map(root, framebuffer, framebuffer.saturating_add(framebuffer_size), PAT_HUGE);
-        *root.add(higher::SLOT) = higher::entry();
+        map_image(root);
         next(root.add(ALIAS_SLOT)); // exists before the kernel's root is copied from this one
         IDENTITY.store(root as u64, Ordering::Relaxed);
 
