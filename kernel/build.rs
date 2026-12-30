@@ -46,17 +46,23 @@ const DRIVERS: &[&str] = &[
 ];
 
 /// A DLL of DerpOS's own (`source` is a crate without dependencies), which the loader serves to Windows programs.
-fn user_dll(source: &str, name: &str, entry: &str) {
+/// `sysroot`: where the target's standard library is, if rustup did not install it.
+fn user_dll(source: &str, name: &str, entry: &str, (target, sysroot): (&str, Option<&str>)) {
     println!("cargo:rerun-if-changed=../{source}/src");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join(format!("{name}.dll"));
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let mut command = std::process::Command::new(rustc);
-    command.args(["--edition", "2024", "--target", "x86_64-pc-windows-msvc", "--crate-type", "cdylib"]);
+    command.args(["--edition", "2024", "--target", target, "--crate-type", "cdylib"]);
+    command.args(sysroot.iter().map(|path| format!("--sysroot={path}")));
     command.args(["--crate-name", name, "-C", "panic=abort", "-C", "opt-level=s", "-C", "debuginfo=0"]);
     command.args(["-C", "linker=rust-lld", "-C", entry, "-C", "link-arg=/NODEFAULTLIB"]);
     command.args(["-C", "link-arg=/DYNAMICBASE", "-o"]).arg(out).arg(format!("../{source}/src/lib.rs"));
     let built = command.status().is_ok_and(|s| s.success());
-    assert!(built, "cannot build {name}.dll (needs: rustup target add x86_64-pc-windows-msvc)");
+    let elsewhere = match target.starts_with("i686") {
+        true => format!(", or DERP_I686_WIN_SYSROOT naming an unpacked rust-std of it; it is {sysroot:?}"),
+        false => String::new(),
+    };
+    assert!(built, "cannot build {name}.dll (needs: rustup target add {target}{elsewhere})");
 }
 
 /// The earliest time this kernel can be running: `SOURCE_DATE_EPOCH`, else the time of the checked out commit,
@@ -80,8 +86,14 @@ fn build_time() {
 
 fn main() {
     build_time();
-    user_dll("userland/windows/shlwapi", "shlwapi", "link-arg=/ENTRY:DllMain");
-    user_dll("userland/windows/winbase", "derpbase", "link-arg=/NOENTRY");
+    let x64 = ("x86_64-pc-windows-msvc", None);
+    let sysroot = std::env::var("DERP_I686_WIN_SYSROOT").ok().filter(|p| !p.is_empty());
+    println!("cargo:rerun-if-env-changed=DERP_I686_WIN_SYSROOT");
+    user_dll("userland/windows/shlwapi", "shlwapi", "link-arg=/ENTRY:DllMain", x64);
+    user_dll("userland/windows/winbase", "derpbase", "link-arg=/NOENTRY", x64);
+    // the same crate for 32 bit programs
+    let x86 = ("i686-pc-windows-msvc", sysroot.as_deref());
+    user_dll("userland/windows/winbase", "derpbase32", "link-arg=/NOENTRY", x86);
     for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_LX_USB", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
         println!("cargo:rerun-if-env-changed={name}");
     }

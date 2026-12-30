@@ -20,6 +20,51 @@ const ABSENT: usize = 1024;
 
 const BIG: &str = "the DLLs of the program are too big";
 
+/// `userland/windows/winbase` built for 32 bit programs, and its name.
+static DERPBASE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase32.dll"));
+const OWN: &str = "derpbase32";
+/// The functions of USER32 that run in the program, from that DLL.
+const IN_PROGRAM: &[&str] = &[
+    "MessageBoxA",
+    "MessageBoxW",
+    "MessageBoxExA",
+    "MessageBoxExW",
+    "TrackPopupMenu",
+    "TrackPopupMenuEx",
+    "DialogBoxParamW",
+    "DialogBoxIndirectParamW",
+    "CreateDialogParamW",
+    "CreateDialogIndirectParamW",
+    "EndDialog",
+    "IsDialogMessageW",
+    "SetDlgItemTextW",
+    "GetDlgItemTextW",
+    "SetDlgItemInt",
+    "GetDlgItemInt",
+    "LoadMenuW",
+    "LoadMenuIndirectW",
+    "CreateAcceleratorTableW",
+    "CreateAcceleratorTableA",
+    "DestroyAcceleratorTable",
+    "LoadAcceleratorsW",
+    "LoadAcceleratorsA",
+    "TranslateAcceleratorW",
+    "TranslateAcceleratorA",
+];
+
+/// Sends a function of USER32 that runs in the program to DerpOS's DLL.
+fn redirect(dll: &mut String, name: &str) {
+    if stem(dll) == "user32" && IN_PROGRAM.contains(&name) {
+        *dll = String::from(OWN);
+    }
+}
+
+/// The name behind the decoration a 32 bit compiler gives a function it imports (`_name@bytes`).
+fn undecorated(name: &str) -> &str {
+    let name = name.strip_prefix('_').unwrap_or(name);
+    name.split_once('@').map_or(name, |(bare, _)| bare)
+}
+
 pub(super) type Fetch<'a> = &'a mut dyn FnMut(&str) -> Option<Vec<u8>>;
 
 /// A DLL that is loaded.
@@ -153,7 +198,7 @@ impl Loader {
         }
         let plain = !stem.is_empty() && !stem.starts_with('.') && !stem.contains(':');
         // at a limit nothing is known about the file: it is not remembered as absent
-        if !plain || self.absent.contains(&stem) || self.full(depth) {
+        if !plain || self.absent.contains(&stem) || self.full(&stem, depth) {
             return Ok(None);
         }
         let list = candidates(&self.folders, &file_name(dll, &stem), &stem, self.no_installed);
@@ -176,6 +221,8 @@ impl Loader {
     ) -> Result<u32, &'static str> {
         let (mut dll, mut name) = (String::from(dll), String::from(name));
         for hop in 0..=FORWARDS {
+            // an import as well as a forwarder may name such a function of user32
+            redirect(&mut dll, &name);
             let stem = stem(&dll);
             let Some(index) = self.module(&dll, depth + hop, &mut *fetch)? else {
                 return match Stubs::function(&stem, &name) {
@@ -210,7 +257,8 @@ impl Loader {
         for _ in 0..=FORWARDS {
             match self.export_of(index, &name) {
                 Some(Ok(address)) => return Ok(address),
-                Some(Err((dll, function))) => {
+                Some(Err((mut dll, function))) => {
+                    redirect(&mut dll, &function);
                     let Some(target) = self.module(&dll, 1, &mut *fetch)? else {
                         return Ok(Stubs::function(&stem(&dll), &function).unwrap_or(0));
                     };
@@ -223,8 +271,10 @@ impl Loader {
         Ok(0)
     }
 
-    fn full(&self, depth: u32) -> bool {
-        depth > DEPTH || self.modules.len() >= MODULES
+    /// Whether the limits of the program's DLLs keep `stem` out; DerpOS's own DLL is not one of them.
+    fn full(&self, stem: &str, depth: u32) -> bool {
+        let theirs = self.modules.iter().filter(|m| m.stem != OWN).count();
+        stem != OWN && (depth > DEPTH || theirs >= MODULES)
     }
 
     /// Room for `size` bytes among the DLLs: the lowest that is free.
@@ -251,12 +301,15 @@ impl Loader {
         depth: u32,
         fetch: Fetch<'_>,
     ) -> Result<Option<usize>, &'static str> {
-        if self.full(depth) {
+        if self.full(stem, depth) {
             return Err(BIG);
         }
-        let Some((path, file)) = list.iter().find_map(|path| fetch(path).map(|file| (path.clone(), file))) else {
-            return Ok(None);
+        // DerpOS's own DLL is never a file of the volume
+        let found = match stem {
+            OWN => Some((String::from("/@windows/derpbase32.dll"), DERPBASE32.to_vec())),
+            _ => list.iter().find_map(|path| fetch(path).map(|file| (path.clone(), file))),
         };
+        let Some((path, file)) = found else { return Ok(None) };
         // the size only chooses the place: the file is checked as it is loaded
         let size = image::size_of(&file).filter(|&s| s <= image::IMAGE_LIMIT).ok_or("not a PE32 DLL")?;
         let base = self.room(size).ok_or(BIG)?;
@@ -277,7 +330,8 @@ impl Loader {
             callbacks: image.tls.as_ref().map_or_else(Vec::new, |t| t.callbacks.clone()),
             needs: Vec::new(),
             refs: 0,
-            pinned: false,
+            // the dialog class it registers names its code: it stays
+            pinned: stem == OWN,
             queued: false,
             started: false,
             quiet: false,
@@ -290,7 +344,8 @@ impl Loader {
         self.modules.push(module);
         self.images.push((base, image));
         for import in &imports {
-            let address = self.resolve(&import.dll, &import.name, depth + 1, Some(index), &mut *fetch)?;
+            let name = if stem == OWN { undecorated(&import.name) } else { &import.name };
+            let address = self.resolve(&import.dll, name, depth + 1, Some(index), &mut *fetch)?;
             let slot = import.slot as usize;
             self.images[at].1.data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());
         }

@@ -1,6 +1,6 @@
 # Windows programs
 
-DerpOS runs 64-bit Windows programs (PE `.exe`) and simple 32-bit programs (console and plain windows) from a mounted volume. This is its own Win32 layer, written for DerpOS:
+DerpOS runs 64-bit Windows programs (PE `.exe`) and simple 32-bit programs (console and windows with menus, dialogs and controls) from a mounted volume. This is its own Win32 layer, written for DerpOS:
 no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far from complete.
 
 ## Starting a program
@@ -327,8 +327,11 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   controls, the message loop (`GetMessage`, `PeekMessage`, `DispatchMessage`, `SendMessage`, `PostMessage`,
   `PostQuitMessage`), timers with and without a procedure, painting (`BeginPaint`, brushes, pens, lines, rectangles,
   text, memory contexts with `BitBlt`, `StretchDIBits`). Mostly the Unicode (`W`) forms only. Window and timer
-  procedures run in the program, from lists the kernel keeps. Not yet: `MessageBox`, dialogs, menus, resources,
-  `CreateDIBSection`, raw input, `GetProcAddress` on `user32.dll` or `gdi32.dll`.
+  procedures run in the program, from lists the kernel keeps. Not yet: `CreateDIBSection`, raw input, the ANSI
+  forms of dialogs, `LoadString`, `FindResource`, `GetProcAddress` on `user32.dll` or `gdi32.dll`.
+- `MessageBox`, menus (also from resources, `TrackPopupMenu`), accelerators, dialogs from templates and resources and
+  the common controls work as for 64-bit programs: the modal loops and the reading of resources are those of
+  `derpbase.dll`, built a second time for 32 bits (`derpbase32.dll`, loaded with a program that imports them).
 - DLLs: those the program imports are loaded with it, from its folder, up to 64 (at most 224 MiB). Of the installed
   Windows only the C runtimes are taken, from `\Windows\SysWOW64` (`msvcrt` and `ucrtbase` from there first), so a
   program built with `cl /MD` can run. Exports by name, number and forwarder, `DllMain` at the start (one that fails

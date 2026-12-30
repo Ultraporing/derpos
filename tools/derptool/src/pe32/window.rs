@@ -4,6 +4,9 @@
 
 use super::{BASE, DATA, Program, TEXT};
 
+mod dialog;
+pub use dialog::dialogs;
+
 const USER32: &[&str] = &[
     "RegisterClassExW",
     "CreateWindowExW",

@@ -4,6 +4,10 @@
 pub const RT_MENU: u32 = 4;
 pub const RT_DIALOG: u32 = 5;
 
+/// The kind of optional header of the program's own images, and where its data directories begin.
+const MAGIC: u16 = if cfg!(target_arch = "x86") { 0x10B } else { 0x20B };
+const DIRECTORIES: usize = if cfg!(target_arch = "x86") { 96 } else { 112 };
+
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> usize;
@@ -89,10 +93,10 @@ pub fn find_sized(module: usize, kind: usize, name: usize) -> Option<(*const u8,
             return None;
         }
         let optional = image.add(read::<u32>(image.add(0x3C)) as usize + 24);
-        if read::<u16>(optional) != 0x20B || read::<u32>(optional.add(108)) < 3 {
+        if read::<u16>(optional) != MAGIC || read::<u32>(optional.add(DIRECTORIES - 4)) < 3 {
             return None;
         }
-        let (rva, size) = (read::<u32>(optional.add(128)), read::<u32>(optional.add(132)));
+        let (rva, size) = (read::<u32>(optional.add(DIRECTORIES + 16)), read::<u32>(optional.add(DIRECTORIES + 20)));
         let image_size = read::<u32>(optional.add(56));
         if rva == 0 || rva.checked_add(size)? > image_size {
             return None;

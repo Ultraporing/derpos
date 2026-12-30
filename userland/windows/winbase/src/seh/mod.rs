@@ -18,7 +18,7 @@ use core::arch::{global_asm, naked_asm};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::put;
+use crate::once::put;
 use context::Context;
 use dispatch::{Dispatcher, Record, dispatch_exception, special_frame, terminate, unwind};
 use image::{Image, module_of};

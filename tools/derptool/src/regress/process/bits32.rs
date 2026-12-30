@@ -188,7 +188,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     );
     r.check(
         "32 bit Windows program: a missing function, a fault and a broken file end it, the system goes on",
-        o[36].contains("MessageBoxA is not implemented")
+        o[36].contains("MessageBeep is not implemented")
             && o[37].contains("CPU exception 14")
             && o[38].contains("damaged PE file")
             && o[39].contains("file ok"),

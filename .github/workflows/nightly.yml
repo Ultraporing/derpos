@@ -73,7 +73,7 @@ jobs:
       - name: Build the kernel (with the Linux network drivers built in)
         working-directory: kernel
         run: |
-          rustup target add x86_64-unknown-uefi x86_64-pc-windows-msvc
+          rustup target add x86_64-unknown-uefi x86_64-pc-windows-msvc i686-pc-windows-msvc
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" cargo build --release --features linux-drivers
           mkdir -p ../out
           cp target/x86_64-unknown-uefi/release/derpos.efi ../out/BOOTX64.EFI
