@@ -127,8 +127,7 @@ impl Process {
         if data.is_empty() {
             return None; // another reader was faster
         }
-        // SAFETY: the range was checked, and no more than `length` bytes are taken
-        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), *buffer as *mut u8, data.len()) }
+        usercopy::write_slice(*buffer, &data);
         task::wake(key(&**pipe)); // room for a waiting writer
         Some((if more { OVERFLOW } else { 0 }, data.len() as u32))
     }

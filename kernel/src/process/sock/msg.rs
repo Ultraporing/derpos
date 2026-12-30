@@ -91,8 +91,7 @@ impl Process {
             if !self.accessible(at, n, false) {
                 return Err(EFAULT);
             }
-            // SAFETY: checked above to be readable
-            data.extend_from_slice(unsafe { core::slice::from_raw_parts(at as *const u8, n as usize) });
+            data.extend_from_slice(&usercopy::vec::<u8>(at, n as usize));
         }
         Ok(data)
     }

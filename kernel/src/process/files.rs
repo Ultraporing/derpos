@@ -316,7 +316,7 @@ impl Process {
             at += 11 + name_length;
         }
         file.set_at(at);
-        unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), address as *mut u8, out.len()) }
+        usercopy::write_slice(address, &out);
         out.len() as i64
     }
 
@@ -441,8 +441,7 @@ impl Process {
             }
             return match self.ask(Request::ReadAt(path, offset, n)) {
                 Ok(bytes) if bytes.len() <= n => {
-                    // SAFETY: the range was checked to be mapped and writable; `bytes` is at most `n` long.
-                    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) }
+                    usercopy::write_slice(address, &bytes);
                     bytes.len() as i64
                 }
                 _ => EIO,
@@ -454,7 +453,7 @@ impl Process {
             return EFAULT;
         }
         let Some(file) = self.file(descriptor) else { return EBADF };
-        unsafe { core::ptr::copy_nonoverlapping(file.data[from..from + n].as_ptr(), address as *mut u8, n) }
+        usercopy::write_slice(address, &file.data[from..from + n]);
         n as i64
     }
 

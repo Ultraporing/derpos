@@ -61,8 +61,8 @@ impl Default for Objects {
 
 impl Process {
     /// The word of an object at `handle + offset`. Callers have checked the handle with `object_kind` or made it.
-    pub(super) fn word(&self, handle: u64, offset: u64) -> &'static AtomicU32 {
-        unsafe { &*((handle + offset) as *const AtomicU32) }
+    pub(super) fn word(&self, handle: u64, offset: u64) -> usercopy::UserU32 {
+        usercopy::UserU32::at(handle + offset)
     }
 
     /// The kind of the object behind `handle`, if it is one.
@@ -70,7 +70,7 @@ impl Process {
         if handle < BASE || handle % 8 != 0 || !self.accessible(handle.wrapping_sub(8), SIZE, true) {
             return None;
         }
-        let tag = unsafe { ((handle - 8) as *const u64).read_volatile() };
+        let tag = usercopy::read::<u64>(handle - 8);
         (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=JOB).contains(k))
     }
 
@@ -85,10 +85,8 @@ impl Process {
         if !self.accessible(handle - 8, SIZE, true) {
             return 0;
         }
-        unsafe {
-            core::ptr::write_bytes(handle as *mut u8, 0, SIZE as usize - 8);
-            ((handle - 8) as *mut u64).write_volatile(TAG | kind);
-        }
+        usercopy::fill(handle, 0, SIZE as usize - 8);
+        usercopy::write(handle - 8, TAG | kind);
         self.word(handle, COUNT).store(count, Ordering::Relaxed);
         self.word(handle, REFERENCES).store(1, Ordering::Relaxed);
         self.word(handle, STATE).store(state, Ordering::Release);
@@ -167,7 +165,7 @@ impl Process {
         if handle == self.winx.waitable.main_thread {
             self.winx.waitable.main_thread = 0;
         }
-        unsafe { ((handle - 8) as *mut u64).write_volatile(0) }
+        usercopy::write(handle - 8, 0u64);
         let free = &mut self.winx.waitable.free;
         if free.len() < KEPT && !free.contains(&handle) {
             free.push(handle);

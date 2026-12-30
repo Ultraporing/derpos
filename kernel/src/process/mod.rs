@@ -82,7 +82,7 @@ pub use tty::{has_foreground, interrupt, kill};
 use crate::cpu::Frame;
 use crate::mem::LOW_START;
 use crate::sync::Lock;
-use crate::{console, cpu, mem, phys, println, procfs, task, text};
+use crate::{console, cpu, mem, phys, println, procfs, task, text, usercopy};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -92,6 +92,14 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsiz
 use pipe::{Pipe, PipeEnd};
 
 const PAGE: u64 = 4096;
+
+/// Whether the range lies where programs have memory at all (the window of any program, or the fixed range of those
+/// that are not position independent): the least `usercopy` asks of an address. Whether the pages are there is
+/// `Process::accessible`'s to say.
+pub fn user_range(address: u64, length: u64) -> bool {
+    let Some(end) = address.checked_add(length) else { return false };
+    address >= BASE && end <= BASE + elf32::WINDOW32 || address >= LOW_START && end <= mem::low_end()
+}
 /// The user window: 1 GiB in PML4 slot 255.
 const BASE: u64 = 0x7F80_0000_0000;
 const END: u64 = BASE + (1 << 30);
@@ -252,6 +260,9 @@ struct SigAction {
     restorer: u64,
     mask: u64,
 }
+
+// SAFETY: four integers
+unsafe impl usercopy::Plain for SigAction {}
 
 const SA_NODEFER: u64 = 0x4000_0000;
 const O_CLOEXEC: u64 = 0o2000000;

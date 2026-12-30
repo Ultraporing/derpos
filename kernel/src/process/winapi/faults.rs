@@ -130,8 +130,7 @@ impl Process {
         }
         let mut bytes = [0u8; FRAME];
         fill(&mut bytes, frame, &kind, address);
-        // SAFETY: the whole range is the program's writable memory (checked), `bytes` is the frame
-        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), start as *mut u8, FRAME) };
+        usercopy::write_slice(start, &bytes[..FRAME]);
         frame.rip = dispatcher;
         frame.rsp = start;
         // the return path takes this word for the pointer to a flag after a thread switch: 0 means none

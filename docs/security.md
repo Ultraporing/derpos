@@ -104,8 +104,14 @@ Out of scope for now: physical attacks, side channels between processes on one C
   window is refused (`accessible`, checked arithmetic on address and length), also across page boundaries.
 - **No-execute pages**: every mapping has its own write and execute permission; data pages are not executable. `mprotect` and `VirtualProtect` set exactly the rights asked for (they take rights away too), so a page is writable and executable only if a program asks for both at once (`mmap` with RWX), which is not restricted yet.
 - **Released memory** (`munmap`, `mremap`, `VirtualFree`, deleted DIB sections): every CPU drops its translations (shootdown) before a frame is used again. A released or forbidden page stays mapped for supervisor mode only, so a kernel pointer that another thread checked earlier never faults and never reaches freed memory; a late kernel write to a page that became read only is let through (CR0.WP is off until the CPU switches threads).
-- **Kernel write protect (CR0.WP) and SMEP** are switched on where the CPU has them (`security` shell
+- **Kernel write protect (CR0.WP), SMEP and SMAP** are switched on where the CPU has them (`security` shell
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
+- **One door to program memory** (`usercopy.rs`): with SMAP the kernel faults on any access to a user page unless
+  EFLAGS.AC is set, and only `usercopy` sets it, for one copy or one atomic instruction. Every kernel entry clears it
+  (`syscall` by its flag mask, interrupts and exceptions by `clac`), so a program cannot open it. It also refuses
+  addresses outside what programs can have. A dereference elsewhere halts the machine; the tests run on a CPU with
+  SMAP. The callers still check that the pages are the program's (`accessible`); accesses through the physical memory
+  map (`translate`) are by physical address and need no door.
 - **Physical memory map**: all RAM and device memory is also mapped from `0xffff800000000000` on, for supervisor mode
   only and without execution. Page tables, device registers, DMA addresses and program frames go through one boundary
   (`phys.rs`).
@@ -233,18 +239,16 @@ Out of scope for now: physical attacks, side channels between processes on one C
 
 ## Known gaps (worked on in this order)
 
-1. **SMAP is not used**: the kernel reads and writes user memory directly in system calls. Needs `stac`/`clac`
-   around every user access (or copies through one checked function).
-2. **No address space randomization**: programs and the window base are at fixed addresses (a program can still
+1. **No address space randomization**: programs and the window base are at fixed addresses (a program can still
    be linked as PIE). Stack canaries and a hardened allocator inside the kernel are missing.
-3. **Fuzzing is shallow**: the certificate parser and the decompressors are fuzzed with coverage guidance (`fuzz/`,
+2. **Fuzzing is shallow**: the certificate parser and the decompressors are fuzzed with coverage guidance (`fuzz/`,
    weekly in CI). btrfs, XFS, HFS+ and APFS get structure-aware mutation (`tools/fshost`), the other file systems
    random byte damage (`derptool fuzz`); coverage guidance would find more in all of them. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
-4. **Limits on work done for untrusted input**: recursion depth, directory sizes and allocation sizes taken from
+3. **Limits on work done for untrusted input**: recursion depth, directory sizes and allocation sizes taken from
    disk data need one audit pass (`mem::file_limit()` exists for file reads).
-5. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file
+4. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file
    access added for big files need an audit for confused-deputy cases (a program naming another program's path).
-6. **Interrupt handlers and DMA**: devices can write anywhere in memory (no IOMMU use). Needs VT-d/AMD-Vi
+5. **Interrupt handlers and DMA**: devices can write anywhere in memory (no IOMMU use). Needs VT-d/AMD-Vi
    (not usable on the development PC: virtualization is off there) or bounce buffers only. The handlers themselves
    (`irq`, #9) use nothing a device wrote except one status register or ring index to decide whether the message
    is theirs; a device that sends messages without cause only costs wake-ups and shows up as "not claimed" in `irq`.
@@ -253,9 +257,9 @@ Out of scope for now: physical attacks, side channels between processes on one C
    line, the MSI-X table entry or the MSI mask bit; the driver falls back to the timer tick) and `irq` says so. An MSI
    device without per-vector masking cannot be masked at the source: its flood still costs the interrupt entry, but
    no handler work.
-7. **No code signing of programs, and no privilege levels between programs** (see "Guests keep working": they
+6. **No code signing of programs, and no privilege levels between programs** (see "Guests keep working": they
    must follow the guest's own permissions, not a DerpOS invention).
-8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,
+7. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,
    they are code from the disk. They run in user mode only, never in the kernel.
 
 - **Auto localisation** asks a third party (ip-info.com) only when the user starts it, which shows that service the

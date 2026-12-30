@@ -126,8 +126,7 @@ impl Process {
                 self.set_error(87);
                 return false;
             }
-            // SAFETY: just checked
-            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), buffer as *mut u8, data.len()) }
+            usercopy::write_slice(buffer, &data);
         }
         self.store_dword(read, data.len() as u32);
         self.store_dword(available_at, available as u32);

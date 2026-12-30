@@ -11,7 +11,7 @@ impl Process {
     pub(in crate::process) fn new_thread_object(&mut self, function: u64, suspended: bool) -> u64 {
         let handle = self.new_object(THREAD, 1, suspended as u32);
         if handle != 0 {
-            unsafe { ((handle + FUNCTION) as *mut u64).write_volatile(function) }
+            usercopy::write(handle + FUNCTION, function);
         }
         handle
     }
@@ -161,7 +161,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // a suspended thread starts here and goes on to its function when it was resumed
         "ThreadGate" => {
             let Some(handle) = p.wait_resumed() else { return Done::ThreadExit(0) };
-            let function = unsafe { ((handle + FUNCTION) as *const u64).read_volatile() };
+            let function = usercopy::read::<u64>(handle + FUNCTION);
             Done::Enter(function, rsp, [a[0], 0, 0, 0])
         }
         "ResumeThread" | "SuspendThread" => {

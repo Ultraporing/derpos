@@ -234,10 +234,8 @@ impl Process {
             self.set_error(87);
             return 0;
         }
-        unsafe {
-            core::ptr::copy_nonoverlapping(path.as_ptr(), buffer as *mut u8, path.len());
-            *(buffer as *mut u8).add(path.len()) = 0;
-        }
+        usercopy::write_slice(buffer, path.as_bytes());
+        usercopy::write(buffer + path.len() as u64, 0u8);
         needed - 1
     }
 }
@@ -288,7 +286,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             Ok((attributes, size)) if p.accessible(a[2], 36, true) => {
                 let mut data = [0u8; 36];
                 put_attributes(&mut data, attributes, size);
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[2] as *mut u8, 36) }
+                usercopy::write_slice(a[2], &data[..36]);
                 Done::Return(1)
             }
             Ok(_) => p.failed(87),

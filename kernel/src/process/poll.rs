@@ -126,13 +126,10 @@ impl Process {
             }
             let mut ready = 0;
             for i in 0..count {
-                let entry = (entries + i * 8) as *mut u8;
-                // SAFETY: the `count` entries of 8 bytes were checked to be mapped and writable above.
-                let (descriptor, events) =
-                    unsafe { ((entry as *const i32).read_unaligned(), (entry.add(4) as *const i16).read_unaligned()) };
+                let entry = entries + i * 8;
+                let (descriptor, events) = (usercopy::read::<i32>(entry), usercopy::read::<i16>(entry + 4));
                 let revents = p.readiness(descriptor, events);
-                // SAFETY: as above.
-                unsafe { (entry.add(6) as *mut i16).write_unaligned(revents) }
+                usercopy::write(entry + 6, revents);
                 ready += (revents != 0) as i64;
             }
             ready
@@ -162,8 +159,7 @@ impl Process {
                 return EFAULT;
             }
             for (i, word) in want.iter_mut().enumerate().take(bytes as usize / 8) {
-                // SAFETY: the set was checked to be readable for `bytes` bytes.
-                *word = unsafe { ((*set + i as u64 * 8) as *const u64).read_unaligned() };
+                *word = usercopy::read(*set + i as u64 * 8);
             }
         }
         let mut found = wanted;

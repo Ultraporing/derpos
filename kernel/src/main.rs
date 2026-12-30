@@ -81,6 +81,7 @@ mod testlog;
 mod text;
 mod tls;
 mod usb;
+mod usercopy;
 mod vars;
 mod virtio;
 mod vm;
@@ -209,6 +210,8 @@ extern "win64" fn machine(handover: u64) -> ! {
         console::firmware_moved(phys::ptr(fb_base));
     }
     cpu::move_to_alias();
+    // only now: the firmware's tables may mark the kernel's memory as the user's
+    cpu::guard_user_memory();
     // Copies what it needs before boot services memory is reclaimed.
     acpi::init(h.rsdp, memory, descriptor_size);
 

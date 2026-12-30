@@ -139,7 +139,7 @@ impl Process {
         let at = self.heap_alloc(block.len() as u64 * 2 + 2);
         if at != 0 && self.accessible(at, block.len() as u64 * 2, true) {
             for (i, u) in block.iter().enumerate() {
-                unsafe { (at as *mut u16).add(i).write_unaligned(*u) }
+                usercopy::write(at + i as u64 * 2, *u);
             }
             self.winx.env_block = at;
         }

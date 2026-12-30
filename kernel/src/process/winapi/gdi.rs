@@ -34,7 +34,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 data[8..12].copy_from_slice(&u32::from(erase && !filled).to_le_bytes());
                 data[20..24].copy_from_slice(&width.to_le_bytes());
                 data[24..28].copy_from_slice(&height.to_le_bytes());
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[1] as *mut u8, 72) }
+                usercopy::write_slice(a[1], &data[..72]);
             }
             // the window procedure erases the background (DefWindowProc fills it with the class brush)
             match erase && wndproc != 0 {
@@ -118,10 +118,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let old =
                 crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.at, (a[1] as i32, a[2] as i32)));
             if let (Some(old), true) = (old, p.accessible(a[3], 8, true)) {
-                unsafe {
-                    (a[3] as *mut i32).write_unaligned(old.0);
-                    (a[3] as *mut i32).add(1).write_unaligned(old.1);
-                }
+                usercopy::write(a[3], [old.0, old.1]);
             }
             Done::Return(1)
         }
@@ -172,10 +169,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetTextExtentPoint32W" => {
             let Some(text) = p.text_of(a[1], a[2] as i32, true) else { return none };
             if p.accessible(a[3], 8, true) {
-                unsafe {
-                    (a[3] as *mut i32).write_unaligned(crate::gui::native::columns(text.chars()) * 8);
-                    (a[3] as *mut i32).add(1).write_unaligned(16);
-                }
+                usercopy::write(a[3], [crate::gui::native::columns(text.chars()) * 8, 16]);
             }
             Done::Return(1)
         }
