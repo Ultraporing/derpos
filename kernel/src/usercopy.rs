@@ -77,14 +77,39 @@ unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 ///
 /// # Safety
 /// `length` bytes are readable at `from` and writable at `to`, and the two do not overlap.
+#[inline(always)]
 unsafe fn cross(from: *const u8, to: *mut u8, length: usize) {
-    open();
-    // SAFETY: the caller's promise; DF is clear in the kernel
-    unsafe {
-        asm!("rep movsb", inout("rsi") from => _, inout("rdi") to => _, inout("rcx") length => _,
-            options(nostack, preserves_flags));
+    // a value of a register's width is moved in one piece: a thread of the program never sees half of it
+    macro_rules! one {
+        ($register:tt, $class:ident) => {{
+            open();
+            // SAFETY: the caller's promise, for exactly the width of the register
+            unsafe {
+                asm!(
+                    concat!("mov {value", $register, "}, [{from}]"),
+                    concat!("mov [{to}], {value", $register, "}"),
+                    from = in(reg) from, to = in(reg) to, value = out($class) _,
+                    options(nostack, preserves_flags),
+                );
+            }
+            shut();
+        }};
     }
-    shut();
+    match length {
+        1 => one!("", reg_byte),
+        2 => one!(":x", reg),
+        4 => one!(":e", reg),
+        8 => one!(":r", reg),
+        _ => {
+            open();
+            // SAFETY: the caller's promise; DF is clear in the kernel
+            unsafe {
+                asm!("rep movsb", inout("rsi") from => _, inout("rdi") to => _, inout("rcx") length => _,
+                    options(nostack, preserves_flags));
+            }
+            shut();
+        }
+    }
 }
 
 /// Fills `out` with the program's memory at `address`.

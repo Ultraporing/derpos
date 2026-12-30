@@ -322,17 +322,22 @@ fn blit(p: &mut Process, dest: [u64; 5], from: Option<(u64, i32, i32, i32, i32)>
                 }
             }
             Source::Dib { bits, width, height, top_down } => {
+                // the columns the blit takes: they only grow from left to right
+                let first = at(x0, y0).0.clamp(0, width as i64);
+                let end = (at(x1 - 1, y0).0 + 1).clamp(first, width as i64);
+                let (mut row, mut held) = (alloc::vec![0u32; (end - first) as usize], None);
                 for py in y0..y1 {
+                    let v = at(x0, py).1;
+                    if v >= 0 && v < height as i64 && held != Some(v) {
+                        let line = if top_down { v } else { height as i64 - 1 - v };
+                        // inside the memory checked in `source`
+                        usercopy::read_slice(bits + (line * width as i64 + first) as u64 * 4, &mut row);
+                        held = Some(v);
+                    }
                     for px in x0..x1 {
-                        let (u, v) = at(px, py);
-                        taken.push(if u >= 0 && v >= 0 && u < width as i64 && v < height as i64 {
-                            let row = if top_down { v } else { height as i64 - 1 - v };
-                            // inside the memory checked in `source`
-                            let pixel = usercopy::read::<u32>(bits + (row * width as i64 + u) as u64 * 4);
-                            pixel & 0xFF_FFFF
-                        } else {
-                            MISSING
-                        });
+                        let u = at(px, py).0;
+                        let pixel = (held == Some(v)).then(|| row.get(usize::try_from(u - first).ok()?)).flatten();
+                        taken.push(pixel.map_or(MISSING, |p| p & 0xFF_FFFF));
                     }
                 }
             }

@@ -44,7 +44,7 @@ const BUILD: u32 = 19045;
 impl Process {
     /// `SleepConditionVariableCS`: the section is left while the thread sleeps and entered again after.
     pub(super) fn sleep_on_section(&mut self, condition: u64, section: u64, milliseconds: u64) -> bool {
-        if !self.accessible(condition, 4, true) || !self.accessible(section, SECTION, true) {
+        if condition % 4 != 0 || !self.accessible(condition, 4, true) || !self.accessible(section, SECTION, true) {
             self.set_error(87);
             return false;
         }

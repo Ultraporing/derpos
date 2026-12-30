@@ -216,13 +216,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "TryAcquireSRWLockExclusive" | "TryAcquireSRWLockShared" => Done::Return(
-            (p.accessible(a[0], 8, true)
+            (a[0] % 8 == 0
+                && p.accessible(a[0], 8, true)
                 && usercopy::UserU64::at(a[0]).compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok())
                 as u64,
         ),
         // SleepConditionVariableSRW(condition, lock, milliseconds, flags)
         "SleepConditionVariableSRW" => {
-            if !p.accessible(a[0], 4, true) {
+            if a[0] % 4 != 0 || a[1] % 8 != 0 || !p.accessible(a[0], 4, true) {
+                p.set_error(87);
                 return none;
             }
             let seen = usercopy::UserU32::at(a[0]).load(Ordering::Relaxed) as u64;
@@ -244,7 +246,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // SleepConditionVariableCS(condition, section, milliseconds)
         "SleepConditionVariableCS" => Done::Return(p.sleep_on_section(a[0], a[1], a[2]) as u64),
         "WakeConditionVariable" | "WakeAllConditionVariable" => {
-            if p.accessible(a[0], 4, true) {
+            if a[0] % 4 == 0 && p.accessible(a[0], 4, true) {
                 usercopy::UserU32::at(a[0]).fetch_add(1, Ordering::Release);
                 p.futex_wake(a[0], if name == "WakeConditionVariable" { 1 } else { u64::MAX });
             }
