@@ -6,6 +6,12 @@ use core::sync::atomic::Ordering;
 const BROKEN_PIPE: u32 = 109;
 
 impl Process {
+    /// Was the program started without this standard handle?
+    pub(in crate::process) fn no_standard(&self, descriptor: u64) -> bool {
+        let slot = self.stdio.get(descriptor as usize).and_then(Option::as_ref);
+        slot.is_some_and(|f| f.path == NO_HANDLE_PATH)
+    }
+
     /// The descriptor behind a file handle.
     pub(in crate::process) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
         let descriptor = handle.checked_sub(HANDLE_BASE).filter(|&d| d < OPEN_LIMIT as u64 + 3)?;
