@@ -325,7 +325,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "c32eh: c++ 5",
         "c32eh: destructors 21",
         "c32eh: threads 3",
-        "c32eh: left DllMain 1",
+        "c32eh: left DllMain 4",
         "exit code 7",
     ];
     r.check(

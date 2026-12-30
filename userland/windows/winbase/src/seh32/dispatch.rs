@@ -221,8 +221,12 @@ pub extern "system" fn unwind(target: u32, record: *mut Record, context: *mut u8
     let mut local = Record::new(STATUS_UNWIND, 0, 0);
     let record = if record.is_null() { &raw mut local } else { record };
     let extra = if target == 0 { EXCEPTION_EXIT_UNWIND } else { 0 };
-    // the handler of a fault may go on elsewhere: its record is over
-    unsafe { (*state()).fault = null_mut() };
+    // the handler of a fault may go on elsewhere: its record is over, unless the target lies below it (an unwind inside
+    // a filter or handler of that fault)
+    let state = state();
+    if target == 0 || target > unsafe { (*state).fault } as u32 {
+        unsafe { (*state).fault = null_mut() };
+    }
     unsafe { (*record).flags |= EXCEPTION_UNWINDING | extra };
     let mut frame = teb(0);
     while frame != target && !(target == 0 && frame == END) {

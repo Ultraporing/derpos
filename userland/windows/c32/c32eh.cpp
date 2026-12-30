@@ -184,15 +184,23 @@ static unsigned __stdcall loads(void *) {
     return LoadLibraryA("z32lib.dll") != NULL;
 }
 
-static int left_dllmain(void) {
-    DWORD code = 0;
-    __try {
-        LoadLibraryA("z32rai.dll");
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        code = GetExceptionCode();
+// a load that an exception left has failed: nothing of the DLL stays, and the next one runs its code again
+static int failed_load(const char *name) {
+    int raised = 0;
+    for (int i = 0; i < 2; i++) {
+        __try {
+            LoadLibraryA(name);
+        } __except (GetExceptionCode() == 0xE0000006) {
+            raised += GetModuleHandleA(name) == NULL;
+        }
     }
+    return raised;
+}
+
+static int left_dllmain(void) {
+    int raised = failed_load("z32rai.dll") + failed_load("z32rat.dll");
     HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, loads, NULL, 0, NULL);
-    return code == 0xE0000006 && WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0;
+    return WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0 ? raised : -1;
 }
 
 // exceptions out of a window procedure, more often than the calls of a program may nest

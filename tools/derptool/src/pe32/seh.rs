@@ -153,3 +153,21 @@ pub fn raising_library() -> Vec<u8> {
     p.export_table(&[("nothing", Ok(TEXT))]);
     p.file(false)
 }
+
+/// `Z32RAT.DLL`: a TLS callback raises when the process attaches, before `DllMain`.
+pub fn raising_callback_library() -> Vec<u8> {
+    let mut p = Program::new(&[("KERNEL32.dll", "RaiseException")]);
+    p.dll = true;
+    let index = p.space(4);
+    p.number(&[0xB8], 1); // DllMain
+    p.put(&[0xC2, 0x0C, 0x00]);
+    let callback = p.function();
+    p.put(&[0x83, 0x7C, 0x24, 0x08, 0x01]); // cmp dword [esp+8], DLL_PROCESS_ATTACH
+    let other = p.forward(&[0x0F, 0x85]);
+    p.raise(0xE000_0006);
+    p.land(other);
+    p.put(&[0xC2, 0x0C, 0x00]);
+    p.thread_data(callback, index);
+    p.export_table(&[("nothing", Ok(TEXT))]);
+    p.file(false)
+}

@@ -235,15 +235,15 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
         stubs::PROC_LOCKED => Ok(process.procedure_locked(esp)),
         stubs::NEXT_CALL => process.next_call(esp),
         stubs::DROP_CALLS | stubs::DROP_LOCKED_CALLS => {
-            process.drop_calls();
+            let dropped = process.drop_calls();
             if number == stubs::DROP_LOCKED_CALLS {
                 process.unlock_loader(false);
             }
-            Ok(0)
+            dropped
         }
         stubs::BEGIN_START | stubs::BEGIN_ATTACH | stubs::BEGIN_DETACH => Ok(process.begin(number)),
         // a thread that comes second is stopped on the way back
-        stubs::EXIT_CLAIM => Ok(process.claim_exit().unwrap_or(0)),
+        stubs::EXIT_CLAIM => Ok(process.claim_exit(esp).unwrap_or(0)),
         stubs::THREAD_END => {
             let code = process.peek32(BASE + esp + 4);
             process.end_thread32(code);

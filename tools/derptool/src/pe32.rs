@@ -16,7 +16,7 @@ mod threads;
 mod window;
 pub use dll::{failing_dll, failing_program, library, library_user};
 pub use load::{dependency, flags, loader, plugin, waiting};
-pub use seh::{exceptions, looping_handlers, raising_handler, raising_library};
+pub use seh::{exceptions, looping_handlers, raising_callback_library, raising_handler, raising_library};
 pub use threads::{last_thread, stopped_threads, thread_fault, thread_library, threads};
 pub use window::{dialogs, window};
 
