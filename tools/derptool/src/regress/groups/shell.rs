@@ -114,7 +114,7 @@ pub const STICK: Group = Group {
         "32 bit Windows program: LoadLibraryEx flags, GetModuleHandleEx, VirtualAlloc among DLLs, GetProcAddress",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
-        "memmap shows the reserved range",
+        "memmap lists the firmware's memory",
         "program seeks",
         "big file (3 MiB) written in pieces, patched, read back by range",
         "C library style system calls",

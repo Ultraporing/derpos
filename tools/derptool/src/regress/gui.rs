@@ -126,7 +126,7 @@ pub fn g_gui_launch(r: &mut R) {
             "cmd:mount d0p1",
             "type:gui",
             "wait:2",
-            "move:850,390",
+            "move:850,426",
             "click",
             "wait:1",
             "click",
