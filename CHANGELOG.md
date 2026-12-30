@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 32-bit Windows programs can start child processes (`CreateProcess`, wait, exit codes, inherited handles and pipes,
+  `TerminateProcess`), and 32 and 64 bit programs start each other. A child left suspended ends with the program that
+  started it (#235).
 - 32-bit Windows programs have exception handling: faults and `RaiseException` reach the handlers at `fs:[0]`
   (`__try`, C++ exceptions of Microsoft's compiler, vectored handlers, the unhandled exception filter), and what
   nobody handles ends only that program (#235).

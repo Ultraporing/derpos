@@ -70,7 +70,7 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Resul
         return Some(Ok(answer));
     }
     Some(Ok(match name {
-        "GetStartupInfoW" => {
+        "GetStartupInfoA" | "GetStartupInfoW" => {
             if clear(p, args[0], STARTUP_INFO) {
                 p.store_dword(args[0], STARTUP_INFO as u32);
             }
@@ -91,13 +91,6 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Resul
         }
         "IsDebuggerPresent" => 0,
         "GetCurrentProcess" => u32::MAX as u64,
-        "TerminateProcess" => {
-            if args[0] as u32 == u32::MAX {
-                return Some(Err(args[1] as i32));
-            }
-            p.set_error(super::calls::NOT_SUPPORTED);
-            0
-        }
         // at once, as Windows ends it: no DLL or TLS callback hears of it
         "DerpUnhandled" => {
             if args[1] != 0 {

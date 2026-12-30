@@ -7,7 +7,7 @@ const BROKEN_PIPE: u32 = 109;
 
 impl Process {
     /// The descriptor behind a file handle.
-    pub(super) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
+    pub(in crate::process) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
         let descriptor = handle.checked_sub(HANDLE_BASE).filter(|&d| d < OPEN_LIMIT as u64 + 3)?;
         (descriptor < 3 || self.file(descriptor).is_some()).then_some(descriptor)
     }
@@ -88,18 +88,24 @@ impl Process {
         true
     }
 
-    fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
+    /// The two ends of a new anonymous pipe as handles, to read and to write.
+    pub(in crate::process) fn pipe_handles(&mut self, inherit: bool) -> Option<[u64; 2]> {
         let Ok((r, w)) = self.new_pipe() else {
             self.set_error(4); // too many open files
-            return false;
+            return None;
         };
-        let inherit = self.asks_inherit(attributes);
         self.set_inherit(r, inherit);
         self.set_inherit(w, inherit);
         self.set_overlapped(r, false);
         self.set_overlapped(w, false);
-        self.store_qword(read, r + HANDLE_BASE);
-        self.store_qword(write, w + HANDLE_BASE);
+        Some([r + HANDLE_BASE, w + HANDLE_BASE])
+    }
+
+    fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
+        let inherit = self.asks_inherit(attributes);
+        let Some([r, w]) = self.pipe_handles(inherit) else { return false };
+        self.store_qword(read, r);
+        self.store_qword(write, w);
         true
     }
 
