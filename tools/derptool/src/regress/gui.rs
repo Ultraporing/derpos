@@ -251,6 +251,38 @@ pub fn g_gui_win(r: &mut R) {
         "desktop: a 32 bit Windows program opens a window, paints, runs its message loop and gets input",
         ok && out.contains("window: timer\r") || ok && out.contains("window: timer\n"),
     );
+    // a 32 bit program's menu and dialog from its resources, its accelerator and a message box (`pe32/window/dialog.rs`)
+    let (ok, _) = r.gui(
+        "gui-win32-dialog",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "type:run z32dlg.exe",
+            "expect:dlg: bad arguments refused",
+            "expect:dlg: created",
+            "wait:2",
+            "key:alt-c",
+            "wait:1",
+            "key:f",
+            "expect:dlg: menu",
+            "key:ctrl-r",
+            "expect:dlg: accelerator",
+            "expect:dlg: initialized",
+            "wait:2",
+            "shot:win32-dialog",
+            "key:ret",
+            "expect:dlg: dialog answered",
+            "wait:2",
+            "shot:win32-messagebox",
+            "key:ret",
+            "expect:dlg: box answered",
+            "expect:dlg: loop ended",
+            "expect:exit code 9",
+        ],
+    );
+    r.check("desktop: a 32 bit Windows program's menu, accelerator, dialog from resources and message box", ok);
     // message boxes: Enter takes the default button, Escape cancels, a click chooses
     let (ok, _) = r.gui(
         "gui",

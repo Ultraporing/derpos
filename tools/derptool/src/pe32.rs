@@ -16,7 +16,7 @@ mod window;
 pub use dll::{failing_dll, failing_program, library, library_user};
 pub use load::{dependency, flags, loader, plugin, waiting};
 pub use threads::{last_thread, stopped_threads, thread_fault, thread_library, threads};
-pub use window::window;
+pub use window::{dialogs, window};
 
 const KERNEL32: &[&str] = &[
     "ExitProcess",
@@ -49,6 +49,8 @@ struct Program {
     dll: bool,
     exports: (u32, u32),
     tls: u32,
+    /// The resource directory: place and size.
+    resources: (u32, u32),
     written: u32,
     checks: u8,
 }
@@ -68,6 +70,7 @@ impl Program {
             dll: false,
             exports: (0, 0),
             tls: 0,
+            resources: (0, 0),
             written: 0,
             checks: 10,
         };
@@ -237,10 +240,11 @@ impl Program {
         let fields = [(0, 0x10B, 2), (16, TEXT, 4), (28, BASE, 4), (32, 0x1000, 4), (36, 0x200, 4), (56, SIZE, 4)];
         let rest = [(60, HEADERS as u32, 4), (68, 3, 2), (92, 16, 4), (104, self.directory, 4), (108, 40, 4)];
         let moves = [(136, RELOC, 4), (140, reloc.len() as u32, 4)];
+        let resources = [(112, self.resources.0, 4), (116, self.resources.1, 4)];
         let (exports, size) = self.exports;
         let tables =
             [(96, exports, 4), (100, size, 4), (168, self.tls, 4), (172, if self.tls == 0 { 0 } else { 24 }, 4)];
-        for (at, value, size) in fields.into_iter().chain(rest).chain(moves).chain(tables) {
+        for (at, value, size) in fields.into_iter().chain(rest).chain(moves).chain(tables).chain(resources) {
             put(OPTIONAL + at, value, size);
         }
         let mut raw = HEADERS;
