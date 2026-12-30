@@ -236,7 +236,7 @@ impl Process {
     /// The calling thread ends the process. The first to do so stops the other threads, takes over what they held and
     /// gets 1: it makes the detach calls. 0 if it asked before (from such a call), None if another thread was first,
     /// so that this one is to end. Runs without the process's lock.
-    pub(super) fn claim_exit(&mut self) -> Option<u64> {
+    pub(super) fn claim_exit(&mut self, esp: u64) -> Option<u64> {
         let tid = task::current_tid();
         let claimed = self.shared32()?.exiting.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Acquire);
         if let Err(first) = claimed {
@@ -252,8 +252,10 @@ impl Process {
             s.depth.store(1, Ordering::Relaxed);
             s.loader.store(tid, Ordering::Release);
         }
+        // the argument of ExitProcess, whose stub called
+        let code = self.peek32(BASE + esp + 4);
         if let Some(w) = self.win32.as_mut() {
-            w.begin_exit();
+            w.begin_exit(code);
         }
         self.own.unlock();
         Some(1)

@@ -118,6 +118,11 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("Z32FLG.EXE", crate::pe32::flags()),
         ("Z32WIN.EXE", crate::pe32::window()),
         ("Z32DLG.EXE", crate::pe32::dialogs()),
+        ("Z32SEH.EXE", crate::pe32::exceptions()),
+        ("Z32SEHL.EXE", crate::pe32::looping_handlers()),
+        ("Z32SEHR.EXE", crate::pe32::raising_handler()),
+        ("Z32RAI.DLL", crate::pe32::raising_library()),
+        ("Z32RAT.DLL", crate::pe32::raising_callback_library()),
     ]
     .into_iter()
     .map(|(name, bytes)| {
@@ -126,9 +131,11 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         format!("{name}={}", file.display())
     })
     .collect();
-    if let Some(built) = crate::c32::build(root, work) {
-        let program = built.unwrap_or_else(|e| fatal(&format!("cl.exe does not build c32.c: {e}")));
-        ne.push(format!("Z32C.EXE={}", program.display()));
+    for (source, name) in crate::c32::PROGRAMS {
+        if let Some(built) = crate::c32::build(root, work, source, name) {
+            let program = built.unwrap_or_else(|e| fatal(&format!("cl.exe does not build {source}: {e}")));
+            ne.push(format!("{name}={}", program.display()));
+        }
     }
     let directsound = crate::dstest::build(root, work).unwrap_or_else(|e| fatal(&format!("cannot build dstest: {e}")));
     for (name, program) in ["DSTEST.EXE", "DSTEST32.EXE"].iter().zip(&directsound) {

@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Hardening (#234, part): the identity map of all memory is out of every program's page tables and out of the kernel's own; only firmware calls, Linux driver modules and the start of the other processors run with it. Programs that are not position independent can now use 2 MiB to 1 GiB on every machine (no memory is set aside for them any more, and `memmap` no longer reports a range). `security` shows the state.
+- 32-bit Windows programs have exception handling: faults and `RaiseException` reach the handlers at `fs:[0]`
+  (`__try`, C++ exceptions of Microsoft's compiler, vectored handlers, the unhandled exception filter), and what
+  nobody handles ends only that program (#235).
 - DirectSound for 64 and 32 bit Windows programs (#236, part): DerpOS's own `dsound.dll` with buffers, `Lock`, playing once or looped, positions, volume, pan and frequency; 32 bit programs also get the `winmm` timer and joystick calls (no joystick).
 - `guest -f`: a reboot inside the guest resets the machine and starts the firmware again, with any number of processors; disk changes and UEFI variables survive it (#253).
 - 32-bit Windows programs (#235): `MessageBox`, menus, accelerators and dialogs from resources, from the 64-bit code of `derpbase.dll` built again for 32 bits. Building the kernel now also needs `rustup target add i686-pc-windows-msvc` (or `DERP_I686_WIN_SYSROOT`).

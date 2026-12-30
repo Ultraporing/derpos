@@ -7,6 +7,7 @@ mod cxx;
 mod dispatch;
 mod epilog;
 mod fault;
+mod float;
 mod image;
 mod resume;
 mod scope;

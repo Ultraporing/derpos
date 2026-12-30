@@ -40,8 +40,11 @@ pub(super) struct Op {
     root: u32,
     /// The start of the program.
     start: bool,
-    /// The call that was handed out last was checked.
+    /// The call that was handed out last was checked, and the module and reason of it.
     checked: bool,
+    current: Option<(u32, u8)>,
+    /// The detach calls of `ExitProcess`, with its code.
+    exit: Option<u32>,
     /// What goes when the calls are done.
     dead: Vec<u32>,
     /// Window and timer procedures to call: the function and its four arguments.
@@ -130,9 +133,9 @@ impl Win32 {
         self.push(Op { calls, ..Op::default() })
     }
 
-    pub(super) fn begin_exit(&mut self) -> bool {
+    pub(super) fn begin_exit(&mut self, code: u32) -> bool {
         let calls = self.started(PROCESS_DETACH, 1, |m| !m.dying);
-        self.push(Op { calls, ..Op::default() })
+        self.push(Op { calls, exit: Some(code), ..Op::default() })
     }
 
     /// The list of a `LoadLibrary` that found the module at `root`.
@@ -187,8 +190,8 @@ impl Win32 {
         lists.iter().rev().map(|op| op.sent_to).find(|&owner| owner != 0)
     }
 
-    /// The detach calls of what nothing holds any more; those DLLs are gone for every search.
-    fn sweep(&mut self) -> (Vec<u32>, VecDeque<Call>) {
+    /// The DLLs that nothing holds any more.
+    fn unheld(&self) -> Vec<u32> {
         let modules = &self.loader.modules;
         let mut live: Vec<u32> = modules.iter().filter(|m| m.pinned || m.refs > 0).map(|m| m.base).collect();
         let mut next = 0;
@@ -200,7 +203,12 @@ impl Win32 {
             }
             next += 1;
         }
-        let dead: Vec<u32> = modules.iter().filter(|m| !m.dying && !live.contains(&m.base)).map(|m| m.base).collect();
+        modules.iter().filter(|m| !m.dying && !live.contains(&m.base)).map(|m| m.base).collect()
+    }
+
+    /// The detach calls of what nothing holds any more; those DLLs are gone for every search.
+    fn sweep(&mut self) -> (Vec<u32>, VecDeque<Call>) {
+        let dead = self.unheld();
         let calls = self.started(PROCESS_DETACH, 0, |m| dead.contains(&m.base));
         // the program's own callbacks come with a list of all that started: they are not wanted here
         let calls = calls.into_iter().filter(|c| c.module != self.image).collect();
@@ -224,6 +232,16 @@ impl Win32 {
         self.push(Op { calls, dead, result: 1, ..Op::default() })
     }
 
+    /// The load of the module at `root` failed: its reference goes, and nothing keeps it, also not a forwarder.
+    fn release_root(&mut self, root: u32) {
+        if let Some(i) = self.loader.index(root) {
+            self.loader.modules[i].refs = self.loader.modules[i].refs.saturating_sub(1);
+        }
+        for m in &mut self.loader.modules {
+            m.needs.retain(|&b| b != root);
+        }
+    }
+
     /// The `DllMain` of `op` said no: what only this load holds is detached and goes.
     fn refuse(&mut self, op: &mut Op) {
         // what was not called yet starts with a later load, if something else holds it
@@ -233,13 +251,7 @@ impl Win32 {
                 m.queued &= m.started;
             }
         }
-        if let Some(i) = self.loader.index(op.root) {
-            self.loader.modules[i].refs = self.loader.modules[i].refs.saturating_sub(1);
-        }
-        // nothing keeps the one that was asked for, also not a forwarder
-        for m in &mut self.loader.modules {
-            m.needs.retain(|&b| b != op.root);
-        }
+        self.release_root(op.root);
         (op.dead, op.calls) = self.sweep();
         (op.result, op.error) = (0, FAILED);
     }
@@ -261,6 +273,7 @@ impl Win32 {
             }
             self.refuse(&mut op);
         }
+        op.current = None;
         while let Some(call) = op.calls.pop_front() {
             if call.module != self.image {
                 let Some(i) = self.loader.index(call.module) else { continue };
@@ -272,6 +285,7 @@ impl Win32 {
                 m.started |= call.reason == PROCESS_ATTACH;
             }
             op.checked = call.checked;
+            op.current = Some((call.module, call.reason));
             let words = [call.function, call.module, call.reason as u32, call.reserved as u32, 0];
             self.ops[at].1.push(op);
             return Ok(Ok(words));
@@ -286,6 +300,34 @@ impl Win32 {
         Ok(Err(op))
     }
 
+    /// Takes out the calling thread's newest list, whose running call an exception left. What was not called yet
+    /// starts with a later load. After an attach call the load has failed: its module is not initialized, the load's
+    /// reference goes, and so does what nothing holds and never started (what did start goes with a later
+    /// `FreeLibrary`, with its detach calls). Returns the modules to unload and the exit code if these were the
+    /// calls of `ExitProcess`.
+    fn abandon(&mut self) -> (Vec<u32>, Option<u32>) {
+        let tid = task::current_tid();
+        let lists = self.ops.iter_mut().find(|o| o.0 == tid);
+        let Some(op) = lists.and_then(|o| o.1.pop()) else { return (Vec::new(), None) };
+        for call in &op.calls {
+            if let Some(i) = self.loader.index(call.module) {
+                let m = &mut self.loader.modules[i];
+                m.queued &= m.started;
+            }
+        }
+        let mut dead = op.dead;
+        if let Some((module, PROCESS_ATTACH)) = op.current {
+            if let Some(i) = self.loader.index(module) {
+                let m = &mut self.loader.modules[i];
+                (m.queued, m.started) = (false, false);
+            }
+            self.release_root(op.root);
+            let unstarted = |base: &u32| self.loader.index(*base).is_some_and(|i| !self.loader.modules[i].started);
+            dead.extend(self.unheld().into_iter().filter(unstarted));
+        }
+        (dead, op.exit)
+    }
+
     /// Drops the lists of a thread that ends.
     pub(super) fn forget_thread(&mut self, tid: u32) {
         self.ops.retain(|o| o.0 != tid);
@@ -293,6 +335,19 @@ impl Win32 {
 }
 
 impl Process {
+    /// `DROP_CALLS`: an exception unwinds past the calls of the newest list. Err ends the program: it left the
+    /// detach calls of `ExitProcess`, which there is no going back from.
+    pub(super) fn drop_calls(&mut self) -> Result<u64, i32> {
+        let (dead, exit) = self.win32.as_mut().map_or_else(Default::default, Win32::abandon);
+        if let Some(code) = exit {
+            return Err(code as i32);
+        }
+        if !dead.is_empty() {
+            self.unload(&dead);
+        }
+        Ok(0)
+    }
+
     /// `NEXT_CALL`: `esp` holds what the call before returned; the next one is written there (1), or the list's result
     /// behind it (0). Err ends the program.
     pub(super) fn next_call(&mut self, esp: u64) -> Result<u64, i32> {
