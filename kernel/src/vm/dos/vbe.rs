@@ -209,6 +209,7 @@ impl<H: Host> Dos<H> {
         }
         let Some(mode) = self.vbe_mode(number) else { return false };
         self.leave_graphics();
+        self.close_text_screen();
         if self.host.graphics(true, mode.width as usize, mode.height as usize).is_err() {
             return false;
         }
@@ -226,8 +227,8 @@ impl<H: Host> Dos<H> {
             start: 0,
         });
         self.show_bank(Some(0));
-        if let Some(byte) = self.guest(0x40, 0x49, 1) {
-            byte[0] = BIOS_MODE;
+        if let Some(bytes) = self.guest(0x40, 0x49, 2) {
+            bytes.copy_from_slice(&[BIOS_MODE, (mode.width / 8).min(255) as u8]);
         }
         true
     }
