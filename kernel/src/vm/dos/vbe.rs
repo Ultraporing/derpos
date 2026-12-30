@@ -209,6 +209,7 @@ impl<H: Host> Dos<H> {
         }
         let Some(mode) = self.vbe_mode(number) else { return false };
         self.leave_graphics();
+        self.close_text_screen();
         if self.host.graphics(true, mode.width as usize, mode.height as usize).is_err() {
             return false;
         }

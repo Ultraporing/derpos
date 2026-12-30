@@ -44,6 +44,7 @@ impl<H: Host> Dos<H> {
         data(ram, 0x410, &0x0021u16.to_le_bytes()); // equipment: a floppy drive, 80x25 colour
         data(ram, 0x413, &640u16.to_le_bytes()); // memory in KiB
         data(ram, 0x449, &[3]); // video mode
+        data(ram, 0x463, &0x3D4u16.to_le_bytes()); // CRT controller port
         data(ram, 0x44A, &80u16.to_le_bytes());
         data(ram, 0x484, &[24]); // rows - 1
         data(ram, 0x485, &16u16.to_le_bytes()); // character height
@@ -92,10 +93,11 @@ impl<H: Host> Dos<H> {
                 self.text_mode_set();
             }
             0x13 => self.enter_graphics()?,
+            4..=6 => self.enter_cga(mode)?,
             _ => return Err("this program wants a graphics mode that is not supported yet"),
         }
-        if let Some(byte) = self.guest(0x40, 0x49, 1) {
-            byte[0] = mode;
+        if let Some(byte) = self.guest(0x40, 0x49, 2) {
+            byte.copy_from_slice(&[mode, columns(mode)]);
         }
         Ok(())
     }
@@ -149,30 +151,13 @@ impl<H: Host> Dos<H> {
                 let c = self.al();
                 self.out(&[c]);
             }
-            0x0C => {
-                // write a pixel (mode 13h)
-                let (x, y, colour) = (self.reg(Reg::Cx) as usize, self.reg(Reg::Dx) as usize, self.al());
-                if self.vga.mode == 0x13 && x < 320 && y < 200 {
-                    if let Some(pixel) = self.guest(0xA000, (y * 320 + x) as u16, 1) {
-                        pixel[0] = colour;
-                    }
-                }
-            }
-            0x0D => {
-                let (x, y) = (self.reg(Reg::Cx) as usize, self.reg(Reg::Dx) as usize);
-                let colour = if self.vga.mode == 0x13 && x < 320 && y < 200 {
-                    self.guest(0xA000, (y * 320 + x) as u16, 1).map_or(0, |p| p[0])
-                } else {
-                    0
-                };
-                self.set_al(colour);
-            }
+            0x0C | 0x0D => self.pixel(self.ah() == 0x0C),
             0x10 => {
                 self.vga_service();
             }
             0x0F => {
                 let mode = self.vga.mode;
-                self.put(Reg::Ax, 80 << 8 | mode as u16);
+                self.put(Reg::Ax, (columns(mode) as u16) << 8 | mode as u16);
                 self.put(Reg::Bx, self.reg(Reg::Bx) & 0x00FF);
             }
             0x13 => {
@@ -183,7 +168,29 @@ impl<H: Host> Dos<H> {
                     self.out(&text);
                 }
             }
-            _ => {} // palette, fonts, pages, scrolling: ignored
+            ah => {
+                self.video_info(ah); // fonts, pages and the rest are ignored
+            }
+        }
+    }
+
+    /// INT 10h 0Ch (write) and 0Dh (read) a pixel, in mode 13h and the CGA modes.
+    fn pixel(&mut self, write: bool) {
+        let (x, y, colour) = (self.reg(Reg::Cx) as usize, self.reg(Reg::Dx) as usize, self.al());
+        let found = if super::cga::is_cga(self.vga.mode) {
+            self.cga_pixel(x, y, write.then_some(colour))
+        } else if self.vga.mode == 0x13 && x < 320 && y < 200 {
+            self.guest(0xA000, (y * 320 + x) as u16, 1).map_or(0, |pixel| {
+                if write {
+                    pixel[0] = colour;
+                }
+                pixel[0]
+            })
+        } else {
+            0
+        };
+        if !write {
+            self.set_al(found);
         }
     }
 
@@ -205,7 +212,7 @@ impl<H: Host> Dos<H> {
                     self.carry(true);
                 }
             }
-            0x86 => {} // wait: done at once
+            0x86 => self.wait_microseconds(),
             _ => {
                 self.set_ah(0x86); // not supported
                 self.carry(true);
@@ -228,7 +235,21 @@ impl<H: Host> Dos<H> {
                 }
                 None => self.zero(true),
             },
-            0x02 | 0x12 => self.set_al(0), // no shift keys held
+            0x02 => {
+                self.pump_keys();
+                let flags = self.shift_flags();
+                self.set_al(flags as u8);
+            }
+            0x12 => {
+                self.pump_keys();
+                let flags = self.shift_flags();
+                self.put(Reg::Ax, flags);
+            }
+            0x05 => {
+                let cx = self.reg(Reg::Cx);
+                let stored = self.push_key(cx as u8, (cx >> 8) as u8);
+                self.set_al(!stored as u8);
+            }
             _ => {}
         }
     }
@@ -241,7 +262,52 @@ impl<H: Host> Dos<H> {
                 self.put(Reg::Dx, ticks as u16);
                 self.set_al(0);
             }
-            _ => self.carry(true), // the real time clock is asked through DOS (INT 21h)
+            // the real time clock, in BCD: the time (02h) and the date (04h)
+            0x02 => {
+                let (hour, minute, second) = super::int21::time();
+                self.put(Reg::Cx, (bcd(hour) as u16) << 8 | bcd(minute) as u16);
+                self.put(Reg::Dx, (bcd(second) as u16) << 8);
+                self.carry(false);
+            }
+            0x04 => {
+                let (year, month, day, _) = super::int21::date();
+                self.put(Reg::Cx, (bcd((year / 100) as u8) as u16) << 8 | bcd((year % 100) as u8) as u16);
+                self.put(Reg::Dx, (bcd(month) as u16) << 8 | bcd(day) as u16);
+                self.carry(false);
+            }
+            _ => self.carry(true),
         }
     }
+
+    /// INT 15h 86h: waits CX:DX microseconds; the screen and the sound go on, Ctrl+C ends the wait.
+    fn wait_microseconds(&mut self) {
+        let wait = (self.reg(Reg::Cx) as u64) << 16 | self.reg(Reg::Dx) as u64;
+        let per_us = (crate::cpu::tsc_per_second() / 1_000_000).max(1);
+        let start = crate::cpu::rdtsc();
+        loop {
+            let left = wait.saturating_sub(crate::cpu::rdtsc().saturating_sub(start) / per_us);
+            if left == 0 || self.host.stop() {
+                break;
+            }
+            // idling sleeps to the next host tick (10 ms): the rest of a wait is spun
+            if left > 10_000 {
+                self.pump_keys();
+                self.present();
+                self.audio_pump();
+                self.host.idle();
+            } else {
+                core::hint::spin_loop();
+            }
+        }
+        self.carry(false);
+    }
+}
+
+/// The columns of a video mode (BIOS data 40:4Ah).
+fn columns(mode: u8) -> u8 {
+    if matches!(mode, 4 | 5 | 0x13) { 40 } else { 80 }
+}
+
+fn bcd(value: u8) -> u8 {
+    (value / 10) << 4 | value % 10
 }

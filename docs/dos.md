@@ -12,12 +12,22 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
   stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
 - On Intel VT-x a program that switches tasks in hardware (a task gate, or a far `JMP` or `CALL` to a TSS) is ended
   with a message; AMD-V carries the switch out.
-- Served: INT 10h (teletype and text, mode query; graphics modes other than 13h and the VESA ones end the program with a message), 11h, 12h, 13h
+- Served: INT 10h (teletype and text, mode query, VGA detection: 1A00h, 12h BL=10h, 11h AL=30h; the graphics modes 4, 5, 6, 13h and the VESA ones, any other ends the program with a message), 11h, 12h, 13h
   (fails), 14h/17h (fail), 15h (a few), 16h (keyboard), 1Ah (ticks), 20h, 21h, 27h, 29h, 2Fh, 33h (no mouse driver).
   INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,
   open/close/read/seek (files are read as a whole, read only), write to the console, IOCTL device info, memory
   blocks (48h/49h/4Ah), exit with code, PSP. Anything else fails with "invalid function" (carry set, AX=1).
 - The BIOS tick counter at `0040:006C` follows the clock (18.2 Hz). The VGA status port 3DAh toggles its retrace bit.
+- The keyboard (`keys.rs`): the BIOS buffer and the shift flags are where a PC keeps them (40:1Ah, 40:1Ch, the ring
+  at 40:1Eh with 15 keys, 40:17h), so programs may read or empty it there; head and tail are checked at every use.
+  Shift, Ctrl, Alt and the lock keys only set flags (INT 16h 02h/12h); Alt with a key gives the scan code without a
+  character; INT 16h 05h puts a key in. INT 21h console input gives a key without a character (arrows, F keys) as 00
+  and then its scan code, and 0Ch empties the buffer before it reads.
+- INT 15h 86h waits the microseconds asked for (hardware interrupts are held back while it does), INT 1Ah 02h and 04h
+  give the clock in BCD.
+- CGA modes 4 and 5 (320x200, 4 colours) and 6 (640x200, 2 colours, shown with each line twice) at B800:0000
+  (`cga.rs`): BIOS pixels (0Ch, with XOR, and 0Dh), background and palette through INT 10h 0Bh and port 3D9h. Text
+  output of the BIOS and DOS is not drawn in graphics modes.
 - VGA mode 13h (INT 10h mode set, pixel, palette functions; DAC ports 3C6-3C9; timed retrace bit on 3DA): the video
   memory at A000 is guest RAM, shown about 60 times a second: on the desktop in a window of its own (scaled when
   resized, keys go to the focused window, closing it stops the program), in the text console on the whole screen
@@ -106,8 +116,10 @@ Old DOS games often start through a `.BAT`, and Windows has `.CMD`; both run wit
 
 ## Not there yet (in this order)
 
-1. A speed limit ("turbo button").
-2. More of DPMI (see above).
+1. The 16 colour EGA and VGA modes (0Dh, 0Eh, 10h, 12h) and the 40 column text modes 0 and 1; BIOS and DOS text in
+   graphics modes.
+2. A speed limit ("turbo button").
+3. More of DPMI (see above).
 
 ## Security
 

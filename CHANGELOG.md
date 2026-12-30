@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- DOS programs (#237): the CGA graphics modes 4, 5 and 6 work; VGA detection (INT 10h 1A00h, 12h) answers; arrow and function keys reach programs that read through INT 21h; Shift, Ctrl and Alt no longer put empty keys into the buffer and show in the shift flags; the BIOS keyboard buffer is in the data area; INT 21h 0Ch flushes and reads; INT 15h 86h really waits and INT 1Ah 02h/04h give time and date.
 - DirectSound for 64 and 32 bit Windows programs (#236, part): DerpOS's own `dsound.dll` with buffers, `Lock`, playing once or looped, positions, volume, pan and frequency; 32 bit programs also get the `winmm` timer and joystick calls (no joystick).
 - `guest -f`: a reboot inside the guest resets the machine and starts the firmware again, with any number of processors; disk changes and UEFI variables survive it (#253).
 - 32-bit Windows programs (#235): `MessageBox`, menus, accelerators and dialogs from resources, from the 64-bit code of `derpbase.dll` built again for 32 bits. Building the kernel now also needs `rustup target add i686-pc-windows-msvc` (or `DERP_I686_WIN_SYSROOT`).
