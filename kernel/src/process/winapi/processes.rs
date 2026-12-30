@@ -5,6 +5,8 @@
 //! a waitable object (`sync.rs`) that holds the process id.
 
 use super::*;
+use crate::process::win32;
+use alloc::boxed::Box;
 use alloc::format;
 use core::sync::atomic::Ordering;
 use sync::{COUNT, PROCESS, STILL_ACTIVE};
@@ -19,6 +21,46 @@ const CURRENT_PROCESS: u64 = u64::MAX;
 const CREATE_SUSPENDED: u64 = 4;
 const CREATE_UNICODE_ENVIRONMENT: u64 = 0x400;
 const USE_STD_HANDLES: u32 = 0x100;
+
+/// What `CreateProcess` asks for, as both kinds of programs give it. `application`, `line`, `environment` and
+/// `folder` are addresses in the program's memory (0: not given), the texts as `wide` says.
+pub(in crate::process) struct Launch {
+    pub application: u64,
+    pub line: u64,
+    pub inherit: bool,
+    pub flags: u64,
+    pub environment: u64,
+    pub folder: u64,
+    pub wide: bool,
+    /// Standard input, output and error of `STARTF_USESTDHANDLES`.
+    pub std: Option<[u64; 3]>,
+    /// The only handles to pass on (`STARTUPINFOEX`).
+    pub handles: Option<Vec<u64>>,
+}
+
+/// What `CreateProcess` gives back: the handles and ids of the process and its first thread.
+pub(in crate::process) struct Started {
+    pub process: u64,
+    pub thread: u64,
+    pub id: u32,
+    pub tid: u32,
+}
+
+/// A child's place among those of the run while it is loaded; given back when the child is in the family or is not
+/// started after all.
+struct Place(Arc<Shared>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.starting.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Where the first thread of a child starts.
+enum First {
+    Bits64 { entry: u64, stack: u64 },
+    Bits32(win32::Start),
+}
 
 impl Child {
     /// Are all its threads gone, so that its memory can be freed?
@@ -57,17 +99,23 @@ impl Process {
         (self.object_kind(handle) == Some(PROCESS)).then(|| self.word(handle, COUNT).load(Ordering::Acquire))
     }
 
-    /// Frees the memory of the children that are over and says whether another may start.
-    fn room_for_child(&mut self) -> bool {
-        let (over, running) = {
+    /// Frees the memory of the children that are over and takes a place for another, if there is one. The place is
+    /// counted at once: other processes of the program start theirs while this one is being loaded.
+    fn reserve_child(&mut self) -> Option<Place> {
+        let (over, free) = {
             let mut family = self.shared.family.lock();
             let (over, running): (Vec<Child>, Vec<Child>) =
                 core::mem::take(&mut *family).into_iter().partition(|c| c.finished() && c.process.windows);
             *family = running;
-            (over, family.len())
+            let starting = self.shared.starting.load(Ordering::Acquire);
+            let free = family.len() + starting < RUNNING && self.shared.table.lock().len() + starting < STARTED;
+            if free {
+                self.shared.starting.fetch_add(1, Ordering::AcqRel);
+            }
+            (over, free)
         };
         drop(over);
-        running < RUNNING && self.shared.table.lock().len() < STARTED
+        free.then(|| Place(self.shared.clone()))
     }
 
     /// The program's file: `name` as given, or looked for beside this program and then in the current folder.
@@ -102,10 +150,11 @@ impl Process {
     }
 
     /// The handles of the child: the inheritable ones at the same values, and its standard input, output and error.
-    fn pass_handles(&mut self, child: &mut Process, inherit: bool, startup: u64, only: Option<&[u64]>) -> bool {
+    fn pass_handles(&mut self, child: &mut Process, launch: &Launch) -> bool {
         // with a handle list in STARTUPINFOEX only those handles are passed on
+        let only = launch.handles.as_deref();
         let passed = |p: &Process, d: u64| p.inherits(d) && only.is_none_or(|list| list.contains(&(d + HANDLE_BASE)));
-        if inherit {
+        if launch.inherit {
             for descriptor in 3..3 + self.files.len() as u64 {
                 if passed(self, descriptor) && self.file(descriptor).is_some() && !self.share_writes(descriptor) {
                     return false;
@@ -115,50 +164,47 @@ impl Process {
             child.winx.inherit = (3..67).filter(|&d| passed(self, d)).fold(0, |bits, d| bits | 1 << (d - 3));
             child.winx.ov.inherit_from(&self.winx.ov, child.winx.inherit);
         }
-        if startup == 0 || self.peek32(startup.wrapping_add(60)) & USE_STD_HANDLES == 0 {
+        let Some(std) = launch.std else {
             child.stdio = self.stdio.clone();
             return true;
-        }
-        for i in 0..3 {
-            let handle = self.peek64(startup.wrapping_add(80 + i * 8));
-            let Some(descriptor) = self.descriptor_of(handle) else { continue };
+        };
+        for (slot, handle) in std.into_iter().enumerate() {
+            // zero or a handle that is none: the child has none either, not the console
+            let Some(descriptor) = self.descriptor_of(handle) else {
+                child.stdio[slot] = Some(OpenFile::no_handle());
+                continue;
+            };
             if !self.share_writes(descriptor) {
                 return false;
             }
-            child.stdio[i as usize] = self.file(descriptor).cloned();
+            child.stdio[slot] = self.file(descriptor).cloned();
         }
         true
     }
 
-    /// `CreateProcess`: the program is loaded into a new process and started. The error is a Windows error code.
-    fn create_process(&mut self, rsp: u64, wide: bool, a: [u64; 4]) -> Result<(), u32> {
-        let [inherit, flags, environment, folder, startup, info] =
-            [0, 1, 2, 3, 4, 5].map(|n| self.stack_argument(rsp, n));
+    /// The program is loaded into a new child, by the loader of its kind (PE32 or PE32+): the child and where its
+    /// first thread starts. Everything is checked here before anything runs.
+    fn load_child(&mut self, launch: &Launch) -> Result<(Box<Process>, First, Place), u32> {
         let mut text = |address: u64| match address {
             0 => Ok(None),
-            _ => self.text_of(address, -1, wide).map(Some).ok_or(87u32),
+            _ => self.text_of(address, -1, launch.wide).map(Some).ok_or(87u32),
         };
-        let (application, line) = (text(a[0])?, text(a[1])?);
+        let (application, line) = (text(launch.application)?, text(launch.line)?);
         let line = line.or_else(|| application.as_ref().map(|p| format!("\"{p}\""))).ok_or(87u32)?;
         if line.len() >= LINE {
             return Err(206);
         }
-        if !self.accessible(info, 24, true) {
-            return Err(87);
-        }
         let arguments = cmdline::split(&line);
-        if !self.room_for_child() {
-            return Err(8);
-        }
+        let place = self.reserve_child().ok_or(8u32)?;
         // the child's environment and current folder are checked before anything is started
-        let environment = match environment {
+        let environment = match launch.environment {
             0 => None,
-            block => Some(self.parse_environment(block, flags & CREATE_UNICODE_ENVIRONMENT != 0)?),
+            block => Some(self.parse_environment(block, launch.flags & CREATE_UNICODE_ENVIRONMENT != 0)?),
         };
-        let folder = match folder {
+        let folder = match launch.folder {
             0 => None,
             address => {
-                let name = self.text_of(address, -1, wide).ok_or(87u32)?;
+                let name = self.text_of(address, -1, launch.wide).ok_or(87u32)?;
                 Some(self.check_folder(&name).map_err(|_| 267u32)?)
             }
         };
@@ -168,7 +214,6 @@ impl Process {
             None => self.unquoted_program(line.trim_start()),
         }
         .ok_or(2u32)?;
-        let handles = self.handle_list(flags, startup)?;
         let mut child = Process::new().map_err(|_| 8u32)?;
         child.own.image.lock().0 = self.id;
         child.output_terminal = self.output_terminal;
@@ -194,22 +239,39 @@ impl Process {
                 Err(_) => file.clear(),
             }
         }
-        let loaded = match file.starts_with(b"MZ") {
-            true => child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).ok(),
-            false => None,
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let mut fetch = |p: &str| self.ask(Request::Load(p.into())).ok();
+        let first = if win32::is_pe32(&file) {
+            child.load_win32(&file, &path, &arguments, &line, &mut fetch).ok().map(First::Bits32)
+        } else if file.starts_with(b"MZ") {
+            child.load(&file, &mut fetch).ok().map(|entry| First::Bits64 { entry, stack: 0 })
+        } else {
+            None
         };
         self.winx.identity = before;
-        let mut entry = loaded.ok_or(193u32)?;
-        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let stack = child.windows_stack(&arguments, &line).map_err(|_| 8u32)?;
-        if !self.pass_handles(&mut child, inherit & 0xFFFF_FFFF != 0, startup, handles.as_deref()) {
+        let first = match first.ok_or(193u32)? {
+            First::Bits64 { entry, .. } => {
+                let stack = child.windows_stack(&arguments, &line).map_err(|_| 8u32)?;
+                First::Bits64 { entry, stack }
+            }
+            other => other,
+        };
+        Ok((child, first, place))
+    }
+
+    /// `CreateProcess` of a program of either kind: loaded, given its handles and started. The error is a Windows
+    /// error code. The caller has checked the memory the result goes to.
+    pub(in crate::process) fn launch(&mut self, launch: &Launch) -> Result<Started, u32> {
+        let (mut child, mut first, _place) = self.load_child(launch)?;
+        if !self.pass_handles(&mut child, launch) {
             return Err(5);
         }
-        let suspended = flags & CREATE_SUSPENDED != 0;
-        if suspended {
-            // the first thread starts in the gate and goes on to the program's entry when it was resumed
-            child.winx.entry = entry;
-            entry = child.stub_for("$process_gate").map_err(|_| 8u32)?;
+        if launch.flags & CREATE_SUSPENDED != 0 {
+            // the first thread waits for `ResumeThread` before it goes on to the program
+            if let First::Bits64 { entry, .. } = &mut first {
+                child.winx.entry = *entry;
+                *entry = child.stub_for("$process_gate").map_err(|_| 8u32)?;
+            }
             child.own.suspended.store(1, Ordering::Release);
         }
         let id = child.id;
@@ -224,14 +286,56 @@ impl Process {
         own.address.store(pointer, Ordering::Relaxed);
         self.shared.table.lock().push((id, own.clone()));
         // in the family before this call returns: only then has the program a handle to look it up with
-        let (handle, tid) = task::spawn_frame(Frame::user(entry, stack), child.root, pointer, 0, 0, child.gs_base);
+        let (handle, tid) = match first {
+            First::Bits64 { entry, stack } => {
+                task::spawn_frame(Frame::user(entry, stack), child.root, pointer, 0, 0, child.gs_base)
+            }
+            First::Bits32(start) => {
+                let tid = task::reserve_tid();
+                child.name_thread(start.teb, tid);
+                let frame = Frame::user32(start.entry, start.stack);
+                let (root, view) = (child.root, child.compat_root);
+                task::spawn_win32(frame, root, view, pointer, start.tls, start.teb, 0, tid)
+            }
+        };
+        own.targets.add(tid, handle.clone());
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
+        Ok(Started { process, thread, id, tid })
+    }
+
+    /// `CreateProcess` of a 64 bit program.
+    fn create_process(&mut self, rsp: u64, wide: bool, a: [u64; 4]) -> Result<(), u32> {
+        let [inherit, flags, environment, folder, startup, info] =
+            [0, 1, 2, 3, 4, 5].map(|n| self.stack_argument(rsp, n));
+        if !self.accessible(info, 24, true) {
+            return Err(87);
+        }
+        let std = (startup != 0 && self.peek32(startup.wrapping_add(60)) & USE_STD_HANDLES != 0)
+            .then(|| [0, 1, 2].map(|i| self.peek64(startup.wrapping_add(80 + i * 8))));
+        let handles = self.handle_list(flags, startup)?;
+        let inherit = inherit & 0xFFFF_FFFF != 0;
+        let [application, line] = [a[0], a[1]];
+        let launch = Launch { application, line, inherit, flags, environment, folder, wide, std, handles };
+        let started = self.launch(&launch)?;
         // PROCESS_INFORMATION: process handle, thread handle, process id, thread id
-        self.store_qword(info, process);
-        self.store_qword(info.wrapping_add(8), thread);
-        self.store_dword(info.wrapping_add(16), id);
-        self.store_dword(info.wrapping_add(20), tid);
+        self.store_qword(info, started.process);
+        self.store_qword(info.wrapping_add(8), started.thread);
+        self.store_dword(info.wrapping_add(16), started.id);
+        self.store_dword(info.wrapping_add(20), started.tid);
         Ok(())
+    }
+
+    /// The first thread of a child started suspended waits here for `ResumeThread`. False if it is to end instead:
+    /// it was terminated, or the program that made it, which alone can resume it, has ended.
+    pub(in crate::process) fn wait_start(&mut self) -> bool {
+        let parent = self.own.image.lock().0;
+        while self.own.suspended.load(Ordering::Acquire) > 0 {
+            if self.interrupted() || self.process_ended(parent) {
+                return false;
+            }
+            task::sleep(1);
+        }
+        true
     }
 
     /// `ResumeThread` and `SuspendThread` of the first thread of a child, by the thread handle `CreateProcess`
@@ -276,15 +380,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let boolean = |ok: bool| Done::Return(ok as u64);
     match name {
         // the first thread of a child started suspended: waits for `ResumeThread` of its parent, or for the end
-        "ProcessGate" => {
-            while p.own.suspended.load(Ordering::Acquire) > 0 {
-                if p.interrupted() {
-                    return Done::ThreadExit(0);
-                }
-                task::sleep(1);
-            }
-            Done::Enter(p.winx.entry, rsp, [0; 4])
-        }
+        "ProcessGate" => match p.wait_start() {
+            true => Done::Enter(p.winx.entry, rsp, [0; 4]),
+            // as a thread: the code of a `TerminateProcess` stays
+            false => Done::ThreadExit(1),
+        },
         // CreateProcess(application, command line, process attributes, thread attributes, inherit, flags,
         // environment, folder, startup information, &process information)
         "CreateProcessA" | "CreateProcessW" => match p.create_process(rsp, name.ends_with('W'), a) {

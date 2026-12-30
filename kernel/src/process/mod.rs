@@ -122,6 +122,8 @@ const PIPE_SIZE: usize = 64 * 1024;
 /// The marker of the handle of `\\??\\PIPE\\`, the root that anonymous pipes are made in.
 const PIPE_SYSTEM_PATH: &str = "\\Device\\NamedPipe\\";
 const NUL_PATH: &str = "\\\\.\\NUL";
+/// No path a program can open: see `OpenFile::no_handle`.
+const NO_HANDLE_PATH: &str = "\0none";
 
 #[derive(Clone)]
 struct OpenFile {
@@ -137,6 +139,13 @@ struct OpenFile {
 }
 
 impl OpenFile {
+    /// Stands in `stdio` for a standard handle a Windows program was started without: neither a file nor the terminal.
+    fn no_handle() -> OpenFile {
+        let (path, data, at) = (NO_HANDLE_PATH.into(), Vec::new(), Arc::default());
+        let (pipe, device, ranged, special) = (None, None, None, None);
+        OpenFile { pipe, device, path, data, at, writing: false, dir: false, ranged, special }
+    }
+
     fn at(&self) -> usize {
         self.at.load(Ordering::Acquire)
     }
@@ -221,6 +230,7 @@ struct Shared {
     termios: Lock<Option<[u8; 36]>>,   // what the program set with TCSETS, to give it back with TCGETS
     asking: AtomicBool,                // one request at a time, from any process
     family: Lock<Vec<Child>>,          // everything started with fork
+    starting: AtomicUsize,             // Windows children on their way into `family` (winapi/processes.rs)
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
     registry: Lock<winapi::Overlay>,   // what Windows programs wrote into the registry (winapi/regoverlay.rs)
     events: Arc<events::Events>,       // press and release events for event devices and console records

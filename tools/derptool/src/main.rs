@@ -10,6 +10,7 @@ mod badelf;
 mod bochs;
 mod c32;
 mod check;
+mod children;
 mod cvescan;
 mod debug;
 mod deflate;
