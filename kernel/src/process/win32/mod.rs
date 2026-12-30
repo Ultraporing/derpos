@@ -14,6 +14,7 @@ mod load;
 mod local;
 mod modules;
 mod notify;
+mod spawn;
 mod start;
 mod stubs;
 mod table;
@@ -82,12 +83,14 @@ impl Process {
     pub(super) fn load_win32(
         &mut self,
         file: &[u8],
+        program: &str,
         arguments: &[&str],
+        line: &str,
         fetch: dlls::Fetch<'_>,
     ) -> Result<Start, &'static str> {
         let mut image = image::load(file, WINDOW, FALLBACK)?;
         self.prepare_compat()?;
-        let mut loader = dlls::Loader::new(arguments.first().copied().unwrap_or(""));
+        let mut loader = dlls::Loader::new(program);
         for import in core::mem::take(&mut image.imports) {
             let address = loader.resolve(&import.dll, &import.name, 0, None, &mut *fetch)?;
             let slot = import.slot as usize;
@@ -130,11 +133,10 @@ impl Process {
         self.copy_in(BASE + PEB + 8, &image.base.to_le_bytes(), true, false)?;
         // the process parameters, all zero: the C runtime reads their flags when it ends
         self.copy_in(BASE + PEB + 0x10, &((PEB + PARAMETERS) as u32).to_le_bytes(), true, false)?;
-        let line = arguments.join(" ");
         let mut narrow: Vec<u8> = line.bytes().take(1000).collect();
         narrow.push(0);
         self.copy_in(BASE + LINE, &narrow, true, false)?;
-        self.set_arguments(arguments, &line)?;
+        self.set_arguments(arguments, line)?;
         self.cmdline = BASE + LINE;
         self.windows = true;
         (self.brk, self.brk_limit) = (BASE + MAPPINGS, BASE + MAPPINGS);
@@ -219,6 +221,17 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
         own.lock();
     }
     let outcome = match number {
+        // the first thread of a child waits for its parent, the others (below) for this program. One that is not to
+        // start ends as a thread: the code of a `TerminateProcess` stays
+        stubs::THREAD_GATE if task::clear_tid() == 0 && !process.wait_start() => {
+            own.lock();
+            process.thread_exit(false, 1);
+            own.unlock();
+            cpu::cli();
+            task::exit_user();
+            return Some(true);
+        }
+        stubs::THREAD_GATE if task::clear_tid() == 0 => Ok(0),
         stubs::THREAD_GATE => {
             process.wait_resumed();
             Ok(0)

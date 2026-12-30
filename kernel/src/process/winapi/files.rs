@@ -65,12 +65,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
         // GetStdHandle: -10 input, -11 output, -12 error
-        "GetStdHandle" => Done::Return(match a[0] as u32 {
-            0xFFFF_FFF6 => HANDLE_BASE,
-            0xFFFF_FFF5 => HANDLE_BASE + 1,
-            0xFFFF_FFF4 => HANDLE_BASE + 2,
-            _ => INVALID_HANDLE as u64,
-        }),
+        "GetStdHandle" => {
+            let slot = match a[0] as u32 {
+                0xFFFF_FFF6 => 0,
+                0xFFFF_FFF5 => 1,
+                0xFFFF_FFF4 => 2,
+                _ => return Done::Return(INVALID_HANDLE as u64),
+            };
+            Done::Return(if p.no_standard(slot) { 0 } else { HANDLE_BASE + slot })
+        }
         // WriteFile and WriteConsoleA(handle, buffer, count, &written, reserved)
         "WriteFile" | "WriteConsoleA" => {
             let ov = if name == "WriteFile" { p.stack_argument(rsp, 0) } else { 0 };

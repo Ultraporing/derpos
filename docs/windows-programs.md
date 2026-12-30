@@ -365,8 +365,15 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   in every thread. A registration must lie in the thread's stack, aligned and above the one before it; else the walk
   ends. An exception may leave a window procedure or a `DllMain` for a handler outside it. An exception nobody handles
   ends that program only, at once (no DLL hears of it): with its code, or for a fault as before (exit code 139).
+- Child processes, as for 64-bit programs, and across the two: `CreateProcessA/W` (also suspended), `OpenProcess`,
+  waits, `GetExitCodeProcess`, `TerminateProcess`, `CreatePipe`, `PeekNamedPipe`, `DuplicateHandle`,
+  `SetHandleInformation` and standard handles. `DuplicateHandle` only works within the program (another process: refused). With
+  `STARTF_USESTDHANDLES`, a zero or invalid standard handle leaves the child without one. A child gets only its standard handles and, with `bInheritHandles`, the
+  handles marked for it; event, mutex, thread and process handles are never inherited. At most 16 children run at
+  once. A child runs on when its parent ends; one still suspended then ends, as only the parent could resume it.
+  `STARTUPINFOEX` handle lists are refused with `ERROR_NOT_SUPPORTED`.
 - Not yet: stack overflows as exceptions (they end the program), the SafeSEH tables are not consulted, `__finally`
-  blocks do not run when the unhandled exception filter asks to run the handler. APCs, thread pools, child processes,
+  blocks do not run when the unhandled exception filter asks to run the handler. APCs, thread pools,
   overlapped I/O. FS points to the thread environment block with the usual first fields. Tested with programs made for
   this repository (`z32win.exe` for the windows), one of them (by hand) a `cl /MD` program with a DLL.
 
@@ -386,6 +393,9 @@ program's choice.
 what would keep them from running (missing functions, DLLs, 32-bit). The report stays on your machine.
 
 ## How it is tested
+
+Child processes of both sizes are tested with `userland/windows/children`, which prints the same on Windows except
+for the limit on children and the suspended child nobody resumes.
 
 Each feature has a mode in the test program `userland/windows/winstd` (`hello-winstd <mode>`). Its output on real Windows is stored
 in `tools/derptool/src/regress/windows/`, and `derptool regress` compares the output under DerpOS with it.

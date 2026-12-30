@@ -6,10 +6,16 @@ use core::sync::atomic::Ordering;
 const BROKEN_PIPE: u32 = 109;
 
 impl Process {
+    /// Was the program started without this standard handle?
+    pub(in crate::process) fn no_standard(&self, descriptor: u64) -> bool {
+        let slot = self.stdio.get(descriptor as usize).and_then(Option::as_ref);
+        slot.is_some_and(|f| f.path == NO_HANDLE_PATH)
+    }
+
     /// The descriptor behind a file handle.
-    pub(super) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
+    pub(in crate::process) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
         let descriptor = handle.checked_sub(HANDLE_BASE).filter(|&d| d < OPEN_LIMIT as u64 + 3)?;
-        (descriptor < 3 || self.file(descriptor).is_some()).then_some(descriptor)
+        (descriptor < 3 && !self.no_standard(descriptor) || self.file(descriptor).is_some()).then_some(descriptor)
     }
 
     /// Whether a child gets the handle of `descriptor`; the console's three are always passed on.
@@ -75,6 +81,10 @@ impl Process {
             return 3;
         }
         match handle.checked_sub(HANDLE_BASE) {
+            Some(d @ 0..3) if self.no_standard(d) => {
+                self.set_error(6);
+                0
+            }
             Some(d @ 0..3) if self.stdio[d as usize].is_none() => 2,
             _ => 1,
         }
@@ -88,18 +98,29 @@ impl Process {
         true
     }
 
-    fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
+    /// The two ends of a new anonymous pipe as handles, to read and to write.
+    pub(in crate::process) fn pipe_handles(&mut self, inherit: bool) -> Option<[u64; 2]> {
         let Ok((r, w)) = self.new_pipe() else {
             self.set_error(4); // too many open files
-            return false;
+            return None;
         };
-        let inherit = self.asks_inherit(attributes);
         self.set_inherit(r, inherit);
         self.set_inherit(w, inherit);
         self.set_overlapped(r, false);
         self.set_overlapped(w, false);
-        self.store_qword(read, r + HANDLE_BASE);
-        self.store_qword(write, w + HANDLE_BASE);
+        Some([r + HANDLE_BASE, w + HANDLE_BASE])
+    }
+
+    fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
+        // nothing is made for handles that would have nowhere to go
+        if !self.accessible(read, 8, true) || !self.accessible(write, 8, true) {
+            self.set_error(87);
+            return false;
+        }
+        let inherit = self.asks_inherit(attributes);
+        let Some([r, w]) = self.pipe_handles(inherit) else { return false };
+        self.store_qword(read, r);
+        self.store_qword(write, w);
         true
     }
 
