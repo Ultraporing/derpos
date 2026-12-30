@@ -215,6 +215,9 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `CBN_DROPDOWN`, `CBN_CLOSEUP`; click, wheel, arrows, Space, Enter and Escape), `msctls_progress32` (`PBM_`) and
   `msctls_statusbar32` (parts and texts, always along the bottom); `InitCommonControlsEx` answers TRUE. No editable
   combo boxes, list views, tabs or other common controls
+
+  ![Combo box, progress bar and status bar](screenshots/win-controls.png)
+
 - Dialogs: `DialogBoxParam`, `DialogBoxIndirectParam`, `CreateDialog(Indirect)Param`, `EndDialog`, `IsDialogMessage`,
   the `DlgItem` helpers, standard and extended templates. A dialog unit is 2 pixels
 - Dialog keyboard (#240): Tab and Shift+Tab go through the `WS_TABSTOP` controls, the arrows through the buttons of a
