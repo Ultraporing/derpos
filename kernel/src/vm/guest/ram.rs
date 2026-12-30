@@ -21,6 +21,8 @@ pub struct Ram {
     block: Block,
     /// Firmware: the guest's own copy, mapped so that it ends at 4 GiB.
     rom: Option<Block>,
+    /// The firmware image as it was given.
+    image: Vec<u8>,
     tables: Vec<Block>, // PML4, PDPT, page directories
 }
 
@@ -47,7 +49,7 @@ impl Ram {
         }
         tables.insert(0, pdpt);
         tables.insert(0, pml4);
-        Ok(Ram { block, rom: None, tables })
+        Ok(Ram { block, rom: None, image: Vec::new(), tables })
     }
 
     /// RAM as `new`, and a copy of the firmware `image` (at most 16 MiB) that ends at 4 GiB.
@@ -59,6 +61,8 @@ impl Ram {
         }
         let mut rom = Block::aligned(size, HUGE)?;
         rom.bytes()[size - image.len()..].copy_from_slice(image);
+        ram.image.try_reserve_exact(image.len()).map_err(|_| "out of memory for the guest")?;
+        ram.image.extend_from_slice(image);
         // the last GiB below 4 GiB, which RAM of at most 3 GiB never reaches
         let mut table = Block::new(4096)?;
         for (i, at) in (512 - size / HUGE..512).zip((0..size as u64).step_by(HUGE)) {
@@ -68,6 +72,15 @@ impl Ram {
         ram.tables.push(table);
         ram.rom = Some(rom);
         Ok(ram)
+    }
+
+    /// The firmware region as at the start, whatever the guest wrote there. The RAM, which holds the firmware's
+    /// variables, stays.
+    pub fn restore_rom(&self) {
+        if let Some(rom) = &self.rom {
+            let rom = mapped(rom);
+            rom.write(rom.len() - self.image.len(), &self.image);
+        }
     }
 
     /// The guest's physical memory: RAM and firmware.

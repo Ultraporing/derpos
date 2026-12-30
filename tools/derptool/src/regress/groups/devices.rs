@@ -82,6 +82,7 @@ pub const GUEST: Group = Group {
         "guest: Linux runs on four processors, takes one offline and starts it again, and reboots",
         "guest: Linux under the firmware finds four processors",
         "guest: what a guest leaves behind does not keep a larger one from starting",
+        "guest: a firmware guest with four processors reboots and keeps its disk changes and UEFI variables",
     ],
     run: crate::regress::guest::g_guest,
 };

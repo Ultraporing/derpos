@@ -86,6 +86,11 @@ impl Window {
         }
     }
 
+    /// Drops the input that waits for the guest.
+    pub fn forget(&mut self) {
+        self.reports.clear();
+    }
+
     pub fn report(&mut self) -> Option<Report> {
         self.reports.pop_front()
     }

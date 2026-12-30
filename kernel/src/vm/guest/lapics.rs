@@ -69,6 +69,20 @@ impl Lapics {
         Lapics { boxes: core::array::from_fn(|_| Mailbox::new()), count: count.clamp(1, MAX), kicks: AtomicU32::new(0) }
     }
 
+    /// The machine was reset: nothing waits for any processor. None may be running.
+    pub fn reset(&self) {
+        for mailbox in &self.boxes {
+            mailbox.request.iter().chain(&mailbox.level).for_each(|word| word.store(0, SeqCst));
+            mailbox.events.store(0, SeqCst);
+            mailbox.on.store(false, SeqCst);
+            mailbox.logical.store(0, SeqCst);
+            mailbox.format.store(u32::MAX, SeqCst);
+            mailbox.halted.store(false, SeqCst);
+            mailbox.host.store(NOWHERE, SeqCst);
+        }
+        self.kicks.store(0, SeqCst);
+    }
+
     pub fn count(&self) -> usize {
         self.count
     }
