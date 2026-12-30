@@ -4,6 +4,7 @@ use super::rq::{HINTS, IDLE, RQ, Rq, count, this_cpu, with_local};
 use super::thread::{Link, State, Thread};
 use super::{kernel_root, load_root, mlfq, spawn, stats};
 use crate::cpu::{self, Frame};
+use crate::paging;
 use core::ptr::null_mut;
 use core::sync::atomic::Ordering;
 
@@ -73,10 +74,10 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
                 cpu::set_fs_base(user.fs_base);
                 cpu::set_gs_base(user.gs_base);
             }
-            load_root(user.root);
+            load_root(if n.identity { paging::identity_root() } else { user.root });
             cpu::ldt::set(cpu, user.ldt.as_ref().map(|(table, data)| (&**table, *data, user.selectors)));
         }
-        None => load_root(kernel_root()),
+        None => load_root(if n.identity { paging::identity_root() } else { kernel_root() }),
     }
     let resume = n.frame as *mut Frame;
     // the stub releases the old thread once it is off its stack

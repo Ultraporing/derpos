@@ -56,6 +56,10 @@ pub fn g_shell(r: &mut R) {
         o[0].contains("physical memory map: at 0xffff800000000000"),
     );
     r.check(
+        "no identity map in the page tables of the kernel and of programs",
+        o[0].contains("identity map: not in the page tables of the kernel and of programs"),
+    );
+    r.check(
         "the kernel image, heap and stacks are in the upper half",
         o[0].contains("kernel image, heap and stacks: in the upper half"),
     );

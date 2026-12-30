@@ -34,7 +34,8 @@ pub(super) struct Thread {
     pub on_cpu: AtomicU8,
     pub pin: Option<usize>,
     pub idle: bool,
-    pub stack: usize, // top; 0 for stacks that were not allocated here
+    pub identity: bool, // runs on the identity map for now (`IdentityMap`)
+    pub stack: usize,   // top; 0 for stacks that were not allocated here
     pub user: Option<Box<User>>,
     pub key: usize,     // what it sleeps for (see `wait`); 0: only the time
     pub until_tsc: u64, // sub-tick sleep: wake-up time in TSC counts, 0 for none
@@ -58,6 +59,7 @@ impl Thread {
             on_cpu: AtomicU8::new(running as u8),
             pin,
             idle,
+            identity: false,
             stack: 0,
             user: None,
             key: 0,

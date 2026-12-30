@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Hardening (#234, part): the identity map of all memory is out of every program's page tables and out of the kernel's own; only firmware calls, Linux driver modules and the start of the other processors run with it. Programs that are not position independent can now use 2 MiB to 1 GiB on every machine (no memory is set aside for them any more, and `memmap` no longer reports a range). `security` shows the state.
 - `guest -f`: a reboot inside the guest resets the machine and starts the firmware again, with any number of processors; disk changes and UEFI variables survive it (#253).
 - 32-bit Windows programs (#235): `MessageBox`, menus, accelerators and dialogs from resources, from the 64-bit code of `derpbase.dll` built again for 32 bits. Building the kernel now also needs `rustup target add i686-pc-windows-msvc` (or `DERP_I686_WIN_SYSROOT`).
 - Windows programs (#240, part): combo boxes (drop-down list), progress bars and status bars, `DM_GETDEFID`/`DM_SETDEFID` in dialogs, and `LoadMenu` reads `MENUEX` templates.

@@ -13,7 +13,7 @@ impl Process {
         let start = hint & !(PAGE - 1);
         let end = start.checked_add(pages.checked_mul(PAGE)?)?;
         let heap = start < self.brk_limit && end > (self.brk & !(PAGE - 1));
-        let low = self.low && start >= LOW_START && end <= mem::low_end();
+        let low = self.low && start >= LOW_START && end <= LOW_END;
         let high = start >= BASE + LOWEST && end <= self.map_limit;
         if !(low || high) || heap {
             return None;

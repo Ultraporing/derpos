@@ -103,7 +103,7 @@ fn leaf(frame: u64, protection: u64) -> u64 {
 
 /// Did the kernel fault because it wrote to a page of the running program that was restricted on purpose?
 pub fn write_to_restricted(address: u64) -> bool {
-    let user = (LOW_START..mem::low_end()).contains(&address) || (BASE..BASE + elf32::WINDOW32).contains(&address);
+    let user = (LOW_START..LOW_END).contains(&address) || (BASE..BASE + elf32::WINDOW32).contains(&address);
     if !user {
         return false;
     }

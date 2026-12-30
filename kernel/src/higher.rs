@@ -1,7 +1,7 @@
 //! Moves the kernel image into the higher half, first thing after the firmware is left. Its pages get a second mapping
 //! at `WINDOW + physical address` (PML4 slot 510), its base relocations are applied for that address and execution
-//! continues there; the identity map stays for the firmware's runtime services. Heap and stacks follow once the
-//! physical map exists (`mem::rebase`).
+//! continues there; the identity map is kept only for the code that needs it (`paging::drop_identity`). Heap and stacks
+//! follow once the physical map exists (`mem::rebase`).
 
 use core::arch::asm;
 

@@ -32,14 +32,6 @@ impl Process {
                     }
                     *entry = self.page()? | PRESENT | WRITABLE | USER;
                 }
-                if shift < 39 && *entry & HUGE != 0 {
-                    // the kernel's 2 MiB identity pages: only the first GiB of a program that
-                    // is not position independent gets its own page tables instead
-                    if !create || !self.low || !(LOW_START..mem::low_end()).contains(&address) || shift != 21 {
-                        return Ok(None);
-                    }
-                    *entry = self.page()? | PRESENT | WRITABLE | USER;
-                }
                 table = *entry & ADDRESS;
             }
         }
@@ -86,38 +78,12 @@ impl Process {
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
     pub(super) fn user_address(&self, address: u64) -> bool {
-        (BASE..self.window_end()).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+        (BASE..self.window_end()).contains(&address) || (self.low && (LOW_START..LOW_END).contains(&address))
     }
 
     /// Where the program's window ends: a 32 bit program has all of its 4 GiB there.
     fn window_end(&self) -> u64 {
         if self.compat_root != 0 { BASE + elf32::WINDOW32 } else { END }
-    }
-
-    /// Private page tables for the first GiB, where programs that are not position independent live.
-    pub(super) fn prepare_low(&mut self) -> Result<(), &'static str> {
-        if self.low {
-            return Ok(());
-        }
-        if !mem::low_reserved() {
-            return Err("the memory for programs that are not position independent is in use by the firmware");
-        }
-        unsafe {
-            let pml4 = phys::ptr::<u64>(self.root);
-            let old_pdpt = *pml4 & ADDRESS;
-            if *pml4 & PRESENT == 0 || *phys::ptr::<u64>(old_pdpt) & HUGE != 0 {
-                return Err("unexpected kernel page tables");
-            }
-            let pdpt = self.page()?;
-            core::ptr::copy_nonoverlapping(phys::ptr::<u64>(old_pdpt), phys::ptr(pdpt), 512);
-            let old_pd = *phys::ptr::<u64>(pdpt) & ADDRESS;
-            let pd = self.page()?;
-            core::ptr::copy_nonoverlapping(phys::ptr::<u64>(old_pd), phys::ptr(pd), 512);
-            *phys::ptr::<u64>(pdpt) = pd | PRESENT | WRITABLE | USER;
-            *pml4 = pdpt | PRESENT | WRITABLE | USER;
-        }
-        self.low = true;
-        Ok(())
     }
 
     pub(super) fn map(&mut self, address: u64, writable: bool, executable: bool) -> Result<u64, &'static str> {
@@ -179,7 +145,7 @@ impl Process {
     /// Is every byte of the range accessible to the program?
     pub(super) fn accessible(&mut self, address: u64, length: u64, write: bool) -> bool {
         let Some(end) = address.checked_add(length) else { return false };
-        if !(address >= BASE && end <= self.window_end() || self.low && address >= LOW_START && end <= mem::low_end()) {
+        if !(address >= BASE && end <= self.window_end() || self.low && address >= LOW_START && end <= LOW_END) {
             return false;
         }
         let mut page = address & !(PAGE - 1);
@@ -241,13 +207,13 @@ impl Process {
             return Ok(());
         }
         let level = |table: u64, i: usize| unsafe { *phys::ptr::<u64>(table).add(i) };
-        if self.low {
-            // the private first GiB: only the 2 MiB slots of the fixed range hold program pages
-            child.prepare_low()?;
-            let pd = level(level(self.root, 0) & ADDRESS, 0) & ADDRESS;
-            for j in (LOW_START >> 21) as usize..(mem::low_end() >> 21) as usize {
-                let entry = level(pd, j);
-                if entry & PRESENT == 0 || entry & HUGE != 0 {
+        child.low = self.low;
+        // the fixed range lies in the first GiB; its tables exist once something was mapped there
+        let below = |table: u64| (table & PRESENT != 0).then(|| level(table & ADDRESS, 0));
+        if let Some(pd) = below(level(self.root, 0)).and_then(below).filter(|pd| self.low && pd & PRESENT != 0) {
+            for j in (LOW_START >> 21) as usize..(LOW_END >> 21) as usize {
+                let entry = level(pd & ADDRESS, j);
+                if entry & PRESENT == 0 {
                     continue;
                 }
                 for k in 0..512 {

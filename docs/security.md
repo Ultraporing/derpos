@@ -116,10 +116,15 @@ Out of scope for now: physical attacks, side channels between processes on one C
   only and without execution. Page tables, device registers, DMA addresses and program frames go through one boundary
   (`phys.rs`).
 - **Higher half**: the kernel image runs at `0xffffff0000000000` plus its physical address (relocated at boot,
-  `higher.rs`), heap and stacks are in the physical memory map (not executable). The identity map is still there,
-  writable and executable, for the firmware's runtime services and the Linux driver modules; programs share it without
-  the user bit. The image window is not yet split into read-only and writable sections, which would be of no use while
-  the identity map shows the same pages writable.
+  `higher.rs`), heap and stacks are in the physical memory map (not executable). The image window is not yet split
+  into read-only and writable sections, and the physical map shows the same pages writable (not executable).
+- **No identity map**: neither the kernel's page tables nor a program's have anything in the lower half except the
+  program's own pages, so a null or stray low pointer in the kernel faults instead of reaching memory, and a program's
+  tables no longer lead to all of memory there, writable and executable. A second root keeps the identity map (writable
+  and executable, supervisor only) for the code that takes physical addresses for pointers: firmware runtime calls
+  (reboot, shutdown), Linux driver modules (`task::IdentityMap`, for one thread at a time of its own wish) and the
+  start of the other processors. Code running with it is trusted like the kernel; while it runs no program memory is
+  mapped there.
 - **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start
   (`rng.rs`). Seeds from timing jitter are flagged as not secure.
 - **DerpOS login (step 1, first slice)**: optional and off while no account exists, so tests and the first start

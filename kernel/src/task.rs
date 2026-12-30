@@ -3,6 +3,7 @@
 //! it, and idle CPUs steal from the busiest queue (`switch`). The target is built without SSE, so a thread's state
 //! is just the register frame the interrupt stub pushes.
 
+mod identity;
 mod mlfq;
 mod rq;
 mod spawn;
@@ -30,6 +31,7 @@ use crate::cpu;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+pub use identity::IdentityMap;
 use rq::{HINTS, IDLE, RQ, count, set_count};
 use spawn::{ALL, Ptr};
 use thread::{State, Thread, first_frame};
@@ -111,6 +113,7 @@ extern "win64" fn boot_idle() -> ! {
 
 /// Registers the calling CPU and turns the caller into its idle thread.
 pub fn run_idle() -> ! {
+    load_root(kernel_root()); // the start-up code brought it on the identity map
     {
         let cpu = count();
         let idle = register(Thread::new(State::Ready, true, Some(cpu), true));

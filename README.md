@@ -99,7 +99,7 @@ temporary file (`snapshot=on`).
 - Kernel heap over all usable RAM (tested in QEMU up to 48 GiB)
 - Write-through block cache (16 MiB per disk) with read-ahead
 - User mode: `run` starts a static 64-bit ELF program (position independent, or linked at a fixed address
-  between 0x200000 and the end of the range that `memmap` reports, normally 8 MiB) in its own
+  between 2 MiB and 1 GiB) in its own
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous and private copies of files), munmap, mprotect and mremap, which give memory back and set
   exactly the rights asked for, on every CPU,
@@ -262,7 +262,7 @@ id Software's released Doom runs on DerpOS as a program you build yourself; brin
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or
   replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
-  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
+  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back); one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
   be cancelled; the file browser ignores input while it runs
 - USB: no isochronous devices (audio, video), no hub status-change endpoint (hub ports are read once a second); a
   pulled USB stick is shown as removed and a volume mounted from it is unmounted (unwritten data is lost)
