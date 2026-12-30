@@ -82,7 +82,9 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     for (i, value) in args[4..4 + count].iter().enumerate() {
         p.store_qword(rsp + 0x28 + i as u64 * 8, *value);
     }
-    let depth = p.win32.as_ref().map_or(0, |w| w.depth());
+    // the lists may only be looked at under the process's lock, which functions that wait do not hold: none of those
+    // calls back
+    let depth = if function.calls_back { p.win32.as_ref().map_or(0, |w| w.depth()) } else { 0 };
     let result = winapi::call32(p, rsp, function.name, [args[0], args[1], args[2], args[3]]);
     keep_error(p);
     // the stub of such a function goes through a list in any case: one with nothing to call holds the answer

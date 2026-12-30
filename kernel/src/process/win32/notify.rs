@@ -14,8 +14,11 @@ pub(super) const THREAD_DETACH: u8 = 3;
 /// STATUS_DLL_INIT_FAILED, ERROR_DLL_INIT_FAILED
 const INIT_FAILED: u32 = 0xC000_0142;
 const FAILED: u32 = 1114;
-/// The most lists a thread has at once: each needs a call of the program, so only forged ones come near it.
+/// The most lists a thread has at once: each is a call of the program that is not over yet, so only window procedures
+/// that send themselves messages without end (and forged calls) come near it. One more ends the program.
 const NESTED: usize = 256;
+/// STATUS_STACK_OVERFLOW
+const TOO_DEEP: u32 = 0xC000_00FD;
 
 struct Call {
     function: u32,
@@ -47,6 +50,8 @@ pub(super) struct Op {
     last_is_result: bool,
     /// The thread of the window if the procedures run for a sent message, else 0.
     sent_to: u32,
+    /// The list that was one too many: asking for its calls ends the program.
+    too_deep: bool,
 }
 
 impl Win32 {
@@ -102,11 +107,14 @@ impl Win32 {
                 self.ops.len() - 1
             }
         };
-        let room = self.ops[at].1.len() < NESTED;
-        if room {
+        let depth = self.ops[at].1.len();
+        if depth < NESTED {
             self.ops[at].1.push(op);
+        } else if depth == NESTED {
+            // the caller's code goes through a list in any case: it must not find an outer one
+            self.ops[at].1.push(Op { too_deep: true, ..Op::default() });
         }
-        room
+        depth < NESTED
     }
 
     /// The list of the start of the program: its DLLs, then its own TLS callbacks.
@@ -244,6 +252,9 @@ impl Win32 {
         let done = Op { result: 0, ..Op::default() };
         let Some(at) = self.ops.iter().position(|o| o.0 == tid) else { return Ok(Err(done)) };
         let Some(mut op) = self.ops[at].1.pop() else { return Ok(Err(done)) };
+        if op.too_deep {
+            return Err(TOO_DEEP as i32);
+        }
         if core::mem::take(&mut op.checked) && last == 0 {
             if op.start {
                 return Err(INIT_FAILED as i32);
@@ -291,7 +302,13 @@ impl Process {
         }
         let last = self.peek32(BASE + esp);
         let Some(w) = self.win32.as_mut() else { return Err(GONE) };
-        match w.next(last)? {
+        let next = w.next(last).inspect_err(|&code| {
+            if code == TOO_DEEP as i32 {
+                let text = "\nthe Windows program nests its calls too deeply\n";
+                console::print_for(self.output_terminal, text);
+            }
+        })?;
+        match next {
             Ok(words) => {
                 for (i, word) in words.iter().enumerate() {
                     self.store_dword(BASE + esp + i as u64 * 4, *word);

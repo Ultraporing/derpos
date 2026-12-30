@@ -181,6 +181,9 @@ fn procedure(p: &mut Program, at: &Places) -> u32 {
     p.message(0x402, &mut ends, |p| {
         p.put(&[0x8B, 0x45, 0x10, 0x0F, 0xAF, 0x45, 0x14]); // mov eax, wparam; imul eax, lparam
     });
+    p.message(0x404, &mut ends, |p| {
+        p.invoke("SendMessageW", &[HWND, Number(0x404), Number(0), Number(0)]);
+    });
     p.message(0x0F, &mut ends, |p| paint(p, at));
     p.message(0x113, &mut ends, |p| {
         p.invoke("KillTimer", &[HWND, Number(1)]);
@@ -206,6 +209,10 @@ fn procedure(p: &mut Program, at: &Places) -> u32 {
         let other = p.forward(&[0x0F, 0x85]);
         p.invoke("DestroyWindow", &[HWND]);
         p.land(other);
+        p.put(&[0x83, 0x7D, 0x10, b'd']);
+        let other = p.forward(&[0x0F, 0x85]);
+        p.invoke("SendMessageW", &[HWND, Number(0x404), Number(0), Number(0)]);
+        p.land(other);
         zero(p);
     });
     p.message(0x02, &mut ends, |p| {
@@ -221,12 +228,16 @@ fn procedure(p: &mut Program, at: &Places) -> u32 {
     start
 }
 
-/// The procedure of the second timer, which `DispatchMessage` calls itself.
+/// The procedure of the second timer, which `DispatchMessage` calls itself; its time is that of `GetTickCount`.
 fn timer_procedure(p: &mut Program) -> u32 {
     let start = p.function();
     p.put(&[0x55, 0x89, 0xE5, 0x53]);
     p.output();
     p.invoke("KillTimer", &[HWND, Number(2)]);
+    p.call("GetTickCount");
+    p.put(&[0x2B, 0x45, 0x14, 0x3D, 0xE8, 0x03, 0, 0]); // sub eax, time; cmp eax, 1000
+    p.put(&[0x0F, 0x92, 0xC0, 0x0F, 0xB6, 0xC0]); // setb al; movzx eax, al
+    p.expect(1);
     p.print("window: timer procedure\r\n");
     p.put(&[0x5B, 0x5D, 0xC2, 0x10, 0x00]);
     start
@@ -255,8 +266,8 @@ fn hostile(p: &mut Program, at: &Places) {
 }
 
 pub fn window() -> Vec<u8> {
-    let imports: Vec<_> =
-        USER32.iter().map(|&n| ("USER32.dll", n)).chain(GDI32.iter().map(|&n| ("GDI32.dll", n))).collect();
+    let user = USER32.iter().map(|&n| ("USER32.dll", n)).chain(GDI32.iter().map(|&n| ("GDI32.dll", n)));
+    let imports: Vec<_> = [("KERNEL32.dll", "GetTickCount")].into_iter().chain(user).collect();
     let mut p = Program::new(&imports);
     let at = Places {
         class: p.wide("Derp32"),
@@ -311,6 +322,14 @@ pub fn window() -> Vec<u8> {
     let buffer = p.space(80);
     p.invoke("GetWindowTextW", &[hwnd, At(buffer), n(40)]);
     p.expect(13);
+    // the window's extra bytes: a long at every 4
+    for (offset, value) in [(0, 0x1111), (4, 0x2222)] {
+        p.invoke("SetWindowLongW", &[hwnd, n(offset), n(value)]);
+    }
+    for (offset, value) in [(0, 0x1111), (4, 0x2222)] {
+        p.invoke("GetWindowLongW", &[hwnd, n(offset)]);
+        p.expect(value);
+    }
     hostile(&mut p, &at);
     p.invoke("SetTimer", &[hwnd, n(1), n(10), n(0)]);
     p.expect(1);

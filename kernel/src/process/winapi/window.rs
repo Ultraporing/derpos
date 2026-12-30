@@ -192,7 +192,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
             // a timer with a function calls that: function(window, WM_TIMER, id, time)
             if message == 0x113 && lparam != 0 {
-                return p.call_chain(rsp, &[(lparam, [hwnd, 0x113, wparam, cpu::ticks()])], None);
+                return p.call_chain(
+                    rsp,
+                    &[(lparam, [hwnd, 0x113, wparam, cpu::ticks() * 1000 / cpu::TIMER_HZ])],
+                    None,
+                );
             }
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
         }
@@ -333,6 +337,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 });
                 return Done::Return(before.filter(|&o| o != 0).map_or(0, |o| WND_BASE + o as u64));
             }
+            // a 32 bit program's longs lie at every 4 bytes, two of them in each slot
+            let narrow = p.win32.is_some();
             Done::Return(
                 crate::gui::native::with(id, |w| match (index, set) {
                     (-21, false) => w.userdata,
@@ -342,6 +348,14 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (-16, false) => w.place.style.into(),
                     (-16, true) => core::mem::replace(&mut w.place.style, value as u32).into(),
                     // the extra bytes of a dialog (DWLP_*) and what derpbase.dll keeps about one
+                    (0..=36, _) if narrow && index % 4 == 0 => {
+                        let (slot, shift) = (&mut w.dialog[index as usize / 8], (index as u32 % 8) * 8);
+                        let before = *slot >> shift & u32::MAX as u64;
+                        if set {
+                            *slot = *slot & !((u32::MAX as u64) << shift) | (value & u32::MAX as u64) << shift;
+                        }
+                        before
+                    }
                     (0..=32, _) if index % 8 == 0 => {
                         let slot = &mut w.dialog[index as usize / 8];
                         if set { core::mem::replace(slot, value) } else { *slot }

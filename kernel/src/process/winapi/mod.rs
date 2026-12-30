@@ -429,8 +429,9 @@ pub(super) fn selftest() -> bool {
 }
 
 /// A function of this layer for a 32 bit program (`win32`), its pointers already those of the kernel and its fifth
-/// and later arguments below `rsp`. Ok is the result, Err the exit code of a program that ends. Only functions that
-/// return to their caller are offered to such programs (no calls back into the program).
+/// and later arguments below `rsp`. Ok is the result, Err the exit code of a program that ends. Functions that call
+/// back into the program do not do so from here: `call_chain` lists the calls for the program's stubs (`win32`). Any
+/// other way of going on in the program is not offered to 32 bit programs.
 pub(super) fn call32(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Result<u64, i32> {
     for group in GROUPS {
         match group(p, rsp, name, a) {

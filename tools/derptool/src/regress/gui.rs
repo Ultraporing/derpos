@@ -239,6 +239,12 @@ pub fn g_gui_win(r: &mut R) {
             "expect:window: destroyed",
             "expect:window: loop ended",
             "expect:exit code 7",
+            // again: a window procedure that sends itself messages without end ends the program, not the kernel
+            "type:run z32win.exe",
+            "new:window: created",
+            "wait:2",
+            "type:d",
+            "expect:nests its calls too deeply",
         ],
     );
     r.check(
