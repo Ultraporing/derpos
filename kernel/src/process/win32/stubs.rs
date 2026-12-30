@@ -20,6 +20,9 @@ pub(super) const BEGIN_ATTACH: u32 = u32::MAX - 8;
 pub(super) const BEGIN_DETACH: u32 = u32::MAX - 9;
 /// `GetProcAddress` under the loader lock.
 pub(super) const PROC_LOCKED: u32 = u32::MAX - 10;
+/// An exception unwinds past a list's calls: the list goes, without or with the loader lock it was made under.
+pub(super) const DROP_CALLS: u32 = u32::MAX - 11;
+pub(super) const DROP_LOCKED_CALLS: u32 = u32::MAX - 12;
 /// The number of the first stub of a function that is missing.
 pub(super) const MISSING: u32 = 0x1_0000;
 /// Different functions that are not there, over the program and all its DLLs.

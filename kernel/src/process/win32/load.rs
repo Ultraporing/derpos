@@ -221,10 +221,14 @@ impl Process {
     fn procedure32(&mut self, base: u32, name: u64) -> u32 {
         let function = self.function_name(name);
         let found = function.and_then(|function| {
-            if base == KERNEL {
-                return Stubs::function("kernel32", &function);
-            }
             let loader = &self.win32.as_ref()?.loader;
+            let mut base = base;
+            if base == KERNEL {
+                if !dlls::EXCEPTIONS.contains(&function.as_str()) {
+                    return Stubs::function("kernel32", &function);
+                }
+                base = loader.modules[loader.find(dlls::OWN)?].base;
+            }
             match loader.export_of(loader.index(base)?, &function)? {
                 Ok(address) => Some(address),
                 Err(_) => Some(LOCKED),

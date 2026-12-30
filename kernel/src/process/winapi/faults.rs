@@ -32,12 +32,15 @@ const STACK_OVERFLOW: u32 = 0xC000_00FD;
 const BREAKPOINT: u32 = 0x8000_0003;
 
 /// What the exception is: code, address of the record, parameters.
-struct Kind {
-    code: u32,
-    address: u64,
-    parameters: [u64; 2],
-    count: u32,
+pub(in crate::process) struct Kind {
+    pub code: u32,
+    pub address: u64,
+    pub parameters: [u64; 2],
+    pub count: u32,
 }
+
+/// `int 29h`, `__fastfail`: the program ends at once, no handler of its own may run.
+const FAST_FAIL: u64 = 0x29 << 3 | 2;
 
 fn plain(code: u32, address: u64) -> Option<Kind> {
     Some(Kind { code, address, parameters: [0; 2], count: 0 })
@@ -77,7 +80,7 @@ impl Process {
         dll.exports.iter().find(|(name, _)| name == "KiUserExceptionDispatcher").map(|(_, entry)| *entry)
     }
 
-    /// Is it an instruction that only the kernel may run?
+    /// Is it an instruction that only the kernel may run? `rip` is where the kernel reads it.
     fn privileged_at(&mut self, rip: u64) -> bool {
         let mut code = [0u8; INSTRUCTION];
         for (i, byte) in code.iter_mut().enumerate() {
@@ -88,7 +91,14 @@ impl Process {
         is_privileged(&code)
     }
 
-    fn classify(&mut self, frame: &Frame, address: u64, stack: Option<u64>) -> Option<Kind> {
+    /// `base` is what the kernel adds to an address of the program (0 for 64 bit programs).
+    pub(in crate::process) fn classify(
+        &mut self,
+        frame: &Frame,
+        address: u64,
+        stack: Option<u64>,
+        base: u64,
+    ) -> Option<Kind> {
         let (rip, error) = (frame.rip, frame.error);
         match frame.vector {
             0 => plain(0xC000_0094, rip),
@@ -96,7 +106,8 @@ impl Process {
             3 => Some(Kind { code: BREAKPOINT, address: rip.wrapping_sub(1), parameters: [0; 2], count: 1 }),
             6 => plain(0xC000_001D, rip),
             4 => plain(0xC000_0095, rip),
-            13 if self.privileged_at(rip) => plain(0xC000_0096, rip),
+            13 if error == FAST_FAIL => None,
+            13 if self.privileged_at(base + rip) => plain(0xC000_0096, rip),
             13 => Some(Kind { code: ACCESS_VIOLATION, address: rip, parameters: [0, !0], count: 2 }),
             14 => {
                 // 0 read, 1 write, 8 execute
@@ -119,7 +130,7 @@ impl Process {
         }
         let Some(dispatcher) = self.dispatcher() else { return false };
         let stack = self.stack_of(frame.rsp);
-        let Some(kind) = self.classify(frame, address, stack) else { return false };
+        let Some(kind) = self.classify(frame, address, stack, 0) else { return false };
         let Some(base) = frame.rsp.checked_sub(FRAME as u64 - 8).map(|top| top & !15) else { return false };
         let start = base - 8;
         if let Some(low) = stack.filter(|_| kind.code == STACK_OVERFLOW) {

@@ -1,5 +1,5 @@
-//! Builds `userland/windows/c32/c32.c` with Microsoft's 32 bit compiler, if this PC has one (#235). The program holds
-//! Microsoft's C runtime, so it is built for every run and never stored in the repository.
+//! Builds the programs of `userland/windows/c32` with Microsoft's 32 bit compiler, if this PC has one (#235). They hold
+//! Microsoft's C runtime, so they are built for every run and never stored in the repository.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,16 +38,20 @@ pub fn available() -> bool {
     tools().is_some()
 }
 
-/// Writes the program to `work`. None if there is no compiler; an error if there is one and it fails.
-pub fn build(root: &Path, work: &Path) -> Option<Result<PathBuf, String>> {
+/// The programs: their source and what their file is called.
+pub const PROGRAMS: [(&str, &str); 2] = [("c32.c", "Z32C.EXE"), ("c32eh.cpp", "Z32EH.EXE")];
+
+/// Writes the program of `source` to `work`. None if there is no compiler; an error if there is one and it fails.
+pub fn build(root: &Path, work: &Path, source: &str, name: &str) -> Option<Result<PathBuf, String>> {
     let tools = tools()?;
-    let program = work.join("z32c.exe");
+    let name = name.to_ascii_lowercase();
+    let program = work.join(&name);
     let _ = std::fs::remove_file(&program);
     let built = Command::new(tools.compiler)
-        .args(["-nologo", "-MT", "-O1", "-D_CRT_SECURE_NO_WARNINGS"])
-        .arg(format!("-Fo{}", work.join("z32c.obj").display()))
+        .args(["-nologo", "-MT", "-O1", "-EHsc", "-D_CRT_SECURE_NO_WARNINGS"])
+        .arg(format!("-Fo{}", program.with_extension("obj").display()))
         .arg(format!("-Fe{}", program.display()))
-        .arg(root.join("userland").join("windows").join("c32").join("c32.c"))
+        .arg(root.join("userland").join("windows").join("c32").join(source))
         .envs([("INCLUDE", tools.include), ("LIB", tools.lib)])
         .envs([("TMP", work), ("TEMP", work)])
         .output();

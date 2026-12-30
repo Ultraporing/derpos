@@ -398,7 +398,7 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
         let grown = !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
         let delivered = grown
             || if p.win32.is_some() {
-                false // no exception handlers in 32 bit programs yet
+                p.deliver_fault32(frame, address)
             } else if p.windows {
                 p.deliver_fault(frame, address)
             } else {

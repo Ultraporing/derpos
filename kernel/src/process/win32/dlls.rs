@@ -22,7 +22,7 @@ const BIG: &str = "the DLLs of the program are too big";
 
 /// `userland/windows/winbase` built for 32 bit programs, and its name.
 static DERPBASE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase32.dll"));
-const OWN: &str = "derpbase32";
+pub(super) const OWN: &str = "derpbase32";
 /// `userland/windows/dsound`: for programs without a `dsound.dll` of their own.
 static DSOUND32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dsound32.dll"));
 pub(super) const DSOUND_PATH: &str = "/@windows/dsound32.dll";
@@ -55,9 +55,25 @@ const IN_PROGRAM: &[&str] = &[
     "TranslateAcceleratorA",
 ];
 
-/// Sends a function of USER32 that runs in the program to DerpOS's DLL.
+/// Structured exception handling, of KERNEL32 and NTDLL, which runs in the program too.
+pub(super) const EXCEPTIONS: &[&str] = &[
+    "RaiseException",
+    "RtlRaiseException",
+    "RtlUnwind",
+    "SetUnhandledExceptionFilter",
+    "UnhandledExceptionFilter",
+    "AddVectoredExceptionHandler",
+    "RemoveVectoredExceptionHandler",
+    "AddVectoredContinueHandler",
+    "RemoveVectoredContinueHandler",
+];
+
+/// Sends a function that runs in the program to DerpOS's DLL.
 fn redirect(dll: &mut String, name: &str) {
-    if stem(dll) == "user32" && IN_PROGRAM.contains(&name) {
+    let stem = stem(dll);
+    if stem == "user32" && IN_PROGRAM.contains(&name)
+        || (is_kernel(&stem) || stem == "ntdll") && EXCEPTIONS.contains(&name)
+    {
         *dll = String::from(OWN);
     }
 }
