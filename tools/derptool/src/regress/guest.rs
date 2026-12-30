@@ -134,13 +134,9 @@ fn installed(r: &mut R) {
     let _ = fs::remove_file(&disk);
 }
 
-pub fn g_guest(r: &mut R) {
-    super::guest_distro::run(r);
-    super::guest_firmware::run(r);
-    super::guest_smp::run(r);
-    let dir = r.work.join("guest");
-    let _ = fs::create_dir_all(&dir);
-    let images: [(&str, Vec<u8>); 10] = [
+/// The made-up kernels, by the name they have on the disk.
+pub(super) fn images() -> [(&'static str, Vec<u8>); 10] {
+    [
         ("HELLO.BIN", kernel(&hello())),
         // mov eax,0xC0000000; mov eax,[rax]
         ("FAR.BIN", kernel(&[0xB8, 0, 0, 0, 0xC0, 0x8B, 0x00])),
@@ -153,7 +149,16 @@ pub fn g_guest(r: &mut R) {
         ("LOOP.BIN", kernel(&[0xEB, 0xFE])),
         ("XMM.BIN", kernel(&vectors())),
         ("AVX.BIN", kernel(&avx())),
-    ];
+    ]
+}
+
+pub fn g_guest(r: &mut R) {
+    super::guest_distro::run(r);
+    super::guest_firmware::run(r);
+    super::guest_smp::run(r);
+    let dir = r.work.join("guest");
+    let _ = fs::create_dir_all(&dir);
+    let images = images();
     for (name, image) in &images {
         let _ = fs::write(dir.join(name), image);
     }

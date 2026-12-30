@@ -6,6 +6,7 @@ mod images;
 mod programs;
 mod sb_programs;
 mod sound;
+mod vtx;
 
 use super::*;
 pub use dpmi::g_dos_dpmi;
@@ -13,6 +14,12 @@ use images::floppy_image;
 pub use images::iso_image;
 use programs::*;
 pub use sound::g_dos_sound;
+pub use vtx::g_vtx;
+
+/// Did `virt` say that no guest can run here? (A boot that never answered is a failure, not a reason to skip.)
+fn no_vm(virt: &str) -> bool {
+    virt.contains("virtual machines: no")
+}
 
 pub fn g_dos(r: &mut R) {
     let (exe1, ne) = (r.work.join("h.exe"), r.work.join("w16.exe"));
@@ -21,6 +28,8 @@ pub fn g_dos(r: &mut R) {
     let (t28, t29) = (r.work.join("t28.com"), r.work.join("t29.com"));
     let _ = fs::write(&t28, T28);
     let _ = fs::write(&t29, T29);
+    let hlt = r.work.join("HLT.COM");
+    let _ = fs::write(&hlt, HLT);
     let (t1, t2, hello) = (r.work.join("t1.com"), r.work.join("t2.com"), r.work.join("hello.txt"));
     let _ = fs::write(&t1, T1);
     let _ = fs::write(&t2, T2);
@@ -95,6 +104,7 @@ pub fn g_dos(r: &mut R) {
             format!("HELLO.TXT={}", hello.display()),
             format!("T28.COM={}", t28.display()),
             format!("T29.COM={}", t29.display()),
+            format!("HLT.COM={}", hlt.display()),
             format!("H.EXE={}", exe1.display()),
             format!("W16.EXE={}", ne.display()),
         ],
@@ -153,11 +163,12 @@ pub fn g_dos(r: &mut R) {
             "dos -p T25.COM",
             "dos T26.COM",
             "dos T28.COM",
-            "dos T29.COM"
+            "dos T29.COM",
+            "dos HLT.COM"
         ],
     );
-    // without AMD-V (the host's QEMU does not offer it) there is nothing to run
-    let skip = !o[0].contains("nested paging: yes");
+    // without AMD-V or VT-x (the host's QEMU does not offer it) there is nothing to run
+    let skip = no_vm(&o[0]);
     r.check(
         "DOS: INT 21h prints text and ends with an exit code",
         skip || o[2].contains("Hello from DOS") && o[2].contains("exit code 7"),
@@ -216,6 +227,10 @@ pub fn g_dos(r: &mut R) {
     );
     r.check("DOS: a read behind the end of a file reads nothing", skip || o[36].contains("exit code 33"));
     r.check(
+        "DOS: a program that halts without a hooked interrupt is ended",
+        skip || o[38].contains("nothing will wake it"),
+    );
+    r.check(
         "DOS: the guest cannot drop the host's cache (INVD)",
         skip || (o[37].contains("the guest stopped") && !o[37].contains("exit code 5")),
     );
@@ -244,7 +259,7 @@ pub fn g_dos(r: &mut R) {
             "run W16.EXE"
         ],
     );
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     r.check(
         "DOS: a batch file sets variables, takes parameters, runs a program, tests ERRORLEVEL, loops and calls",
         skip || ["hello batch first", "Hello from DOS", "level-seven", "not-eight", "item a", "item b", "sub x"]

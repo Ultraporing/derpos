@@ -11,7 +11,7 @@
 use super::dpmi::{HOST_CODE, IRQ_BASE, STUBS};
 use super::dpmi_exc::is_code;
 use super::dpmi_frames::Frame;
-use super::timer::{DEFAULT_1C, DEFAULT_8, DEFAULT_IRET};
+use super::timer::{DEFAULT_1C, DEFAULT_8, DEFAULT_9, DEFAULT_IRET};
 use super::{BIOS, Dos, Host};
 
 const INTERRUPT_FLAG: u16 = 0x200;
@@ -72,7 +72,7 @@ impl<H: Host> Dos<H> {
         if !self.machine.protected() {
             if let Some(handler) = self.pm_irq_handler(irq) {
                 // the BIOS, which calls INT 1Ch for a tick, would end the interrupt
-                let eoi = self.pm_handler(8 + irq as usize).is_none();
+                let eoi = self.pm_handler(8 + irq as usize).is_none().then_some(irq);
                 return self.machine.ready() && self.interrupt_enter(handler, eoi);
             }
         }
@@ -83,15 +83,19 @@ impl<H: Host> Dos<H> {
     /// handler passes the interrupt on.
     pub(super) fn irq_unhooked(&mut self, irq: u8) {
         let vector = 8 + irq as usize;
-        let default = if irq == 0 { DEFAULT_8 } else { DEFAULT_IRET };
+        let default = match irq {
+            0 => DEFAULT_8,
+            1 => DEFAULT_9,
+            _ => DEFAULT_IRET,
+        };
         if self.vector(vector) != (default, BIOS) {
             // the program's real mode handler; it ends the interrupt itself
             if !self.reflect(vector, false) {
-                self.pic_eoi();
+                self.pic_eoi(Some(irq));
             }
             return;
         }
-        self.pic_eoi();
+        self.pic_eoi(Some(irq));
         if irq != 0 {
             return;
         }

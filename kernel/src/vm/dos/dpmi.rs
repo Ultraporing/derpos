@@ -3,7 +3,7 @@
 //! The program finds the host with INT 2Fh AX=1687h and calls its switch entry; the host then puts the guest CPU
 //! into protected mode (at privilege level 0: the nested page tables, not the guest's rings, contain it). The host
 //! owns the GDT, the IDT and the LDT, which live in the BIOS segment of the guest; every IDT gate leads to a stub
-//! `vmmcall; iretd`, so software interrupts and exceptions end up in the host (`pm_call`). The program's own selectors
+//! `vmmcall; iretd` (`vmcall` on Intel), so software interrupts and exceptions end up in the host (`pm_call`). The program's own selectors
 //! are LDT entries the host hands out (INT 31h) and checks again on every access (`client`).
 
 use super::dpmi_frames::{FRAMES, Frame};
@@ -120,21 +120,22 @@ impl<H: Host> Dos<H> {
     /// Writes the stubs into the guest's memory (once, when the host is switched on).
     pub(super) fn dpmi_install(&mut self) {
         self.dpmi.allowed = true;
+        // the call of the host, then iret (iretd in a 32 bit segment) or retf
+        let (stub, far) = (self.machine.call_stub(0xCF), self.machine.call_stub(0xCB));
         let ram = self.machine.memory.ram();
-        const STUB: [u8; 4] = [0x0F, 0x01, 0xD9, 0xCF]; // vmmcall; iret (iretd in a 32 bit segment)
         // one per vector, and three that the program's handlers return to (exception, callback, interrupt)
         for n in 0..259usize {
             let at = HOST + STUBS + n * 4;
-            ram[at..at + 4].copy_from_slice(&STUB);
+            ram[at..at + 4].copy_from_slice(&stub);
         }
         let bios = (BIOS as usize) << 4;
         for n in 0..16 {
             let at = bios + CALLBACKS as usize + n * 4;
-            ram[at..at + 4].copy_from_slice(&STUB);
+            ram[at..at + 4].copy_from_slice(&stub);
         }
-        ram[bios + REAL_RET as usize..bios + REAL_RET as usize + 4].copy_from_slice(&STUB);
+        ram[bios + REAL_RET as usize..bios + REAL_RET as usize + 4].copy_from_slice(&stub);
         let at = bios + SWITCH as usize;
-        ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCB]);
+        ram[at..at + 4].copy_from_slice(&far);
         self.dpmi_raw_install();
     }
 

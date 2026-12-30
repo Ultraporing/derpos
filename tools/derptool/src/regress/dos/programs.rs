@@ -65,6 +65,9 @@ pub(super) const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\
 pub(super) const T28: &[u8] = b"\xB8\x00\x3D\xBA\x24\x01\xCD\x21\x89\xC3\xB8\x00\x42\x31\xC9\xBA\x64\x00\xCD\x21\xB4\x3F\xB9\x01\x00\xBA\x2E\x01\xCD\x21\x04\x21\xB4\x4C\xCD\x21HELLO.TXT\x00";
 /// INVD throws the cache of the whole machine away: the guest is ended, not run on to its exit code 5.
 pub(super) const T29: &[u8] = b"\x0F\x08\xB8\x05\x4C\xCD\x21";
+/// `sti; hlt` with nothing hooked: no interrupt the program asked for can come (were INT 8 taken for hooked, the next
+/// tick would let it go on to exit code 5).
+pub(super) const HLT: &[u8] = b"\xFB\xF4\xB8\x05\x4C\xCD\x21";
 
 /// An MZ `.EXE` of DOS (32 byte header, 29 byte module): prints a text and exits with 7, like T1.
 pub(super) const EXE1: &[u8] =

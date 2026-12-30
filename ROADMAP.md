@@ -50,8 +50,9 @@ Test with `derptool regress <build dir> <work dir> [image]`.
   pass-through for GPU and USB) and later shows its programs in DerpOS windows.
   Their kernels and drivers run unmodified.
   Done: `guest` boots a Linux kernel or an installed Linux from its volume, with serial console and copy-on-write virtio disks (docs/guest.md); screen, keyboard, mouse and network for the guest (`-g`, `-n`); UEFI firmware (`-f`, OVMF, serial console) with an AHCI controller, whole disks given read-only, and a screen for it (`-g`); up to 8 processors (`-p`); next:
-  an installed Windows as the guest (Windows PE reaches the setup screen) and VT-x.
-- **DOS programs:** `dos` runs console `.COM`/`.EXE` programs in an AMD-V real mode guest (docs/dos.md); next: timer and keyboard interrupts, VGA mode 13h, mouse, protected mode for DOS extenders.
+  an installed Windows as the guest (Windows PE reaches the setup screen). The guests run on AMD-V and on Intel VT-x
+  (tested in Bochs; next: real Intel hardware).
+- **DOS programs:** `dos` runs console `.COM`/`.EXE` programs in an AMD-V or VT-x real mode guest (docs/dos.md); next: timer and keyboard interrupts, VGA mode 13h, mouse, protected mode for DOS extenders.
 - **Per-program route:** a Linux system call layer that runs programs from an
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
   MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives (writes kept in memory), snapshots, job objects, fibers, runtimes from WinSxS, and windows on the desktop with

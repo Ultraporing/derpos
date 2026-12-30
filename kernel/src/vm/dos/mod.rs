@@ -315,6 +315,9 @@ impl<H: Host> Dos<H> {
                 }
                 Exit::Call { cs, ip } => return Err(alloc::format!("VMMCALL at {cs:04x}:{ip:04x}")),
                 Exit::Other(code) => return Err(alloc::format!("the guest stopped (exit code {code:#x})")),
+                Exit::TaskSwitch => {
+                    return Err("the program switched tasks in hardware, not carried out on VT-x".into());
+                }
             }
             if let Some(code) = self.exit {
                 return Ok(code);

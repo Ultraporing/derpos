@@ -51,8 +51,9 @@ impl Ems {
 impl<H: Host> Dos<H> {
     pub(super) fn install_ems(&mut self) {
         let base = (SEGMENT as usize) << 4;
+        let stub = self.machine.call_stub(0xCF); // and iret
         let ram = self.machine.memory.ram();
-        ram[base..base + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCF]); // vmmcall; iret
+        ram[base..base + 4].copy_from_slice(&stub);
         ram[base + 0x0A..base + 0x12].copy_from_slice(b"EMMXXXX0");
         ram[0x67 * 4..0x67 * 4 + 4].copy_from_slice(&[0, 0, SEGMENT as u8, (SEGMENT >> 8) as u8]);
     }

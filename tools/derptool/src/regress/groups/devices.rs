@@ -40,6 +40,7 @@ pub const DOS: Group = Group {
         "DOS: expanded memory pages are mapped into the window and keep their contents",
         "DOS: text written straight to the screen memory is shown and kept as text",
         "DOS: a timer faster than the host tick (140 Hz) is delivered in full",
+        "DOS: a program that halts without a hooked interrupt is ended",
     ],
     run: g_dos,
 };
@@ -117,6 +118,21 @@ pub const USB: Group = Group {
         "usb: after 18 more plug and pull cycles the next stick still appears and mounts",
     ],
     run: g_usb,
+};
+
+pub const VTX: Group = Group {
+    name: "vtx",
+    needs: 0,
+    heavy: false,
+    weight: 8,
+    checks: &[
+        "VT-x: a guest runs on VMCS and EPT (vmtest) in Bochs",
+        "VT-x: DOS programs run: services, timer and keyboard interrupts, VGA, XMS, EMS, EXEC, batch files",
+        "VT-x: the DPMI host runs protected mode programs",
+        "VT-x: the DOS guest cannot drop the host's cache (INVD ends it)",
+        "VT-x: a 64-bit guest starts, does port I/O, and hostile ones end",
+    ],
+    run: g_vtx,
 };
 
 pub const DOS_DPMI: Group = Group {

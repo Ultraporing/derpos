@@ -93,7 +93,8 @@ impl<H: Host> Dos<H> {
             // access rights: CL the access byte, CH the flags
             0x0009 => match self.bx_descriptor() {
                 Some((i, d)) => {
-                    let (access, flags) = (ecx as u8 | 0x10, (ecx >> 8) as u8 & 0xF0);
+                    // ring 0 whatever the program asks for, as in 000Ch
+                    let (access, flags) = ((ecx as u8 | 0x10) & !0x60, (ecx >> 8) as u8 & 0xF0);
                     let n = d & !(0xFFu64 << 40 | 0xF0u64 << 48) | (access as u64) << 40 | (flags as u64) << 48;
                     self.ldt_set(i, n);
                 }

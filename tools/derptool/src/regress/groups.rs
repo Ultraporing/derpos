@@ -36,6 +36,7 @@ pub const GROUPS: &[Group] = &[
     shell::SHELL,
     devices::DOS,
     devices::DOS_DPMI,
+    devices::VTX,
     devices::GUEST,
     desktop::GUI_DOS,
     shell::STICK,

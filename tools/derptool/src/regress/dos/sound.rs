@@ -56,7 +56,7 @@ pub fn g_dos_sound(r: &mut R) {
         "hda-output,audiodev=snd0"
     ]);
     let o = r.boot(extra.clone(), steps!["virt", "mount d0p1", "dos T20.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     let m = if wav.exists() { measure_first(&wav) } else { None };
     let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
     r.check(
@@ -66,7 +66,7 @@ pub fn g_dos_sound(r: &mut R) {
     let _ = fs::remove_file(&wav);
     let extra_sb = extra.clone();
     let o = r.boot(extra, steps!["virt", "mount d0p1", "dos T22.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     let m = if wav.exists() { measure_first(&wav) } else { None };
     let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
     r.check(
@@ -75,7 +75,7 @@ pub fn g_dos_sound(r: &mut R) {
     );
     let _ = fs::remove_file(&wav);
     let o = r.boot(extra_sb.clone(), steps!["virt", "mount d0p1", "dos T27.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     let m = if wav.exists() { measure_first(&wav) } else { None };
     let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
     r.check(
@@ -84,7 +84,7 @@ pub fn g_dos_sound(r: &mut R) {
     );
     let _ = fs::remove_file(&wav);
     let o = r.boot(extra_sb.clone(), steps!["virt", "mount d0p1", "dos T23.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     let m = if wav.exists() { measure_first(&wav) } else { None };
     r.check(
         "DOS: a Sound Blaster DMA block is played through the audio stream",
@@ -92,7 +92,7 @@ pub fn g_dos_sound(r: &mut R) {
     );
     let _ = fs::remove_file(&wav);
     let o = r.boot(extra_sb.clone(), steps!["virt", "mount d0p1", "dos T41.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     let m = if wav.exists() { measure_first(&wav) } else { None };
     let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
     r.check(
@@ -101,14 +101,14 @@ pub fn g_dos_sound(r: &mut R) {
     );
     let _ = fs::remove_file(&wav);
     let o = r.boot(extra_sb.clone(), steps!["virt", "mount d0p1", "dos T43.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     r.check(
         "DOS: the mixer's FM volume silences the AdLib",
         skip || o[2].contains("dos T43.COM") && wav.exists() && measure_first(&wav).is_none(),
     );
     let _ = fs::remove_file(&wav);
     let o = r.boot(extra_sb.clone(), steps!["virt", "mount d0p1", "dos T45.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     let m = if wav.exists() { measure_first(&wav) } else { None };
     let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
     // two notes of about 0.44 s back to back: one path alone would be half as long
@@ -119,7 +119,7 @@ pub fn g_dos_sound(r: &mut R) {
     );
     let _ = fs::remove_file(&wav);
     let o = r.boot(extra_sb, steps!["virt", "mount d0p1", "dos T46.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     let m = if wav.exists() { measure_first(&wav) } else { None };
     let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
     // 880 Hz (the bend is reset), held by the pedal for about 0.44 s through "all notes off", ended by CC121
@@ -133,7 +133,7 @@ pub fn g_dos_sound(r: &mut R) {
     extra.extend(sv!["-cpu", "max", "-audiodev", "none,id=snd0", "-device", "intel-hda"]);
     extra.extend(sv!["-device", "hda-duplex,audiodev=snd0"]);
     let o = r.boot(extra, steps!["virt", "mount d0p1", "dos -m T42.COM", "dos T42.COM"]);
-    let skip = !o[0].contains("nested paging: yes");
+    let skip = no_vm(&o[0]);
     r.check(
         "DOS: the Sound Blaster records from the microphone with `dos -m`",
         skip || o[2].contains("RECORDING from the microphone")

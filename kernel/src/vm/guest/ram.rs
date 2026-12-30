@@ -3,11 +3,12 @@
 
 use super::guestmem::Mem;
 use super::space::Space;
+use crate::vm::hv::leaf_entry;
 use crate::vm::memory::Block;
 use alloc::vec::Vec;
 
 pub const HUGE: usize = 2 << 20;
-/// Present, writable, user: nested page walks count as user accesses.
+/// Present, writable, user (nested page walks count as user accesses); in EPT: read, write, execute.
 const ENTRY: u64 = 7;
 const LARGE: u64 = 1 << 7;
 
@@ -38,7 +39,7 @@ impl Ram {
             for i in 0..512 {
                 let at = (directory << 30) + i * HUGE;
                 if at < bytes {
-                    table.write(i * 8, block.phys() + at as u64 | ENTRY | LARGE);
+                    table.write(i * 8, block.phys() + at as u64 | leaf_entry() | LARGE);
                 }
             }
             pdpt.write(directory * 8, table.phys() | ENTRY);
@@ -61,7 +62,7 @@ impl Ram {
         // the last GiB below 4 GiB, which RAM of at most 3 GiB never reaches
         let mut table = Block::new(4096)?;
         for (i, at) in (512 - size / HUGE..512).zip((0..size as u64).step_by(HUGE)) {
-            table.write(i * 8, rom.phys() + at | ENTRY | LARGE);
+            table.write(i * 8, rom.phys() + at | leaf_entry() | LARGE);
         }
         ram.tables[1].write(3 * 8, table.phys() | ENTRY);
         ram.tables.push(table);

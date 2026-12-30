@@ -8,7 +8,9 @@ use crate::cpu;
 
 const PIT_HZ: u128 = 1_193_182;
 /// What the interrupt table holds for INT 8, INT 9 and INT 1Ch until a program changes it.
-pub(super) const DEFAULT_8: u16 = 0x808;
+/// The BIOS stubs of INT 8 and INT 9 (bios.rs) end their interrupt; every other one is a plain `iret`.
+pub(super) const DEFAULT_8: u16 = 0x820;
+pub(super) const DEFAULT_9: u16 = 0x830;
 pub(super) const DEFAULT_IRET: u16 = 0x800;
 /// INT 1Ch until a program hooks it: a stub of the host, which may pass it up to a DPMI program (dpmi_irq.rs).
 pub(super) const DEFAULT_1C: u16 = 0x1C * 4;
@@ -82,7 +84,9 @@ impl<H: Host> Dos<H> {
     /// Puts one pending interrupt into the guest, if it can take one now.
     pub(super) fn deliver_interrupts(&mut self) {
         let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_1C);
-        if timer && self.timer.mask & 1 == 0 && self.timer.due() > 0 && self.raise(0) {
+        // a tick in service holds the next one back, as the controller does
+        let free = !self.timer.in_service && self.timer.mask & 1 == 0;
+        if timer && free && self.timer.due() > 0 && self.raise(0) {
             self.timer.delivered += 1;
             self.timer.in_service = true;
             // more ticks are waiting (the host looks only 100 times a second): come back after the handler
@@ -95,7 +99,7 @@ impl<H: Host> Dos<H> {
             self.machine.watch_iret(false);
         }
         self.sb_deliver();
-        let keyboard = self.hooked(9, DEFAULT_IRET);
+        let keyboard = self.hooked(9, DEFAULT_9);
         if keyboard && self.timer.mask & 2 == 0 && !self.keyboard_busy {
             if let Some(&code) = self.scans.front() {
                 if self.raise(1) {
@@ -107,14 +111,39 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    /// End of interrupt: the keyboard may deliver the next scan code, the lines are free again.
-    pub(super) fn pic_eoi(&mut self) {
-        self.keyboard_busy = false;
+    /// End of interrupt of `line`, or (not specific) of the line with the highest priority that is in service: it
+    /// may deliver its next interrupt.
+    pub(super) fn pic_eoi(&mut self, line: Option<u8>) {
+        let highest = if self.timer.in_service {
+            0
+        } else if self.keyboard_busy {
+            1
+        } else {
+            7
+        };
+        match line.unwrap_or(highest) {
+            0 => self.end_of_tick(),
+            1 => self.keyboard_busy = false,
+            7 => self.sb_eoi(),
+            _ => {}
+        }
+    }
+
+    /// The end of interrupt of the timer line alone.
+    fn end_of_tick(&mut self) {
         self.timer.in_service = false;
-        self.sb_eoi();
+        // `next_tick` stopped watching while the tick was in service
+        if self.timer.watching && !self.machine.sees_iret() {
+            self.machine.watch_iret(true);
+        }
     }
 
     pub(super) fn next_tick(&mut self) {
+        // without an IRET exit this may be the inside of the handler: a real controller holds the next tick back
+        if self.timer.in_service && !self.machine.sees_iret() {
+            self.machine.watch_iret(false);
+            return;
+        }
         // a protected mode handler of real mode code's ticks is not entered here, but as soon as interrupts are on
         let elsewhere = !self.machine.protected() && self.pm_irq_handler(0).is_some();
         if !elsewhere && self.timer.due() > 0 && self.machine.inject_forced(self.timer.base) {
@@ -131,15 +160,15 @@ impl<H: Host> Dos<H> {
         self.machine.interrupt_flag()
             && (self.hooked(8, DEFAULT_8)
                 || self.hooked(0x1C, DEFAULT_1C)
-                || self.hooked(9, DEFAULT_IRET)
+                || self.hooked(9, DEFAULT_9)
                 || self.hooked(super::sb::IRQ_VECTOR, DEFAULT_IRET))
     }
 
     /// Is an interrupt due that a program asked for (a timer tick, a scan code)?
     pub(super) fn interrupt_due(&mut self) -> bool {
         let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_1C);
-        (timer && self.timer.mask & 1 == 0 && self.timer.due() > 0)
-            || (self.hooked(9, DEFAULT_IRET) && !self.scans.is_empty() && !self.keyboard_busy)
+        (timer && !self.timer.in_service && self.timer.mask & 1 == 0 && self.timer.due() > 0)
+            || (self.hooked(9, DEFAULT_9) && !self.scans.is_empty() && !self.keyboard_busy)
             || self.sb_irq_due()
     }
 
@@ -209,10 +238,8 @@ impl<H: Host> Dos<H> {
             0xA0 if value & 0x10 != 0 => self.timer.slave_icw = 1 + (value & 2 == 0) as u8 + (value & 1),
             // OCW3 (read-register command): the in-service register is the only one modelled
             0x20 if value & 0x18 == 0x08 => {}
-            0x20 => {
-                // end of interrupt: the keyboard may deliver the next scan code
-                self.pic_eoi();
-            }
+            // end of interrupt, specific (the line in the low bits) or not
+            0x20 => self.pic_eoi((value & 0x60 == 0x60).then_some(value & 7)),
             0x21 if self.timer.icw_first => {
                 // ICW2: the vector base of the controller
                 self.timer.base = value & 0xF8;

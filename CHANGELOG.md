@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Virtual machines on Intel processors (#287): `dos` and `guest` also run on VT-x (EPT and unrestricted guest) behind the same interface as AMD-V; `virt` says whether machines can run. Tested in Bochs (`derptool bochs`, regress group `vtx`, needs `BOCHS_DIR`); not yet on real Intel hardware.
 - 32-bit Windows programs can open windows: user32 and gdi32 on the window layer of the 64-bit programs, with window and timer procedures, the message loop, controls and painting (#235). No `MessageBox`, dialogs or menus yet.
 - 32-bit Windows programs can load DLLs while they run: `LoadLibrary`, `GetProcAddress` and `FreeLibrary` with `DllMain` attach and detach under the loader lock, thread notifications and `__declspec(thread)` data (#235).
 - SMAP (#234, part): where the CPU has it, the kernel reaches a program's memory only through one checked place (`usercopy`); any other access faults. Every interrupt and exception clears the flag that would open it. The tests run on a QEMU CPU with SMEP and SMAP.

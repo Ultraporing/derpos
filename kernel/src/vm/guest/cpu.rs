@@ -103,10 +103,9 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32, pc:
 const MSR_APIC_BASE: u32 = 0x1B;
 const MSR_PAT: u32 = 0x277;
 const MSR_EFER: u32 = 0xC000_0080;
-/// SCE LME LMA NXE FFXSR; SVME is the host's.
+/// SCE LME LMA NXE FFXSR; SVME and VMX stay the host's.
 const EFER_GUEST: u64 = 1 | 1 << 8 | 1 << 10 | 1 << 11 | 1 << 14;
 const EFER_LMA: u64 = 1 << 10;
-const EFER_SVME: u64 = 1 << 12;
 
 impl Vcpu {
     pub(super) fn cpuid(&mut self) {
@@ -137,14 +136,14 @@ impl Vcpu {
     }
 
     /// RDMSR or WRMSR. Unknown registers read as zero and ignore writes.
-    pub(super) fn msr(&mut self) {
+    pub(super) fn msr(&mut self, write: bool) {
         let msr = self.registers.rcx as u32;
         // only a firmware guest is told of these registers
         let pc = self.shared.firmware;
-        if self.control.exit_info().0 & 1 == 0 {
+        if !write {
             let mtrr = self.mtrr.read(msr).filter(|_| pc);
             let value = match msr {
-                MSR_EFER => self.control.efer() & !EFER_SVME,
+                MSR_EFER => self.control.efer(),
                 MSR_PAT => self.control.pat(),
                 MSR_APIC_BASE => 0xFEE0_0000 | u64::from(self.index == 0) << 8 | u64::from(self.apic.enabled) << 11,
                 _ => mtrr.unwrap_or(0),
@@ -154,7 +153,7 @@ impl Vcpu {
         } else {
             let value = u64::from(self.control.eax()) | self.registers.rdx << 32;
             let valid = match msr {
-                MSR_EFER => value & !(EFER_GUEST | EFER_SVME) == 0 && value & EFER_SVME == 0,
+                MSR_EFER => value & !EFER_GUEST == 0,
                 MSR_PAT => value.to_le_bytes().iter().all(|&b| matches!(b, 0 | 1 | 4..=7)),
                 // the APIC stays where it is and has no x2APIC mode
                 MSR_APIC_BASE => value & !0x900 == 0xFEE0_0000,
@@ -167,7 +166,7 @@ impl Vcpu {
             match msr {
                 MSR_EFER => {
                     let kept = self.control.efer() & EFER_LMA;
-                    self.control.set_efer(value & !EFER_LMA | kept | EFER_SVME);
+                    self.control.set_efer(value & !EFER_LMA | kept);
                 }
                 MSR_PAT => self.control.set_pat(value),
                 MSR_APIC_BASE => {

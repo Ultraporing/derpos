@@ -5,7 +5,7 @@ use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::vec::Vec;
 
 const PAGE: usize = 4096;
-/// Present, writable, user: nested page walks count as user accesses.
+/// Present, writable, user (nested page walks count as user accesses); in EPT: read, write, execute.
 const ENTRY: u64 = 7;
 const LIMIT: usize = 256 << 20;
 
@@ -99,7 +99,7 @@ impl Memory {
             }
             table = unsafe { entry.read() } & !0xFFF;
         }
-        unsafe { phys::ptr::<u64>(table).add((guest >> 12 & 511) as usize).write(host | ENTRY) }
+        unsafe { phys::ptr::<u64>(table).add((guest >> 12 & 511) as usize).write(host | crate::vm::hv::leaf_entry()) }
         Ok(())
     }
 
