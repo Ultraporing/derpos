@@ -1,8 +1,10 @@
 //! The functions a 32 bit program and its DLLs can import: how many 32 bit arguments each takes (it removes them
 //! itself) and which of them are addresses (bit n: argument n). Here KERNEL32's; USER32's and GDI32's are in
-//! `table_gui.rs`, with COMCTL32's. A function's number is its place in the four lists, one after the other.
+//! `table_gui.rs`, with COMCTL32's, and
+//! WINMM's in `table_winmm.rs`. A function's number is its place in the five lists, one after the other.
 
 use super::table_gui::{COMCTL32, GDI32, USER32};
+use super::table_winmm::WINMM;
 
 pub(super) struct Function {
     pub name: &'static str,
@@ -17,7 +19,7 @@ pub(super) const fn f(name: &'static str, arguments: u8, pointers: u16) -> Funct
 }
 
 pub(super) fn functions() -> impl Iterator<Item = &'static Function> {
-    KERNEL32.iter().chain(USER32).chain(GDI32).chain(COMCTL32)
+    KERNEL32.iter().chain(USER32).chain(GDI32).chain(COMCTL32).chain(WINMM)
 }
 
 pub(super) fn get(number: u32) -> Option<&'static Function> {
@@ -36,6 +38,7 @@ pub(super) fn find(dll: &str, name: &str) -> Option<usize> {
         "user32" => (KERNEL32.len(), USER32),
         "gdi32" => (KERNEL32.len() + USER32.len(), GDI32),
         "comctl32" => (KERNEL32.len() + USER32.len() + GDI32.len(), COMCTL32),
+        "winmm" => (KERNEL32.len() + USER32.len() + GDI32.len() + COMCTL32.len(), WINMM),
         _ => return None,
     };
     Some(before + list.iter().position(|f| f.name == name)?)
@@ -184,4 +187,8 @@ const KERNEL32: &[Function] = &[
     f("CreateSemaphoreA", 4, 0b1000),
     f("CreateSemaphoreW", 4, 0b1000),
     f("ReleaseSemaphore", 3, 0b100),
+    // the mixer channel of dsound.dll
+    f("DerpAudioOpen", 0, 0),
+    f("DerpAudioWrite", 2, 0b01),
+    f("DerpAudioQueued", 0, 0),
 ];

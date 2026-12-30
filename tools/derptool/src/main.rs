@@ -17,6 +17,7 @@ mod disk;
 mod doom;
 mod driver;
 mod drivers;
+mod dstest;
 mod elf32;
 mod fixtures;
 mod fmt;

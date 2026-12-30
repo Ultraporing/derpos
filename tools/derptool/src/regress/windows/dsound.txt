@@ -1,0 +1,11 @@
+ds: enumerate ok
+ds: create ok
+ds: primary buffer ok
+ds: bad arguments are refused ok
+ds: lock in two parts ok
+ds: a sound played once ok
+ds: a looped sound ok
+ds: another rate ok
+ds: half the volume ok
+ds: no joystick ok
+ds: released ok

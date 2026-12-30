@@ -86,4 +86,26 @@ pub fn g_sound(r: &mut R) {
         println!("waveplay sounds: {shown:?}");
     }
     r.check("winmm: looped buffers and PlaySound are heard with their pitch and length (N Hz, N s)", found);
+    // DirectSound, a 64 and a 32 bit program: the same four sounds, the last one at half the amplitude
+    for (bits, program) in [(64, "dstest.exe"), (32, "dstest32.exe")] {
+        let (o, _) = sound_boot(r, steps!["mount d0p1", format!("run {program}")]);
+        let expected = include_str!("windows/dsound.txt");
+        let said = expected.lines().all(|line| o[1].contains(line)) && !o[1].contains("FAIL");
+        if !said {
+            println!("{program}: {}", o[1]);
+        }
+        r.check(&format!("dsound: buffers, positions and refused arguments ({bits}-bit)"), said);
+        let heard = measure_each(&r.work.join("out.wav"));
+        let wanted = [(1000.0, 0.4, 12000), (500.0, 0.55, 12000), (2000.0, 0.2, 12000), (1500.0, 0.3, 6144)];
+        let found = heard.len() == wanted.len()
+            && wanted.iter().zip(&heard).enumerate().all(|(i, (&(hz, secs, peak), s))| {
+                // the looped sound plays until it is stopped: its length depends on the program's timer
+                let slack = if i == 1 { 0.25 } else { 0.08 };
+                (s.0 - hz).abs() < hz * 0.08 && (s.1 - secs).abs() < slack && (s.2 - peak).abs() < peak / 8
+            });
+        if !found {
+            println!("{program} sounds: {heard:?}");
+        }
+        r.check(&format!("dsound: the sounds are heard with pitch, length and volume ({bits}-bit) (N Hz, N s)"), found);
+    }
 }

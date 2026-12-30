@@ -23,6 +23,9 @@ const BIG: &str = "the DLLs of the program are too big";
 /// `userland/windows/winbase` built for 32 bit programs, and its name.
 static DERPBASE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase32.dll"));
 const OWN: &str = "derpbase32";
+/// `userland/windows/dsound`: for programs without a `dsound.dll` of their own.
+static DSOUND32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dsound32.dll"));
+const DSOUND_PATH: &str = "/@windows/dsound32.dll";
 /// The functions of USER32 that run in the program, from that DLL.
 const IN_PROGRAM: &[&str] = &[
     "MessageBoxA",
@@ -309,6 +312,7 @@ impl Loader {
             OWN => Some((String::from("/@windows/derpbase32.dll"), DERPBASE32.to_vec())),
             _ => list.iter().find_map(|path| fetch(path).map(|file| (path.clone(), file))),
         };
+        let found = found.or_else(|| (stem == "dsound").then(|| (String::from(DSOUND_PATH), DSOUND32.to_vec())));
         let Some((path, file)) = found else { return Ok(None) };
         // the size only chooses the place: the file is checked as it is loaded
         let size = image::size_of(&file).filter(|&s| s <= image::IMAGE_LIMIT).ok_or("not a PE32 DLL")?;
@@ -320,6 +324,7 @@ impl Loader {
         drop(file);
         let exports = core::mem::take(&mut image.exports);
         let imports = core::mem::take(&mut image.imports);
+        let own = stem == OWN || path == DSOUND_PATH;
         let module = Module {
             stem: String::from(stem),
             path,
@@ -331,7 +336,7 @@ impl Loader {
             needs: Vec::new(),
             refs: 0,
             // the dialog class it registers names its code: it stays
-            pinned: stem == OWN,
+            pinned: own,
             queued: false,
             started: false,
             quiet: false,
@@ -344,7 +349,7 @@ impl Loader {
         self.modules.push(module);
         self.images.push((base, image));
         for import in &imports {
-            let name = if stem == OWN { undecorated(&import.name) } else { &import.name };
+            let name = if own { undecorated(&import.name) } else { &import.name };
             let address = self.resolve(&import.dll, name, depth + 1, Some(index), &mut *fetch)?;
             let slot = import.slot as usize;
             self.images[at].1.data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());

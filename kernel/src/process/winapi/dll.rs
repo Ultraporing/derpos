@@ -6,6 +6,8 @@ use super::*;
 static SHLWAPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shlwapi.dll"));
 /// `userland/windows/winbase`: the functions of `USER_NAMES`.
 static DERPBASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase.dll"));
+/// `userland/windows/dsound`: DirectSound, for programs without a `dsound.dll` of their own.
+static DSOUND: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dsound.dll"));
 use dllsearch::Found;
 use pecheck::DLL_ROOM;
 
@@ -207,6 +209,10 @@ impl Process {
         let found = match stem.as_str() {
             "shlwapi" => Found::File(String::from("/@windows/shlwapi.dll"), SHLWAPI.to_vec()),
             "derpbase" => Found::File(String::from("/@windows/derpbase.dll"), DERPBASE.to_vec()),
+            "dsound" => match self.find_dll(name, by_path, fetch) {
+                Found::Missing => Found::File(String::from("/@windows/dsound.dll"), DSOUND.to_vec()),
+                found => found,
+            },
             _ => self.find_dll(name, by_path, fetch),
         };
         let (path, file) = match found {
@@ -242,7 +248,7 @@ impl Process {
             directory: 0..0,
             look,
             refs: 0,
-            pinned: own,
+            pinned: own || path == "/@windows/dsound.dll",
             needs: Vec::new(),
         };
         let before = (self.winx.dlls.len(), self.winx.init.len(), self.winx.tls_modules.len());
