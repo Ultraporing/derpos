@@ -130,6 +130,15 @@ impl Console for Terminal {
         self.stopped || script::interrupted() || self.deadline.as_ref().is_some_and(|d| d.expired())
     }
 
+    fn rebooted(&mut self) {
+        // an escape sequence the guest left open must not swallow what follows
+        self.filter = Filter::default();
+        self.typed.clear();
+        if let Some(window) = &mut self.window {
+            window.forget();
+        }
+    }
+
     fn report(&mut self) -> Option<Report> {
         self.window.as_mut()?.report()
     }

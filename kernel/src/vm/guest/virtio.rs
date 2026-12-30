@@ -14,6 +14,8 @@ const BUDGET: usize = 8 << 20;
 /// Bytes copied between the overlay and guest memory at once.
 const BOUNCE: usize = 64 << 10;
 
+/// The device status register; writing 0 resets the device.
+pub const STATUS: u16 = 18;
 const F_SEG_MAX: u32 = 1 << 2;
 const F_FLUSH: u32 = 1 << 9;
 const NEEDS_RESET: u8 = 0x40;

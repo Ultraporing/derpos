@@ -12,6 +12,8 @@ use core::sync::atomic::Ordering::SeqCst;
 /// SCI_EN: the guest is in ACPI mode from the start.
 const ACPI_MODE: u16 = 1;
 const SLEEP: u16 = 1 << 13;
+/// Why the machine stopped, if the guest asked for a reset.
+pub(super) const REBOOTED: &str = "the guest rebooted";
 
 impl Vcpu {
     pub(super) fn port(&mut self, io: Io) -> Result<(), String> {
@@ -147,7 +149,7 @@ impl Machine {
             }
             (0x70, 1) => legacy.cmos_index = value & 0x7F,
             // the keyboard controller's reset line: how Linux reboots
-            (0x64, 1) if value == 0xFE => return Some(Err("the guest rebooted".into())),
+            (0x64, 1) if value == 0xFE => return Some(Err(REBOOTED.into())),
             (0x64, 1) => keys.control(value),
             (0x60, 1) => keys.write(value),
             (0x510, 2) if firmware.is_some() => {
@@ -162,7 +164,7 @@ impl Machine {
                 }
             }
             // the reset control register of the chipset
-            (0xCF9, 1) if value & 4 != 0 => return Some(Err("the guest rebooted".into())),
+            (0xCF9, 1) if value & 4 != 0 => return Some(Err(REBOOTED.into())),
             // sleep type 5 of \_S5; OVMF switches a PIIX4 off with type 0
             (acpi::PM1_CONTROL, _)
                 if wide as u16 & SLEEP != 0 && (wide >> 10 & 7 == 5 || wide >> 10 & 7 == 0 && firmware.is_some()) =>

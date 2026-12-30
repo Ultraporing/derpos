@@ -66,6 +66,13 @@ impl FwCfg {
         FwCfg { items, selected: 0, at: 0, writable }
     }
 
+    /// The machine was reset: nothing is selected, and what the guest wrote is gone.
+    pub fn reset(&mut self) {
+        (self.selected, self.at) = (0, 0);
+        let writable = self.writable;
+        self.items.iter_mut().filter(|i| Some(i.0) == writable).for_each(|i| i.1.fill(0));
+    }
+
     pub fn select(&mut self, key: u16) {
         (self.selected, self.at) = (key, 0);
     }
