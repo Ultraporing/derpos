@@ -164,7 +164,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   (the keys held), `MapVirtualKey`, `ShowCursor`, `GetSystemMetrics` and `GetDeviceCaps` with more values,
   `EnumDisplaySettings`, `EnumDisplayDevices`, `ChangeDisplaySettings` (one mode, 1280 by 800, cannot be changed),
   `MonitorFrom...`, `GetMonitorInfo`, `EnumDisplayMonitors` (one monitor), DPI calls (always 96), `AdjustWindowRect`
-  (the frame of the desktop's windows), cursor and icon handles. Missing: joysticks
+  (the frame of the desktop's windows), cursor and icon handles. No joystick is ever there (the kernel reads no gamepad)
 - Sound output (#34): `waveOutOpen`, `PrepareHeader`, `Write`, `Reset`, `Pause`, `Restart`, `GetPosition`, `Close`,
   volume and device caps play through the mixer of the sound card (without a card there is no device). PCM of 8, 16, 24
   or 32 bits and float, mono or stereo, 4 to 192 kHz. A buffer is done when the mixer has taken it: event, window
@@ -173,8 +173,15 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   pass, nested loops are not read). Four devices per program
 - `PlaySound` and `sndPlaySound` (#236): a WAV file, an image in memory or a `WAVE` resource (PCM or float, at most
   16 MiB), in the call or in the background, looped with `SND_LOOP | SND_ASYNC`; one sound at a time. There are no
-  system sounds: aliases and the default sound fail, and the Windows media folders are not searched. No DirectSound,
-  WASAPI or joysticks
+  system sounds: aliases and the default sound fail, and the Windows media folders are not searched. No WASAPI
+- DirectSound (#236), for 64 and 32 bit programs: DerpOS's own `dsound.dll` (one beside the program wins), which mixes
+  in the program and needs a sound card. `DirectSoundCreate`/`Create8` and the enumeration, the primary buffer (its
+  volume is that of everything), secondary buffers of PCM with 8 or 16 bits, mono or stereo, 100 Hz to 200 kHz, up to
+  16 MiB: `Lock`/`Unlock`, `Play` once or looped, `Stop`, play and write cursor, status, volume, pan, frequency and
+  `DuplicateSoundBuffer`. What is played is mixed about 50 ms ahead, so `Stop` and changes are heard that much later.
+  Not there: 3D sound, effects, position notifications (`IDirectSoundNotify`), capture and `CoCreateInstance` of
+  DirectSound
+- 32 bit programs have of `winmm` only the timer and the joystick calls (there is none); no `waveOut` or `PlaySound`
 - Window positions and sizes (#96): windows have real places on the screen (`GetWindowRect`, `GetClientRect`,
   `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
   resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,

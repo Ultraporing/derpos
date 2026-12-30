@@ -32,6 +32,9 @@ pub fn stem(name: &str) -> String {
     String::from(name.strip_suffix(".dll").unwrap_or(&name))
 }
 
+/// What DerpOS's own `dsound.dll` (userland/windows/dsound) exports.
+const DSOUND: &[&str] = &["DirectSoundCreate", "DirectSoundCreate8", "DirectSoundEnumerateA", "DirectSoundEnumerateW"];
+
 pub fn classify(dll: &str, function: &str, local: &[Module], in_system: &dyn Fn(&str) -> bool) -> Kind {
     let ordinal = function.starts_with('#');
     let implemented = !ordinal && ([API, MORE_API, USER_NAMES].iter().any(|names| names.contains(&function)));
@@ -45,7 +48,8 @@ pub fn classify(dll: &str, function: &str, local: &[Module], in_system: &dyn Fn(
     if ordinal {
         return Kind::Ordinal;
     }
-    if implemented || module.is_some_and(|m| m.exports.iter().any(|e| e == function)) {
+    let directsound = name == "dsound" && module.is_none() && DSOUND.contains(&function);
+    if implemented || directsound || module.is_some_and(|m| m.exports.iter().any(|e| e == function)) {
         return Kind::Present;
     }
     if crt || RUNTIME_DLLS.contains(&name.as_str()) {

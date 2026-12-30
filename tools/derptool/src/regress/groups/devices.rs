@@ -187,7 +187,7 @@ pub const SOUND: Group = Group {
     name: "sound",
     needs: PROGS | COPY,
     heavy: false,
-    weight: 6,
+    weight: 12,
     checks: &[
         "sound card found",
         "beep: 1000 Hz for 0.3 s (N Hz, N s)",
@@ -203,6 +203,10 @@ pub const SOUND: Group = Group {
         "winmm: a Windows program's 1000 Hz sound reaches the card (N Hz, N s)",
         "winmm: loops of buffers, thread messages and PlaySound",
         "winmm: looped buffers and PlaySound are heard with their pitch and length (N Hz, N s)",
+        "dsound: buffers, positions and refused arguments (64-bit)",
+        "dsound: the sounds are heard with pitch, length and volume (64-bit) (N Hz, N s)",
+        "dsound: buffers, positions and refused arguments (32-bit)",
+        "dsound: the sounds are heard with pitch, length and volume (32-bit) (N Hz, N s)",
     ],
     run: g_sound,
 };

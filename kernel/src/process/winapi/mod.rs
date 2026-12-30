@@ -85,6 +85,7 @@ pub(super) struct State {
     monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
     waves: waveout::Waves,              // open sound devices (waveout.rs)
+    audio: Option<crate::hda::Stream>,  // dsound.dll's channel of the mixer (derpaudio.rs)
     thread_messages: threadmsg::Queue,  // PostThreadMessage, PostQuitMessage (threadmsg.rs)
 }
 
@@ -92,6 +93,7 @@ impl State {
     /// The program ends: its sound devices close.
     pub(in crate::process) fn end_sound(&mut self) {
         self.waves = Default::default();
+        self.audio = None;
     }
 }
 
@@ -123,6 +125,7 @@ mod completion;
 mod coninput;
 mod controls;
 mod crtsup;
+mod derpaudio;
 mod devices;
 mod dialogkeys;
 mod dib;
@@ -330,8 +333,17 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
     (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + (ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000))
 }
 
+/// Is `name` the path of the installed Windows' own `dsound.dll`? Its place is taken by DerpOS's.
+pub(super) fn installed_dsound(name: &str) -> bool {
+    let name = name.replace('/', "\\").to_ascii_lowercase();
+    let name = name.strip_prefix("\\\\?\\").unwrap_or(&name);
+    let Some((folder, file)) = name.rsplit_once('\\') else { return false };
+    let system = matches!(folder.get(1..), Some(":\\windows\\system32" | ":\\windows\\syswow64"));
+    system && matches!(file, "dsound.dll" | "dsound")
+}
+
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 55] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 56] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -383,6 +395,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 55] = [
     winsock::call,
     waveout::call,
     waveservice::call,
+    derpaudio::call,
     threadmsg::call,
     multimedia::call,
     devices::call,
