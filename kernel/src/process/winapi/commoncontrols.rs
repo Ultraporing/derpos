@@ -24,6 +24,10 @@ fn combo(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -
             }
             units
         }
+        0x14F => {
+            common::show_dropdown(handle, wparam != 0);
+            1
+        }
         _ => common::control(handle, |child| {
             let chosen = |selected: Option<usize>| selected.map_or(CB_ERR, |at| at as u64);
             match message {
@@ -49,10 +53,6 @@ fn combo(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -
                     chosen(child.selected)
                 }
                 // CB_SHOWDROPDOWN, CB_GETDROPPEDSTATE
-                0x14F => {
-                    child.common.dropped = wparam != 0;
-                    1
-                }
                 0x157 => child.common.dropped as u64,
                 _ => 0,
             }
@@ -61,7 +61,7 @@ fn combo(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -
     }
 }
 
-fn progress(handle: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+fn progress(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
     let low_high = |low: i32, high: i32| u64::from(low as u16) | u64::from(high as u16) << 16;
     let range = |low: i32, high: i32| {
         common::control(handle, |child| {
@@ -96,8 +96,15 @@ fn progress(handle: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
             }
         }),
         // PBM_GETRANGE (the low end if wparam, else the high one), PBM_GETPOS
-        0x407 => common::control(handle, |c| if wparam != 0 { c.common.low } else { c.common.high } as u32 as u64)
-            .unwrap_or(0),
+        0x407 => {
+            let Some((low, high)) = common::control(handle, |c| (c.common.low, c.common.high)) else { return 0 };
+            // the whole range as a PBRANGE, if the program brings one
+            if lparam != 0 {
+                p.store_dword(lparam, low as u32);
+                p.store_dword(lparam.wrapping_add(4), high as u32);
+            }
+            (if wparam != 0 { low } else { high }) as u32 as u64
+        }
         0x408 => common::control(handle, |child| child.common.position as u32 as u64).unwrap_or(0),
         _ => 0,
     }
@@ -138,7 +145,7 @@ fn status(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) 
 pub(super) fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -> Option<u64> {
     match common::control(handle, |child| child.kind)? {
         COMBO if (0x140..=0x164).contains(&message) => Some(combo(p, handle, message, wparam, lparam)),
-        PROGRESS if (0x401..=0x40A).contains(&message) => Some(progress(handle, message, wparam, lparam)),
+        PROGRESS if (0x401..=0x40A).contains(&message) => Some(progress(p, handle, message, wparam, lparam)),
         STATUS if (0x401..=0x410).contains(&message) => Some(status(p, handle, message, wparam, lparam)),
         _ => None,
     }

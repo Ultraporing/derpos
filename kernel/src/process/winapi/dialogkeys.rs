@@ -57,6 +57,7 @@ fn enable(p: &Process, handle: u64, enable: bool) -> u64 {
     let Some(id) = window_of(p, handle) else { return 0 };
     native::with(id, |w| {
         if !enable {
+            crate::gui::native_common::close(w);
             w.pressed = None;
         }
         core::mem::replace(&mut w.disabled, !enable) as u64

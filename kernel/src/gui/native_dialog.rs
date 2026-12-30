@@ -164,7 +164,12 @@ pub fn default_id(id: u32) -> u64 {
 
 /// `DM_SETDEFID`: the push button with this id is the default one now, the others are not.
 pub fn set_default(id: u32, control: u64) {
-    with(id, |w| w.children.iter_mut().filter(|c| c.kind == BUTTON).for_each(|c| c.default = c.control == control));
+    with(id, |w| {
+        w.children
+            .iter_mut()
+            .filter(|c| c.kind == BUTTON)
+            .for_each(|c| c.default = c.control & 0xFFFF == control & 0xFFFF)
+    });
 }
 
 /// `key` for the window `id`.

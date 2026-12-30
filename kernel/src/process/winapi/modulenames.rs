@@ -54,6 +54,7 @@ pub(crate) const SYSTEM_DLLS: &[&str] = &[
     "cryptbase",
     "cryptsp",
     "psapi",
+    "comctl32",
 ];
 
 /// Functions that run in the program, from `derpbase.dll` (userland/windows/winbase).

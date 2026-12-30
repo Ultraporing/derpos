@@ -124,7 +124,19 @@ pub fn set_child_style(handle: u64, auto: bool, style: u32) {
 
 /// `EnableWindow` of a control: true if it was disabled before.
 pub fn enable_child(handle: u64, enable: bool) -> Option<bool> {
-    with_child(handle, |c| !core::mem::replace(&mut c.enabled, enable))
+    let (id, index) = split(handle);
+    with(id, |w| {
+        if !enable && index < w.children.len() {
+            common::set_dropped(w, index, false);
+        }
+        w.children.get_mut(index).map(|c| !core::mem::replace(&mut c.enabled, enable))
+    })
+    .flatten()
+}
+
+pub fn child_kind(handle: u64) -> Option<u8> {
+    let (id, index) = split(handle);
+    super::native::peek(id, |w| w.children.get(index).map(|c| c.kind)).flatten()
 }
 
 pub fn child_enabled(handle: u64) -> Option<bool> {
@@ -133,7 +145,10 @@ pub fn child_enabled(handle: u64) -> Option<bool> {
 
 pub fn set_child_text(handle: u64, text: String) -> bool {
     with_child(handle, |c| match c.kind {
-        STATUS => c.items[0] = text,
+        STATUS => match c.items.first_mut() {
+            Some(first) => *first = text,
+            None => c.items.push(text),
+        },
         _ => c.text = text,
     })
     .is_some()
@@ -165,7 +180,9 @@ fn show_selected(child: &mut Child) {
 /// The control under the pointer that takes clicks.
 pub fn child_at(w: &Native, x: i32, y: i32) -> Option<usize> {
     w.children.iter().position(|c| {
-        let inside = x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3;
+        // the height of a combo box includes its list: closed, only the field is there
+        let height = if c.kind == COMBO { c.rect.3.min(common::FIELD) } else { c.rect.3 };
+        let inside = x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + height;
         !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS) && c.enabled && inside
     })
 }
@@ -332,6 +349,7 @@ pub fn child_message(handle: u64, message: u32, wparam: u64) -> u64 {
     }
     const LB_ERR: u64 = u64::MAX;
     with_child(handle, |child| match message {
+        0x184 | 0x186 | 0x188 | 0x18B if child.kind != LISTBOX => LB_ERR,
         0xF0 => child.checked as u64,
         0xF1 => {
             child.checked = wparam != 0;

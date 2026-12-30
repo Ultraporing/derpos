@@ -66,8 +66,11 @@ fn tell(w: &mut Native, index: usize, code: u64) {
 }
 
 /// Opens or closes the list and tells the program.
-fn set_dropped(w: &mut Native, index: usize, open: bool) {
+pub(super) fn set_dropped(w: &mut Native, index: usize, open: bool) {
     let child = &mut w.children[index];
+    if child.kind != COMBO {
+        return;
+    }
     if core::mem::replace(&mut child.common.dropped, open) == open {
         return;
     }
@@ -86,6 +89,21 @@ pub fn close(w: &mut Native) {
     }
 }
 
+/// CB_SHOWDROPDOWN: the list opens with the focus, unless the control is disabled, and closes.
+pub fn show_dropdown(handle: u64, open: bool) {
+    let (id, index) = super::native_children::split(handle);
+    with(id, |w| {
+        if !w.children.get(index).is_some_and(|c| c.kind == COMBO && c.enabled) {
+            return;
+        }
+        if open && w.focus != Some(index) {
+            close(w);
+            w.focus = Some(index);
+        }
+        set_dropped(w, index, open);
+    });
+}
+
 /// The left button on a combo box: its list opens.
 pub fn press(w: &mut Native, index: usize) {
     w.focus = Some(index);
@@ -102,8 +120,11 @@ pub fn press_dropped(w: &mut Native, x: i32, y: i32) -> bool {
     let (cx, cy, cw, ch) = child.rect;
     let on_field = x >= cx && y >= cy && x < cx + cw && y < cy + ch.min(FIELD);
     if in_list {
-        let row = child.top + ((y - top - 2) / LIST_ROW).max(0) as usize;
-        if row < child.items.len() {
+        // the border around the rows chooses nothing
+        let (_, rows) = drop_list(w.height, child);
+        let at = y - top - 2;
+        let row = child.top + (at / LIST_ROW).max(0) as usize;
+        if at >= 0 && ((at / LIST_ROW) as usize) < rows && row < child.items.len() {
             choose(w, index, row);
         }
     }

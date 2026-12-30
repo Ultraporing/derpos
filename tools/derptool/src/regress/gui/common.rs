@@ -27,6 +27,10 @@ pub(super) fn check(r: &mut R, udisk: &std::path::Path) {
             "expect:common: step 40",
             "click",
             "expect:common: step 15",
+            // below its field a closed combo box is not there: the click is the window's
+            "move:388,261",
+            "click",
+            "expect:common: window click",
             // the combo box opens its list over the other controls; a click on the third row chooses it
             "move:388,202",
             "click",
@@ -64,6 +68,11 @@ pub(super) fn check(r: &mut R, udisk: &std::path::Path) {
             "wait:1",
             "key:ret",
             "expect:common: dialog answered 1",
+            "wait:1",
+            "key:h",
+            "expect:common: refused -1 -1 3 still here",
+            "expect:common: shown 0 1 0",
+            "expect:common: range 0 40",
             "key:q",
             "expect:common: end",
         ],

@@ -1,8 +1,8 @@
 //! The functions a 32 bit program and its DLLs can import: how many 32 bit arguments each takes (it removes them
 //! itself) and which of them are addresses (bit n: argument n). Here KERNEL32's; USER32's and GDI32's are in
-//! `table_gui.rs`. A function's number is its place in the three lists, one after the other.
+//! `table_gui.rs`, with COMCTL32's. A function's number is its place in the four lists, one after the other.
 
-use super::table_gui::{GDI32, USER32};
+use super::table_gui::{COMCTL32, GDI32, USER32};
 
 pub(super) struct Function {
     pub name: &'static str,
@@ -17,7 +17,7 @@ pub(super) const fn f(name: &'static str, arguments: u8, pointers: u16) -> Funct
 }
 
 pub(super) fn functions() -> impl Iterator<Item = &'static Function> {
-    KERNEL32.iter().chain(USER32).chain(GDI32)
+    KERNEL32.iter().chain(USER32).chain(GDI32).chain(COMCTL32)
 }
 
 pub(super) fn get(number: u32) -> Option<&'static Function> {
@@ -35,6 +35,7 @@ pub(super) fn find(dll: &str, name: &str) -> Option<usize> {
         "kernel32" => (0, KERNEL32),
         "user32" => (KERNEL32.len(), USER32),
         "gdi32" => (KERNEL32.len() + USER32.len(), GDI32),
+        "comctl32" => (KERNEL32.len() + USER32.len() + GDI32.len(), COMCTL32),
         _ => return None,
     };
     Some(before + list.iter().position(|f| f.name == name)?)

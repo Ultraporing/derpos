@@ -30,13 +30,13 @@ fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64)
     }
     match message {
         // LB_ADDSTRING, LB_INSERTSTRING (at -1: the end)
-        0x180 | 0x181 => {
+        0x180 | 0x181 if children::child_kind(handle) == Some(children::LISTBOX) => {
             let Some(text) = p.wide(lparam, 128) else { return LB_ERR };
             let at = if message == 0x180 || wparam as u32 == u32::MAX { usize::MAX } else { wparam as u32 as usize };
             children::list_insert(handle, at, text)
         }
         // LB_GETTEXT: the program says how long with LB_GETTEXTLEN and brings the room
-        0x189 | 0x18A => {
+        0x189 | 0x18A if children::child_kind(handle) == Some(children::LISTBOX) => {
             let Some(text) = children::list_text(handle, wparam as u32 as usize) else { return LB_ERR };
             let units = text.encode_utf16().count() as u64;
             if message == 0x189 {
@@ -44,6 +44,7 @@ fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64)
             }
             units
         }
+        0x180 | 0x181 | 0x189 | 0x18A => LB_ERR,
         // WM_GETDLGCODE: what kind of control the dialog's keys meet
         0x87 => children::dialog_code(handle),
         _ => children::child_message(handle, message, wparam),

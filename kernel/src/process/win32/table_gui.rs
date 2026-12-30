@@ -65,7 +65,11 @@ pub(super) const USER32: &[Function] = &[
     f("GetDlgItem", 2, 0),
     f("IsDlgButtonChecked", 2, 0),
     f("CheckDlgButton", 3, 0),
+    // a message to a control of a dialog (`calls.rs` turns it into `SendMessageW`)
+    f("SendDlgItemMessageW", 5, 0),
 ];
+
+pub(super) const COMCTL32: &[Function] = &[f("InitCommonControls", 0, 0), f("InitCommonControlsEx", 1, 1)];
 
 pub(super) const GDI32: &[Function] = &[
     f("CreateSolidBrush", 1, 0),

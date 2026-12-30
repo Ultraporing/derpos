@@ -224,6 +224,7 @@ pub fn g_gui_win(r: &mut R) {
             "type:gui",
             "wait:2",
             "type:run z32win.exe",
+            "expect:window: common controls",
             "expect:window: bad arguments refused",
             "expect:window: created",
             "expect:window: painted",

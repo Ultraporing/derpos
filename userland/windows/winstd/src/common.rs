@@ -76,6 +76,8 @@ unsafe extern "system" {
         param: isize,
     ) -> isize;
     fn EndDialog(dialog: isize, result: isize) -> i32;
+    fn EnableWindow(window: isize, enable: i32) -> i32;
+    fn SetWindowTextW(window: isize, text: *const u16) -> i32;
 }
 
 const CB_ADDSTRING: u32 = 0x143;
@@ -85,6 +87,7 @@ const CB_GETLBTEXT: u32 = 0x148;
 const CB_INSERTSTRING: u32 = 0x14A;
 const CB_SETCURSEL: u32 = 0x14E;
 const CB_GETDROPPEDSTATE: u32 = 0x157;
+const CB_SHOWDROPDOWN: u32 = 0x14F;
 const PBM_SETPOS: u32 = 0x402;
 const PBM_DELTAPOS: u32 = 0x403;
 const PBM_SETSTEP: u32 = 0x404;
@@ -172,10 +175,15 @@ unsafe extern "system" fn procedure(window: isize, message: u32, wparam: usize, 
                 }
                 0
             }
+            0x0201 => {
+                println!("common: window click");
+                0
+            }
             0x0102 => {
                 match char::from_u32(wparam as u32) {
                     Some('d') => dialog_box(window),
                     Some('m') => menu(),
+                    Some('h') => hostile(window),
                     Some('q') => {
                         DestroyWindow(window);
                     }
@@ -215,6 +223,31 @@ unsafe extern "system" fn dialog(window: isize, message: u32, wparam: usize, _lp
             }
             _ => 0,
         }
+    }
+}
+
+/// Messages of the wrong kind, a list opened by the program and closed by disabling, a range as a `PBRANGE`.
+unsafe fn hostile(window: isize) {
+    unsafe {
+        let send = |id, message, wparam, lparam| SendDlgItemMessageW(window, id, message, wparam, lparam);
+        // LB_RESETCONTENT is no message of a status bar or a combo box: their texts stay
+        let refused = (send(3, 0x184, 0, 0), send(1, 0x184, 0, 0));
+        SetWindowTextW(GetDlgItem(window, 3), wide("still here").as_ptr());
+        println!("common: refused {} {} {} {}", refused.0, refused.1, send(1, CB_GETCOUNT, 0, 0), text_of(window, 3));
+        let combo = GetDlgItem(window, 1);
+        let dropped = || send(1, CB_GETDROPPEDSTATE, 0, 0);
+        EnableWindow(combo, 0);
+        send(1, CB_SHOWDROPDOWN, 1, 0);
+        let disabled = dropped();
+        EnableWindow(combo, 1);
+        send(1, CB_SHOWDROPDOWN, 1, 0);
+        let shown = dropped();
+        EnableWindow(combo, 0);
+        EnableWindow(combo, 1);
+        println!("common: shown {disabled} {shown} {}", dropped());
+        let mut range = [-1i32; 2];
+        send(2, PBM_GETRANGE, 1, range.as_mut_ptr() as isize);
+        println!("common: range {} {}", range[0], range[1]);
     }
 }
 
