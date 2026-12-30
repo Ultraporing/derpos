@@ -86,8 +86,8 @@ pub fn measure(path: &Path) -> Option<(f64, f64, i32)> {
     Some((crossings / 2.0 / secs, secs, left.iter().map(|v| v.abs()).max().unwrap_or(0)))
 }
 
-/// Each sound of a recording, in order, as (Hz, seconds): sounds are parted by 30 ms of silence.
-pub fn measure_each(path: &Path) -> Vec<(f64, f64)> {
+/// Each sound of a recording, in order, as (Hz, seconds, peak): sounds are parted by 30 ms of silence.
+pub fn measure_each(path: &Path) -> Vec<(f64, f64, i32)> {
     let Ok(d) = fs::read(path) else { return Vec::new() };
     if d.len() < 44 {
         return Vec::new();
@@ -106,7 +106,7 @@ pub fn measure_each(path: &Path) -> Vec<(f64, f64)> {
         let seg = &left[start..=end];
         let crossings = seg.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count() as f64;
         let secs = seg.len() as f64 / rate;
-        (crossings / 2.0 / secs, secs)
+        (crossings / 2.0 / secs, secs, seg.iter().map(|v| v.abs()).max().unwrap_or(0))
     };
     spans.iter().map(sound).collect()
 }

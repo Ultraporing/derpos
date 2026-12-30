@@ -47,15 +47,16 @@ const DRIVERS: &[&str] = &[
 
 /// A DLL of DerpOS's own (`source` is a crate without dependencies), which the loader serves to Windows programs.
 /// `sysroot`: where the target's standard library is, if rustup did not install it.
-fn user_dll(source: &str, name: &str, entry: &str, (target, sysroot): (&str, Option<&str>)) {
-    println!("cargo:rerun-if-changed=../{source}/src");
+fn user_dll(source: &str, name: &str, link: &[&str], (target, sysroot): (&str, Option<&str>)) {
+    println!("cargo:rerun-if-changed=../{source}");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join(format!("{name}.dll"));
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let mut command = std::process::Command::new(rustc);
     command.args(["--edition", "2024", "--target", target, "--crate-type", "cdylib"]);
     command.args(sysroot.iter().map(|path| format!("--sysroot={path}")));
     command.args(["--crate-name", name, "-C", "panic=abort", "-C", "opt-level=s", "-C", "debuginfo=0"]);
-    command.args(["-C", "linker=rust-lld", "-C", entry, "-C", "link-arg=/NODEFAULTLIB"]);
+    command.args(["-C", "linker=rust-lld", "-C", "link-arg=/NODEFAULTLIB"]);
+    command.args(link.iter().flat_map(|arg| ["-C", *arg]));
     command.args(["-C", "link-arg=/DYNAMICBASE", "-o"]).arg(out).arg(format!("../{source}/src/lib.rs"));
     let built = command.status().is_ok_and(|s| s.success());
     let elsewhere = match target.starts_with("i686") {
@@ -89,11 +90,29 @@ fn main() {
     let x64 = ("x86_64-pc-windows-msvc", None);
     let sysroot = std::env::var("DERP_I686_WIN_SYSROOT").ok().filter(|p| !p.is_empty());
     println!("cargo:rerun-if-env-changed=DERP_I686_WIN_SYSROOT");
-    user_dll("userland/windows/shlwapi", "shlwapi", "link-arg=/ENTRY:DllMain", x64);
-    user_dll("userland/windows/winbase", "derpbase", "link-arg=/NOENTRY", x64);
+    user_dll("userland/windows/shlwapi", "shlwapi", &["link-arg=/ENTRY:DllMain"], x64);
+    user_dll("userland/windows/winbase", "derpbase", &["link-arg=/NOENTRY"], x64);
     // the same crate for 32 bit programs
     let x86 = ("i686-pc-windows-msvc", sysroot.as_deref());
-    user_dll("userland/windows/winbase", "derpbase32", "link-arg=/NOENTRY", x86);
+    user_dll("userland/windows/winbase", "derpbase32", &["link-arg=/NOENTRY"], x86);
+    // programs import DirectSound by number; for 32 bit the linker wants the decorated name behind the plain one
+    let numbers = [
+        ("DirectSoundCreate", 12, 1),
+        ("DirectSoundEnumerateA", 8, 2),
+        ("DirectSoundEnumerateW", 8, 3),
+        ("DirectSoundCreate8", 12, 11),
+    ];
+    for (dll, (target, sysroot)) in [("dsound", x64), ("dsound32", x86)] {
+        let exports: Vec<String> = numbers
+            .iter()
+            .map(|&(name, bytes, number)| match target.starts_with("i686") {
+                true => format!("link-arg=/EXPORT:{name}=_{name}@{bytes},@{number}"),
+                false => format!("link-arg=/EXPORT:{name},@{number}"),
+            })
+            .collect();
+        let link: Vec<&str> = ["link-arg=/NOENTRY"].into_iter().chain(exports.iter().map(String::as_str)).collect();
+        user_dll("userland/windows/dsound", dll, &link, (target, sysroot));
+    }
     for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_LX_USB", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
         println!("cargo:rerun-if-env-changed={name}");
     }

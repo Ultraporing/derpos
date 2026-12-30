@@ -6,6 +6,8 @@ use super::*;
 static SHLWAPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shlwapi.dll"));
 /// `userland/windows/winbase`: the functions of `USER_NAMES`.
 static DERPBASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase.dll"));
+/// `userland/windows/dsound`: DirectSound, for programs without a `dsound.dll` of their own.
+static DSOUND: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dsound.dll"));
 use dllsearch::Found;
 use pecheck::DLL_ROOM;
 
@@ -207,6 +209,7 @@ impl Process {
         let found = match stem.as_str() {
             "shlwapi" => Found::File(String::from("/@windows/shlwapi.dll"), SHLWAPI.to_vec()),
             "derpbase" => Found::File(String::from("/@windows/derpbase.dll"), DERPBASE.to_vec()),
+            "dsound" => self.find_dsound(name, by_path, fetch),
             _ => self.find_dll(name, by_path, fetch),
         };
         let (path, file) = match found {
@@ -242,7 +245,7 @@ impl Process {
             directory: 0..0,
             look,
             refs: 0,
-            pinned: own,
+            pinned: own || path == "/@windows/dsound.dll",
             needs: Vec::new(),
         };
         let before = (self.winx.dlls.len(), self.winx.init.len(), self.winx.tls_modules.len());
@@ -264,6 +267,21 @@ impl Process {
             self.winx.init.push(dllcalls::Notify { function: entry, module: base, main: true });
         }
         Some(self.needed(base))
+    }
+
+    /// `dsound.dll`: the program's own file wins, DerpOS's stands in for a name that finds none and for the path of
+    /// the installed one. Any other path without a file finds nothing.
+    fn find_dsound(&mut self, name: &str, by_path: bool, fetch: &mut Fetch<'_>) -> Found {
+        const OWN: &str = "/@windows/dsound.dll";
+        let installed = by_path && installed_dsound(name);
+        if installed && let Some(base) = self.loaded_from(OWN) {
+            return Found::Loaded(base);
+        }
+        let found = if installed { Found::Missing } else { self.find_dll(name, by_path, fetch) };
+        match found {
+            Found::Missing if installed || !by_path => Found::File(String::from(OWN), DSOUND.to_vec()),
+            found => found,
+        }
     }
 
     /// The DLL that is being mapped, if there is one, needs the DLL at `base`.

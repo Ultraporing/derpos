@@ -92,4 +92,9 @@ pub(super) const MORE_API: &[&str] = &[
     // comctl32 (commoncontrols.rs)
     "InitCommonControls",
     "InitCommonControlsEx",
+    // the mixer channel of dsound.dll (derpaudio.rs)
+    "DerpAudioOpen",
+    "DerpAudioWrite",
+    "DerpAudioQueued",
+    "DerpAudioClose",
 ];

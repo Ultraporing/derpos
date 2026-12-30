@@ -1,11 +1,11 @@
 //! `LoadLibrary`, `GetProcAddress` and `FreeLibrary` of a running 32 bit program. Their stubs lead to code (`start.rs`)
 //! that takes the loader lock, calls here, makes the calls that were listed (`notify.rs`) and returns their result.
 
-use super::dlls::{Loader, candidates, file_name, is_kernel, is_system, stem};
+use super::dlls::{DSOUND_PATH, Loader, candidates, file_name, is_kernel, is_system, stem};
 use super::modules::{KERNEL, is_program};
 use super::stubs::Stubs;
 use super::*;
-use crate::process::Request;
+use crate::process::{Request, winapi};
 use alloc::format;
 
 /// ERROR_NOT_SUPPORTED
@@ -184,6 +184,9 @@ impl Process {
             } else if !is_absolute(name) {
                 list.pop();
             }
+        }
+        if by_path && stem == "dsound" && winapi::installed_dsound(name) {
+            list = alloc::vec![String::from(DSOUND_PATH)];
         }
         if by_path {
             // the file that is loaded already
