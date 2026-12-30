@@ -112,6 +112,33 @@ fn inherited(program: &str) {
     say(line.as_str());
 }
 
+/// A file opened with inheritable security attributes is the child's too.
+fn inherited_file(program: &str) {
+    let mut name = Text::new();
+    name.add(program).add("\0");
+    let security = Security::inherit();
+    // GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING
+    let file = unsafe { CreateFileA(name.bytes(), 0x8000_0000, 1, &security, 3, 0, 0) };
+    let code = start(program, "read", file as usize, true, 0, [0; 3]).map_or(u32::MAX, finish);
+    close(file);
+    let mut line = Text::new();
+    line.add("inherit file: ").number(code);
+    say(line.as_str());
+}
+
+/// A child given zero and an invalid handle as standard handles has none there.
+fn without_handles(program: &str) {
+    let output = pipe(0);
+    let Some(child) = start(program, "none", 0, true, 0, [0, output[1], -1]) else { return say("none: not started") };
+    close(output[1]);
+    let mut all = Text::new();
+    all.read_all(output[0]);
+    close(output[0]);
+    let mut line = Text::new();
+    line.add("no handles: ").number(finish(child)).add(" [").add(all.as_str()).add("]");
+    say(line.as_str());
+}
+
 fn ended(program: &str) {
     let Some(child) = start(program, "sleep", 0, true, 0, [0; 3]) else { return say("terminate: not started") };
     let mut code = 0;
@@ -219,7 +246,27 @@ fn bad_pointers(program: &str) -> u32 {
         }
     }
     say(line.as_str());
+    other_process(program);
     7
+}
+
+/// Handles are not moved into or out of another process. Windows allows that, so this is not run there.
+fn other_process(program: &str) {
+    let Some(child) = start(program, "sleep", 0, false, 0, [0; 3]) else { return say("other process: not started") };
+    let mut new = 0;
+    let mut line = Text::new();
+    line.add("other process:");
+    unsafe {
+        let me = GetCurrentProcess();
+        let output = GetStdHandle(STD_OUTPUT);
+        for (from, to) in [(me, child.process), (child.process, me), (me, 0x1234)] {
+            let ok = DuplicateHandle(from, output, to, &mut new, 0, 0, 2);
+            line.add(" ").number(ok as u32).add(" ").number(GetLastError());
+        }
+        TerminateProcess(child.process, 1);
+    }
+    finish(child);
+    say(line.as_str());
 }
 
 /// Only so many children run at once: a program cannot fill the machine with them.
@@ -256,6 +303,23 @@ fn child(what: &str, number: usize) -> u32 {
             3
         }
         "use" => u32::from(!write_to(number as Handle, b"used")),
+        "read" => {
+            let mut start = [0u8; 2];
+            let mut done = 0;
+            unsafe { ReadFile(number as Handle, start.as_mut_ptr(), 2, &mut done, NULL) };
+            u32::from(done != 2 || start != *b"MZ")
+        }
+        // neither the console nor anything else behind the handles it was not given
+        "none" => {
+            let (input, error) = unsafe { (GetStdHandle(STD_INPUT), GetStdHandle(STD_ERROR)) };
+            let mut byte = 0u8;
+            let mut done = 0;
+            let read = unsafe { ReadFile(input, &mut byte, 1, &mut done, NULL) } != 0;
+            let written = write_to(error, b"on the console");
+            let none = [input, error].into_iter().all(|h| h == 0 || h == -1);
+            say(if none && !read && !written { "none" } else { "some" });
+            0
+        }
         // leaves a child behind that nobody will ever resume
         "orphan" => {
             let program = argument(0).unwrap_or("");
@@ -272,6 +336,8 @@ fn parent(program: &str, other: Option<&str>) -> u32 {
     unicode(program);
     redirected(program);
     inherited(program);
+    inherited_file(program);
+    without_handles(program);
     ended(program);
     suspended(program);
     refused();

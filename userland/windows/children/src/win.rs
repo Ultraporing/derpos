@@ -10,6 +10,7 @@ pub const INFINITE: u32 = u32::MAX;
 pub const CREATE_SUSPENDED: u32 = 4;
 pub const STD_INPUT: u32 = -10i32 as u32;
 pub const STD_OUTPUT: u32 = -11i32 as u32;
+pub const STD_ERROR: u32 = -12i32 as u32;
 const USE_STD_HANDLES: u32 = 0x100;
 
 #[repr(C)]
@@ -100,7 +101,16 @@ unsafe extern "system" {
     pub fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
     pub fn CloseHandle(handle: Handle) -> i32;
     pub fn GetStdHandle(which: u32) -> Handle;
-    fn ReadFile(file: Handle, buffer: *mut u8, size: u32, done: *mut u32, overlapped: *const c_void) -> i32;
+    pub fn CreateFileA(
+        name: *const u8,
+        access: u32,
+        share: u32,
+        security: *const Security,
+        disposition: u32,
+        flags: u32,
+        template: Handle,
+    ) -> Handle;
+    pub fn ReadFile(file: Handle, buffer: *mut u8, size: u32, done: *mut u32, overlapped: *const c_void) -> i32;
     fn WriteFile(file: Handle, buffer: *const u8, size: u32, done: *mut u32, overlapped: *const c_void) -> i32;
     fn GetCommandLineA() -> *const u8;
     pub fn GetLastError() -> u32;

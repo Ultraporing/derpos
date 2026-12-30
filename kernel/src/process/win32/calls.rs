@@ -85,7 +85,8 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
             if args[5] as u32 & OVERLAPPED != 0 {
                 return Ok(refuse(p, u32::MAX as u64));
             }
-            inherit = args[3] != 0 && p.peek32(args[3].wrapping_add(8)) != 0;
+            // no pointer of the table: still the program's own address
+            inherit = args[3] != 0 && p.peek32(BASE + args[3] + 8) != 0;
             args[3] = 0;
         }
         "CreateDirectoryA" => args[1] = 0,

@@ -97,6 +97,18 @@ impl Process {
         true
     }
 
+    /// Are both process handles of `DuplicateHandle` this program's? Handles are only moved within it: acting on
+    /// this program's table for another process would hand out what that one never had.
+    pub(in crate::process) fn own_handles_only(&mut self, from: u64, to: u64) -> bool {
+        let [from, to] = [from, to].map(|handle| self.process_handle(handle));
+        let own = from == Some(self.id) && to == Some(self.id);
+        if !own {
+            // ERROR_ACCESS_DENIED for another process, ERROR_INVALID_HANDLE for no process
+            self.set_error(if from.is_some() && to.is_some() { 5 } else { 6 });
+        }
+        own
+    }
+
     /// The new handle of `DuplicateHandle` of `source`, or None and an error.
     pub(in crate::process) fn duplicate_handle(&mut self, source: u64, inherit: bool, close: bool) -> Option<u64> {
         let new = match source {
@@ -115,6 +127,10 @@ impl Process {
             }
             _ if (HANDLE_BASE..HANDLE_BASE + 0x1_0000).contains(&source) => {
                 let descriptor = source - HANDLE_BASE;
+                if self.descriptor_of(source).is_none() {
+                    self.set_error(6);
+                    return None;
+                }
                 // the console is not in the file table: its handle stays what it is
                 if descriptor < 3 && self.stdio[descriptor as usize].is_none() {
                     return Some(source);
@@ -150,6 +166,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "DuplicateHandle" => {
             let inherit = p.stack_argument(rsp, 1) & 0xFFFF_FFFF != 0;
             let close = p.stack_argument(rsp, 2) & 1 != 0;
+            if !p.own_handles_only(a[0], a[2]) {
+                return boolean(false);
+            }
             let new = p.duplicate_handle(a[1], inherit, close);
             if let Some(new) = new.filter(|_| a[3] != 0) {
                 p.store_qword(a[3], new);

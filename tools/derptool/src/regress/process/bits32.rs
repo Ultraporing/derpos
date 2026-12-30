@@ -376,6 +376,8 @@ fn children_checks(r: &mut R, o: &Outs) {
         "inherit not marked: 1 []",
         "inherit not asked: 1 []",
         "inherit duplicate: 0 [used]",
+        "inherit file: 0",
+        "no handles: 0 [none",
         "terminate: 258 259 1 9",
         "suspended: 258 1 5",
         "refused: 87 2 6 6",
@@ -391,9 +393,12 @@ fn children_checks(r: &mut R, o: &Outs) {
         all(&o[69]),
     );
     r.check("Windows programs start each other across 32 and 64 bit", all(&o[70]));
-    let refused = |out: &str| out.contains("bad pointers: 0 0 0 0 0 0 0 0") && out.contains("exit code 7");
+    let refused = |out: &str| {
+        let words = ["bad pointers: 0 0 0 0 0 0 0 0", "other process: 0 5 0 5 0 6", "exit code 7"];
+        words.iter().all(|w| out.contains(w))
+    };
     r.check(
-        "Windows programs: CreateProcess and CreatePipe with bad pointers start nothing and end nothing else",
+        "Windows programs: bad pointers to CreateProcess and CreatePipe and handles of other processes are refused",
         refused(&o[71]) && refused(&o[72]) && o[73].contains("alive"),
     );
 }

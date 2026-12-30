@@ -367,7 +367,8 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   ends that program only, at once (no DLL hears of it): with its code, or for a fault as before (exit code 139).
 - Child processes, as for 64-bit programs, and across the two: `CreateProcessA/W` (also suspended), `OpenProcess`,
   waits, `GetExitCodeProcess`, `TerminateProcess`, `CreatePipe`, `PeekNamedPipe`, `DuplicateHandle`,
-  `SetHandleInformation` and standard handles. A child gets only its standard handles and, with `bInheritHandles`, the
+  `SetHandleInformation` and standard handles. `DuplicateHandle` only works within the program (another process: refused). With
+  `STARTF_USESTDHANDLES`, a zero or invalid standard handle leaves the child without one. A child gets only its standard handles and, with `bInheritHandles`, the
   handles marked for it; event, mutex, thread and process handles are never inherited. At most 16 children run at
   once. A child runs on when its parent ends; one still suspended then ends, as only the parent could resume it.
   `STARTUPINFOEX` handle lists are refused with `ERROR_NOT_SUPPORTED`.

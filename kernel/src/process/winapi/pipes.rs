@@ -9,7 +9,7 @@ impl Process {
     /// The descriptor behind a file handle.
     pub(in crate::process) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
         let descriptor = handle.checked_sub(HANDLE_BASE).filter(|&d| d < OPEN_LIMIT as u64 + 3)?;
-        (descriptor < 3 || self.file(descriptor).is_some()).then_some(descriptor)
+        (descriptor < 3 && !self.no_standard(descriptor) || self.file(descriptor).is_some()).then_some(descriptor)
     }
 
     /// Whether a child gets the handle of `descriptor`; the console's three are always passed on.
@@ -75,6 +75,10 @@ impl Process {
             return 3;
         }
         match handle.checked_sub(HANDLE_BASE) {
+            Some(d @ 0..3) if self.no_standard(d) => {
+                self.set_error(6);
+                0
+            }
             Some(d @ 0..3) if self.stdio[d as usize].is_none() => 2,
             _ => 1,
         }

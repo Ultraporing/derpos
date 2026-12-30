@@ -52,7 +52,10 @@ impl Process {
 
     /// (source process, handle, target process, &new, access, inherit, options)
     fn duplicate_handle32(&mut self, args: &[u64; 16]) -> bool {
-        let [_, source, _, target, _, inherit, options, ..] = *args;
+        let [from, source, to, target, _, inherit, options, ..] = *args;
+        if !self.own_handles_only(threads::handle(from), threads::handle(to)) {
+            return false;
+        }
         if target != 0 && !self.accessible(target, 4, true) {
             self.set_error(INVALID);
             return false;

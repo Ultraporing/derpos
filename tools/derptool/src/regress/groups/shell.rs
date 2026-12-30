@@ -118,7 +118,7 @@ pub const STICK: Group = Group {
         "32 bit Windows program: a filter cannot go on behind a noncontinuable exception",
         "32 bit Windows program with children: CreateProcess, pipes, inherited handles, TerminateProcess, the limit",
         "Windows programs start each other across 32 and 64 bit",
-        "Windows programs: CreateProcess and CreatePipe with bad pointers start nothing and end nothing else",
+        "Windows programs: bad pointers to CreateProcess and CreatePipe and handles of other processes are refused",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

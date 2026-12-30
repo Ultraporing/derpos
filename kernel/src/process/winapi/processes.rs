@@ -46,6 +46,16 @@ pub(in crate::process) struct Started {
     pub tid: u32,
 }
 
+/// A child's place among those of the run while it is loaded; given back when the child is in the family or is not
+/// started after all.
+struct Place(Arc<Shared>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.starting.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Where the first thread of a child starts.
 enum First {
     Bits64 { entry: u64, stack: u64 },
@@ -89,17 +99,23 @@ impl Process {
         (self.object_kind(handle) == Some(PROCESS)).then(|| self.word(handle, COUNT).load(Ordering::Acquire))
     }
 
-    /// Frees the memory of the children that are over and says whether another may start.
-    fn room_for_child(&mut self) -> bool {
-        let (over, running) = {
+    /// Frees the memory of the children that are over and takes a place for another, if there is one. The place is
+    /// counted at once: other processes of the program start theirs while this one is being loaded.
+    fn reserve_child(&mut self) -> Option<Place> {
+        let (over, free) = {
             let mut family = self.shared.family.lock();
             let (over, running): (Vec<Child>, Vec<Child>) =
                 core::mem::take(&mut *family).into_iter().partition(|c| c.finished() && c.process.windows);
             *family = running;
-            (over, family.len())
+            let starting = self.shared.starting.load(Ordering::Acquire);
+            let free = family.len() + starting < RUNNING && self.shared.table.lock().len() + starting < STARTED;
+            if free {
+                self.shared.starting.fetch_add(1, Ordering::AcqRel);
+            }
+            (over, free)
         };
         drop(over);
-        running < RUNNING && self.shared.table.lock().len() < STARTED
+        free.then(|| Place(self.shared.clone()))
     }
 
     /// The program's file: `name` as given, or looked for beside this program and then in the current folder.
@@ -153,7 +169,11 @@ impl Process {
             return true;
         };
         for (slot, handle) in std.into_iter().enumerate() {
-            let Some(descriptor) = self.descriptor_of(handle) else { continue };
+            // zero or a handle that is none: the child has none either, not the console
+            let Some(descriptor) = self.descriptor_of(handle) else {
+                child.stdio[slot] = Some(OpenFile::no_handle());
+                continue;
+            };
             if !self.share_writes(descriptor) {
                 return false;
             }
@@ -164,7 +184,7 @@ impl Process {
 
     /// The program is loaded into a new child, by the loader of its kind (PE32 or PE32+): the child and where its
     /// first thread starts. Everything is checked here before anything runs.
-    fn load_child(&mut self, launch: &Launch) -> Result<(Box<Process>, First), u32> {
+    fn load_child(&mut self, launch: &Launch) -> Result<(Box<Process>, First, Place), u32> {
         let mut text = |address: u64| match address {
             0 => Ok(None),
             _ => self.text_of(address, -1, launch.wide).map(Some).ok_or(87u32),
@@ -175,9 +195,7 @@ impl Process {
             return Err(206);
         }
         let arguments = cmdline::split(&line);
-        if !self.room_for_child() {
-            return Err(8);
-        }
+        let place = self.reserve_child().ok_or(8u32)?;
         // the child's environment and current folder are checked before anything is started
         let environment = match launch.environment {
             0 => None,
@@ -238,13 +256,13 @@ impl Process {
             }
             other => other,
         };
-        Ok((child, first))
+        Ok((child, first, place))
     }
 
     /// `CreateProcess` of a program of either kind: loaded, given its handles and started. The error is a Windows
     /// error code. The caller has checked the memory the result goes to.
     pub(in crate::process) fn launch(&mut self, launch: &Launch) -> Result<Started, u32> {
-        let (mut child, mut first) = self.load_child(launch)?;
+        let (mut child, mut first, _place) = self.load_child(launch)?;
         if !self.pass_handles(&mut child, launch) {
             return Err(5);
         }
