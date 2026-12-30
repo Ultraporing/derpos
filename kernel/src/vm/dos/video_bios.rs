@@ -18,11 +18,6 @@ impl<H: Host> Dos<H> {
                 let bx = self.reg(Reg::Bx);
                 self.cga_colours(bx);
             }
-            // font information: 16 scan lines a character, 25 rows
-            0x11 if self.al() == 0x30 => {
-                self.put(Reg::Cx, 16);
-                self.put(Reg::Dx, self.reg(Reg::Dx) & 0xFF00 | 24);
-            }
             // alternate select: BL=10h is the EGA's "how much memory, which monitor"
             0x12 => {
                 if self.reg(Reg::Bx) as u8 == 0x10 {

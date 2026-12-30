@@ -12,7 +12,7 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
   stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
 - On Intel VT-x a program that switches tasks in hardware (a task gate, or a far `JMP` or `CALL` to a TSS) is ended
   with a message; AMD-V carries the switch out.
-- Served: INT 10h (teletype and text, mode query, VGA detection: 1A00h, 12h BL=10h, 11h AL=30h; the graphics modes 4, 5, 6, 13h and the VESA ones, any other ends the program with a message), 11h, 12h, 13h
+- Served: INT 10h (teletype and text, mode query, VGA detection: 1A00h, 12h BL=10h; the graphics modes 4, 5, 6, 13h and the VESA ones, any other ends the program with a message), 11h, 12h, 13h
   (fails), 14h/17h (fail), 15h (a few), 16h (keyboard), 1Ah (ticks), 20h, 21h, 27h, 29h, 2Fh, 33h (no mouse driver).
   INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,
   open/close/read/seek (files are read as a whole, read only), write to the console, IOCTL device info, memory

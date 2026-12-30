@@ -114,7 +114,8 @@ impl<H: Host> Dos<H> {
             }
             0x4F => self.vbe_service(),
             0x02 => self.cursor = ((self.reg(Reg::Dx) >> 8) as u8, self.reg(Reg::Dx) as u8),
-            0x06 | 0x07 => {
+            // text cells only: in a graphics mode B800 holds pixels
+            0x06 | 0x07 if self.vga.mode == 3 => {
                 let (cx, dx) = (self.reg(Reg::Cx), self.reg(Reg::Dx));
                 let (attribute, lines) = ((self.reg(Reg::Bx) >> 8) as u8, self.al() as usize);
                 self.text_scroll(
@@ -157,7 +158,8 @@ impl<H: Host> Dos<H> {
             }
             0x0F => {
                 let mode = self.vga.mode;
-                self.put(Reg::Ax, (columns(mode) as u16) << 8 | mode as u16);
+                let columns = self.guest(0x40, 0x4A, 1).map_or(80, |byte| byte[0]);
+                self.put(Reg::Ax, (columns as u16) << 8 | mode as u16);
                 self.put(Reg::Bx, self.reg(Reg::Bx) & 0x00FF);
             }
             0x13 => {
@@ -285,15 +287,24 @@ impl<H: Host> Dos<H> {
         let per_us = (crate::cpu::tsc_per_second() / 1_000_000).max(1);
         let start = crate::cpu::rdtsc();
         loop {
-            let left = wait.saturating_sub(crate::cpu::rdtsc().saturating_sub(start) / per_us);
-            if left == 0 || self.host.stop() {
+            let now = crate::cpu::rdtsc();
+            // also for a program that waits in many short steps: keys, screen and sound every 10 ms
+            if now.saturating_sub(self.serviced) / per_us >= 10_000 {
+                self.serviced = now;
+                self.pump_keys();
+                self.present();
+                self.audio_pump();
+            }
+            if self.host.stop() {
+                self.exit = Some(0xFF);
+                break;
+            }
+            let left = wait.saturating_sub(now.saturating_sub(start) / per_us);
+            if left == 0 {
                 break;
             }
             // idling sleeps to the next host tick (10 ms): the rest of a wait is spun
             if left > 10_000 {
-                self.pump_keys();
-                self.present();
-                self.audio_pump();
                 self.host.idle();
             } else {
                 core::hint::spin_loop();

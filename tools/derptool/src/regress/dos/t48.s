@@ -59,6 +59,13 @@ start:
   NEXT
 
   # 4: outside the screen nothing happens
+  # a BIOS scroll must not put text cells into the pixels
+  movw $0x0600, %ax
+  movb $0x07, %bh
+  xorw %cx, %cx
+  movw $0x184F, %dx
+  int $0x10
+  EXPECT %es:0x0050, 0x0000
   PIXEL 0x0C, 3, 320, 0
   PIXEL 0x0C, 3, 0, 65535
   EXPECT %es:0x0050, 0x0000

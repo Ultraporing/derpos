@@ -108,6 +108,8 @@ impl<H: Host> Dos<H> {
         let key = self.front_key()?;
         let (head, _) = self.ring();
         self.set_bda_word(HEAD, Self::after(head));
+        // whoever takes the next key (INT 16h, line input) has left the scan code of the one before behind
+        self.pending_scan = None;
         Some(key)
     }
 
@@ -123,8 +125,14 @@ impl<H: Host> Dos<H> {
         let bits = (high as u16) << 8 | low as u16;
         if !lock {
             flags = if key.pressed { flags | bits } else { flags & !bits };
-        } else if key.pressed {
-            flags ^= bits;
+        } else {
+            // 40:18h says that the lock key is down: its auto repeat does not toggle again
+            let down = (low as u16) << 8;
+            if !key.pressed {
+                flags &= !down;
+            } else if flags & down == 0 {
+                flags = (flags ^ low as u16) | down;
+            }
         }
         self.set_bda_word(FLAGS, flags);
         true

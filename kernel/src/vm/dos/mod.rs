@@ -188,6 +188,8 @@ pub struct Dos<H: Host> {
     /// The scan code of a key without a character that INT 21h console input still owes (the BIOS keyboard buffer
     /// itself is in guest memory, keys.rs), and the scan codes the keyboard controller still holds.
     pending_scan: Option<u8>,
+    /// When INT 15h 86h last looked after keys, screen and sound (time stamp counter).
+    serviced: u64,
     scans: VecDeque<u8>,
     keyboard_busy: bool,
     timer: Timer,
@@ -226,6 +228,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         cwd: String::new(),
         cursor: (0, 0),
         pending_scan: None,
+        serviced: 0,
         scans: VecDeque::new(),
         keyboard_busy: false,
         timer: Timer::new(),

@@ -148,6 +148,17 @@ start:
   testb $3, %al
   jnz 2b
   EMPTY
+  NEXT
+
+  # 9: INT 16h takes the next key: the scan code still owed to INT 21h is gone
+  PUSHKEY 0x4800
+  DOS 0x08
+  EXPECT_AL 0
+  PUSHKEY 0x1E61
+  movb $0, %ah
+  int $0x16
+  DOS 0x0B
+  EXPECT_AL 0
 
   movw $0x4C2F, %ax
   int $0x21
