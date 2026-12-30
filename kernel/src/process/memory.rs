@@ -208,11 +208,12 @@ impl Process {
         }
         let level = |table: u64, i: usize| unsafe { *phys::ptr::<u64>(table).add(i) };
         child.low = self.low;
-        // the fixed range lies in the first GiB; its tables exist once something was mapped there
-        let below = |table: u64| (table & PRESENT != 0).then(|| level(table & ADDRESS, 0));
-        if let Some(pd) = below(level(self.root, 0)).and_then(below).filter(|pd| self.low && pd & PRESENT != 0) {
+        // the fixed range lies in the first GiB; its page directory exists once something was mapped there
+        let pml4e = level(self.root, 0);
+        let pdpte = if self.low && pml4e & PRESENT != 0 { level(pml4e & ADDRESS, 0) } else { 0 };
+        if pdpte & PRESENT != 0 {
             for j in (LOW_START >> 21) as usize..(LOW_END >> 21) as usize {
-                let entry = level(pd & ADDRESS, j);
+                let entry = level(pdpte & ADDRESS, j);
                 if entry & PRESENT == 0 {
                     continue;
                 }
