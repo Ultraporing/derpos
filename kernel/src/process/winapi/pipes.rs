@@ -102,6 +102,11 @@ impl Process {
     }
 
     fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
+        // nothing is made for handles that would have nowhere to go
+        if !self.accessible(read, 8, true) || !self.accessible(write, 8, true) {
+            self.set_error(87);
+            return false;
+        }
         let inherit = self.asks_inherit(attributes);
         let Some([r, w]) = self.pipe_handles(inherit) else { return false };
         self.store_qword(read, r);
