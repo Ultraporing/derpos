@@ -3,9 +3,11 @@
 
 use crate::cpu;
 use core::arch::asm;
-use core::arch::x86_64::__cpuid;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
 
 const FEATURE_CONTROL: u32 = 0x3A;
+const ARCH_CAPABILITIES: u32 = 0x10A;
+const FLUSH_CMD: u32 = 0x10B;
 const BASIC: u32 = 0x480;
 const PROCBASED: u32 = 0x482;
 const PROCBASED_2: u32 = 0x48B;
@@ -39,6 +41,8 @@ pub struct Controls {
     pub exit: u32,
     pub entry: u32,
     pub revision: u32,
+    /// The CPU is open to L1TF and can flush its first level data cache: done before every entry.
+    pub flush_l1d: bool,
     /// The INVEPT type to use: all contexts, else one.
     pub invept: u64,
 }
@@ -49,6 +53,21 @@ fn adjust(msr: u32, wanted: u32, later: u32) -> Option<u32> {
     let value = cpu::rdmsr(msr);
     let (required, allowed) = (value as u32, (value >> 32) as u32);
     ((wanted | later) & !allowed == 0).then_some((wanted | required) & allowed)
+}
+
+/// L1TF: a guest can read what lies in the first level cache through page table entries that are not present. Affected
+/// are CPUs that do not say RDCL_NO; the flush command comes with their microcode (CPUID.7.EDX bit 28).
+fn needs_l1d_flush() -> bool {
+    if __cpuid(0).eax < 7 {
+        return false;
+    }
+    let edx = __cpuid_count(7, 0).edx;
+    let immune = edx >> 29 & 1 != 0 && cpu::rdmsr(ARCH_CAPABILITIES) & 1 != 0;
+    edx >> 28 & 1 != 0 && !immune
+}
+
+pub fn flush_l1d() {
+    cpu::wrmsr(FLUSH_CMD, 1);
 }
 
 fn read_controls() -> Option<Controls> {
@@ -74,6 +93,7 @@ fn read_controls() -> Option<Controls> {
         exit: adjust(TRUE_EXIT, EXIT, 0)?,
         entry: adjust(TRUE_ENTRY, ENTRY, ENTRY_LONG_MODE)?,
         revision: basic as u32 & 0x7FFF_FFFF,
+        flush_l1d: needs_l1d_flush(),
         invept: if ept >> 26 & 1 != 0 { 2 } else { 1 },
     })
 }

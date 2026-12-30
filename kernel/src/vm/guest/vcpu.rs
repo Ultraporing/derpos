@@ -158,7 +158,8 @@ impl Vcpu {
             State::Running => {}
             State::Halted => {
                 let open = self.control.interrupt_flag();
-                if !(self.nmi && !self.nmi_blocked || open && self.has_interrupt()) {
+                let nmi = self.nmi && !self.nmi_blocked && !self.control.in_nmi();
+                if !(nmi || open && self.has_interrupt()) {
                     self.note_quiet(!open);
                     return false;
                 }
@@ -294,6 +295,9 @@ impl Vcpu {
             Reason::Shutdown => return Err("the guest reset the processor".into()),
             Reason::Xsetbv => self.xsetbv(),
             Reason::MemoryFault { address, error, fetch, walk } => self.memory_fault(address, error, fetch || walk)?,
+            Reason::TaskSwitch => return Err("the guest switched tasks in hardware, which is not carried out".into()),
+            // `run_raw` does not come back from it
+            Reason::MachineCheck => {}
             Reason::Other(code) => return Err(format!("unsupported exit {code:#x} at {:#x}", self.control.rip_full())),
         }
         Ok(())

@@ -143,6 +143,9 @@ impl Hardware for Vmx {
             caps::invept(self.controls.invept, self.eptp);
             self.store_controls();
             self.guest.store();
+            if self.controls.flush_l1d {
+                caps::flush_l1d();
+            }
             let reason = if entry::launch(&mut self.guest, registers) {
                 self.event = None;
                 self.guest.load();
@@ -329,6 +332,10 @@ impl Hardware for Vmx {
     }
 
     // VT-x has no exit for IRET: the window opens after it at the latest
+    fn sees_iret(&self) -> bool {
+        false
+    }
+
     fn watch_iret(&mut self, on: bool) {
         self.iret = on;
     }
@@ -352,6 +359,10 @@ impl Hardware for Vmx {
 
     fn set_task_class(&mut self, class: u8) {
         self.tpr = class & 0xF;
+    }
+
+    fn in_nmi(&self) -> bool {
+        self.guest.interruptibility & BY_NMI != 0
     }
 
     fn takes_nmi(&self) -> bool {

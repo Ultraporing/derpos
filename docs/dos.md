@@ -7,7 +7,7 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
 
 ## How it works
 
-- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`, on Intel `vmcall`).
+- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`, on Intel `vmcall`). A DPMI program that switches tasks in hardware is ended on Intel.
   A software interrupt leaves the guest with VMMCALL, the host serves it from the guest's registers and returns; the
   stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
 - Served: INT 10h (teletype and text, mode query; graphics modes other than 13h and the VESA ones end the program with a message), 11h, 12h, 13h

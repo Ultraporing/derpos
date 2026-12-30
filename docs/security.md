@@ -493,6 +493,14 @@ over: addresses are checked against the guest's RAM, lengths are bounded, unknow
 read-only stays untouched, one mounted with `-w` can be changed by the program (that is what the user asked for), and
 `derpos.users` and `derpos.conf` are closed to it. `logout` clears the screen, the scrollback and the command history. The stub area the guest can overwrite only changes what its own interrupts do.
 
+## Guests on Intel processors
+
+L1TF lets a guest read what lies in the first level data cache. On CPUs that do not report RDCL_NO, DerpOS flushes it
+before every VM entry (IA32_FLUSH_CMD, needs the microcode that offers it; without it there is no defence). A flush does
+not help against a sibling hyper-thread, which shares that cache while the guest runs: with Hyper-Threading on, a hostile
+guest may read data of whatever runs on the sibling. DerpOS does not stop siblings; turn Hyper-Threading off in the
+firmware where that matters.
+
 ## Linux guest
 
 `guest` (`docs/guest.md`) runs a kernel that is assumed to be hostile. Nested paging (EPT) maps only the guest's own zeroed

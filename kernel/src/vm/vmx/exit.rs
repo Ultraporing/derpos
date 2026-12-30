@@ -16,6 +16,9 @@ impl Vmx {
         let qualification = read(EXIT_QUALIFICATION);
         self.length = read(EXIT_LENGTH);
         // the entry itself failed: the guest's state is not one the CPU runs
+        if reason & 0xFFFF == 41 {
+            return Reason::MachineCheck; // during the entry
+        }
         if reason >> 31 != 0 {
             crate::println!("[VT-x: the guest's state is invalid, exit reason {}]", reason & 0xFFFF);
             return Reason::Other(reason.into());
@@ -36,6 +39,7 @@ impl Vmx {
                 self.nmi_window = false;
                 Reason::NmiWindow
             }
+            9 => Reason::TaskSwitch,
             10 => Reason::Cpuid,
             12 => Reason::Halt,
             13 => Reason::CacheDrop,
@@ -84,6 +88,9 @@ impl Vmx {
     fn exception(&mut self, qualification: u64) -> Reason {
         let info = read(EXIT_EVENT) as u32;
         let (kind, vector) = (info >> 8 & 7, info & 0xFF);
+        if vector == 18 && kind != 2 {
+            return Reason::MachineCheck;
+        }
         if kind == 2 {
             // NMIs are blocked until the next IRET; the host's handler does that one
             // SAFETY: the host's own NMI gate

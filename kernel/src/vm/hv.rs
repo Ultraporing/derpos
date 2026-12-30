@@ -55,6 +55,10 @@ pub enum Reason {
     /// Triple fault.
     Shutdown,
     /// Anything else, by the vendor's exit code.
+    /// A hardware task switch, which the processor leaves to the host (VT-x).
+    TaskSwitch,
+    /// #MC while the guest ran: the host's hardware failed (`run_raw` stops the host).
+    MachineCheck,
     Other(u64),
 }
 
@@ -127,6 +131,8 @@ pub trait Hardware: Send {
     /// Goes behind the instruction that stopped the guest, `length` bytes unless the processor knows better.
     fn advance(&mut self, length: u64);
 
+    /// Is `watch_iret` exact? Else the guest is left as soon as it takes interrupts, which may be inside a handler.
+    fn sees_iret(&self) -> bool;
     /// Leave the guest around its next IRET (to deliver the next waiting timer interrupt at once).
     fn watch_iret(&mut self, on: bool);
     /// Leave the guest as soon as it can take an interrupt.
@@ -138,6 +144,8 @@ pub trait Hardware: Send {
     fn task_class(&self) -> u8;
     fn set_task_class(&mut self, class: u8);
 
+    /// Is the guest inside an NMI handler, as far as the processor keeps track?
+    fn in_nmi(&self) -> bool;
     /// May an NMI be put into the guest now?
     fn takes_nmi(&self) -> bool;
     /// An NMI waits and the guest does not take it: tell when it does.
@@ -233,6 +241,9 @@ impl Control {
         debug_swap(&mut self.guest_dr);
         set_xcr0(self.guest_xcr0);
         let reason = self.hardware.enter(registers);
+        if matches!(reason, Reason::MachineCheck) {
+            panic!("machine check while a guest ran");
+        }
         set_xcr0(cpu::xsave_mask());
         vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
         debug_swap(&mut self.guest_dr);

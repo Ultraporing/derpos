@@ -145,6 +145,7 @@ impl Svm {
                 Reason::HostInterrupt
             }
             0x18 => Reason::Cr8Write,
+            0x52 => Reason::MachineCheck,
             0x60..=0x62 => Reason::HostInterrupt, // INTR, NMI, SMI
             0x64 => Reason::Window,
             0x72 => Reason::Cpuid,
@@ -358,6 +359,10 @@ impl Hardware for Svm {
         self.end_shadow();
     }
 
+    fn sees_iret(&self) -> bool {
+        true
+    }
+
     fn watch_iret(&mut self, on: bool) {
         let bits: u32 = self.vmcb.read(INTERCEPTS_1);
         self.vmcb.write(INTERCEPTS_1, if on { bits | 1 << 20 } else { bits & !(1 << 20) });
@@ -388,6 +393,11 @@ impl Hardware for Svm {
 
     fn set_task_class(&mut self, class: u8) {
         self.vmcb.write(VIRTUAL_INTERRUPTS, class & 0xF);
+    }
+
+    // the host keeps track itself (`Vcpu::nmi_blocked`)
+    fn in_nmi(&self) -> bool {
+        false
     }
 
     fn takes_nmi(&self) -> bool {

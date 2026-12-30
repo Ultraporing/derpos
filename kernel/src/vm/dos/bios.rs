@@ -8,8 +8,8 @@ use crate::vm::Reg;
 const SERVED: [u8; 18] =
     [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x1A, 0x1C, 0x20, 0x21, 0x23, 0x24, 0x27, 0x29, 0x2F, 0x33];
 const IRET_AT: u16 = 0x800;
-/// INT 8 until a program hooks it: calls INT 1Ch (the user timer tick), then returns.
-const TIMER_AT: u16 = 0x808;
+/// INT 8 until a program hooks it: calls INT 1Ch (the user timer tick), ends the interrupt, then returns.
+const TIMER_AT: u16 = 0x820;
 const TICKS: usize = 0x46C;
 
 impl<H: Host> Dos<H> {
@@ -26,7 +26,9 @@ impl<H: Host> Dos<H> {
         let entry = base + super::xms::ENTRY as usize;
         ram[entry..entry + 5].copy_from_slice(&[0xEB, 0x03, 0x90, 0x90, 0x90]);
         ram[entry + 5..entry + 9].copy_from_slice(&far);
-        ram[base + TIMER_AT as usize..base + TIMER_AT as usize + 3].copy_from_slice(&[0xCD, 0x1C, 0xCF]);
+        // int 1Ch; push ax; mov al,60h; out 20h,al; pop ax; iret
+        let tick = [0xCD, 0x1C, 0x50, 0xB0, 0x60, 0xE6, 0x20, 0x58, 0xCF];
+        ram[base + TIMER_AT as usize..base + TIMER_AT as usize + tick.len()].copy_from_slice(&tick);
         for vector in 0..256usize {
             let offset = match vector {
                 8 => TIMER_AT,

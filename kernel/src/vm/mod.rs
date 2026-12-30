@@ -35,6 +35,8 @@ pub enum Exit {
         cs: u16,
         ip: u16,
     },
+    /// A hardware task switch (VT-x leaves it to the host, which does not carry it out).
+    TaskSwitch,
     /// The guest is about to execute an IRET and the host asked to see that (see `watch_iret`).
     Iret,
     /// An interrupt for the host arrived (already handled): just run again.
@@ -197,6 +199,9 @@ impl Machine {
             Reason::Xsetbv => Exit::Other(0x8D),
             Reason::Undefined | Reason::Cr8Write => Exit::Other(0x80),
             Reason::CacheDrop => Exit::Other(0x76),
+            Reason::TaskSwitch => Exit::TaskSwitch,
+            // `run_raw` does not come back from it
+            Reason::MachineCheck => Exit::Interrupted,
             Reason::Other(code) => Exit::Other(code),
             Reason::Cpuid | Reason::Msr { .. } | Reason::CacheFlush | Reason::Handled => Exit::Interrupted,
         }
@@ -210,6 +215,10 @@ impl Machine {
 
     pub fn inject_forced(&mut self, vector: u8) -> bool {
         self.control.inject_forced(vector)
+    }
+
+    pub fn sees_iret(&self) -> bool {
+        self.control.sees_iret()
     }
 
     pub fn watch_iret(&mut self, on: bool) {

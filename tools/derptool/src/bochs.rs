@@ -21,7 +21,8 @@ const OVMF: &str = "RELEASEX64_OVMF.fd";
 
 /// The Bochs folder, if this machine has one.
 pub fn dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("BOCHS_DIR")?);
+    // Bochs runs in the work folder: a relative BOCHS_DIR means the caller's
+    let dir = std::path::absolute(std::env::var_os("BOCHS_DIR")?).ok()?;
     (exe(&dir).is_file() && dir.join(OVMF).is_file()).then_some(dir)
 }
 

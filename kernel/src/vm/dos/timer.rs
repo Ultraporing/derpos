@@ -110,11 +110,25 @@ impl<H: Host> Dos<H> {
     /// End of interrupt: the keyboard may deliver the next scan code, the lines are free again.
     pub(super) fn pic_eoi(&mut self) {
         self.keyboard_busy = false;
-        self.timer.in_service = false;
+        self.end_of_tick();
         self.sb_eoi();
     }
 
+    /// The end of interrupt of the timer line alone.
+    fn end_of_tick(&mut self) {
+        self.timer.in_service = false;
+        // `next_tick` stopped watching while the tick was in service
+        if self.timer.watching && !self.machine.sees_iret() {
+            self.machine.watch_iret(true);
+        }
+    }
+
     pub(super) fn next_tick(&mut self) {
+        // without an IRET exit this may be the inside of the handler: a real controller holds the next tick back
+        if self.timer.in_service && !self.machine.sees_iret() {
+            self.machine.watch_iret(false);
+            return;
+        }
         // a protected mode handler of real mode code's ticks is not entered here, but as soon as interrupts are on
         let elsewhere = !self.machine.protected() && self.pm_irq_handler(0).is_some();
         if !elsewhere && self.timer.due() > 0 && self.machine.inject_forced(self.timer.base) {
@@ -209,6 +223,8 @@ impl<H: Host> Dos<H> {
             0xA0 if value & 0x10 != 0 => self.timer.slave_icw = 1 + (value & 2 == 0) as u8 + (value & 1),
             // OCW3 (read-register command): the in-service register is the only one modelled
             0x20 if value & 0x18 == 0x08 => {}
+            // specific end of interrupt for the timer line, as the BIOS stub of INT 8 sends it
+            0x20 if value == 0x60 => self.end_of_tick(),
             0x20 => {
                 // end of interrupt: the keyboard may deliver the next scan code
                 self.pic_eoi();

@@ -143,6 +143,9 @@ incoming connections and IPv6 for the network, AMD-Vi and VT-d with device passt
 
 ## Intel VT-x
 
+Hardware task switches (32 bit task gates, `TR` loads by `JMP`/`CALL`) always leave a VT-x guest and are not carried
+out: the guest is ended with a message. AMD-V carries them out itself.
+
 QEMU's TCG does not emulate VMX, so VT-x is tested in [Bochs](https://github.com/bochs-emu/Bochs), which does: set
 `BOCHS_DIR` to the folder of a Bochs that has `bochs` and `RELEASEX64_OVMF.fd` (the Windows release does) and run
 `derptool regress --only vtx`; without it the group is skipped. `derptool bochs --work <dir> [--disk image] command...`
