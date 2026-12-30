@@ -1,7 +1,7 @@
 //! The stubs of a 32 bit program: the code its imports of DerpOS's functions point to.
 
 use super::dlls::is_kernel;
-use super::table::FUNCTIONS;
+use super::table;
 use super::*;
 use alloc::collections::BTreeMap;
 
@@ -52,18 +52,15 @@ impl Stubs {
     pub(super) fn new() -> Stubs {
         // room for what the entry point returns to (`start::code`)
         let mut bytes = alloc::vec![0xCC; STUB];
-        for (number, function) in FUNCTIONS.iter().enumerate() {
+        for (number, function) in table::functions().enumerate() {
             bytes.extend_from_slice(&code(number as u32, function.arguments));
         }
         Stubs { code: bytes, names: Vec::new(), by_name: BTreeMap::new(), bytes: 0 }
     }
 
-    /// The stub of a function of KERNEL32, if it is provided.
+    /// The stub of a function of KERNEL32, USER32 or GDI32, if it is provided.
     pub(super) fn function(stem: &str, name: &str) -> Option<u32> {
-        if !is_kernel(stem) {
-            return None;
-        }
-        let number = FUNCTIONS.iter().position(|f| f.name == name)?;
+        let number = table::find(if is_kernel(stem) { "kernel32" } else { stem }, name)?;
         Some(STUBS as u32 + ((number + 1) * STUB) as u32)
     }
 

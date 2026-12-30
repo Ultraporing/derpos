@@ -77,6 +77,10 @@ impl Process {
     /// A window procedure of thread `owner`'s window is about to run here, as `done` starts it. Windows would run it
     /// on that thread: what it asks of "its" thread belongs there.
     pub(super) fn note_sent(&mut self, done: &Done, owner: u32) {
+        if let Some(w) = self.win32.as_mut() {
+            w.mark_sent(owner);
+            return;
+        }
         let &Done::Enter(_, at, _) = done else { return };
         let tid = task::current_tid();
         let inside = self.winx.thread_messages.0.lock().get(&tid).is_some_and(|t| !t.sent.is_empty());
@@ -103,7 +107,9 @@ impl Process {
     /// of the window.
     pub(super) fn post_quit(&mut self, rsp: u64, code: u32) {
         let tid = task::current_tid();
-        let target = {
+        let target = if let Some(w) = self.win32.as_ref() {
+            w.sent_to().unwrap_or(tid)
+        } else {
             let threads = self.winx.thread_messages.0.lock();
             let sent = threads.get(&tid).and_then(|t| t.sent.iter().rev().find(|call| rsp < call.0));
             sent.map_or(tid, |call| call.1)

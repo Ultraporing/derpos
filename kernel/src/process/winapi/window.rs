@@ -1,5 +1,6 @@
 //! Windows, messages and timers.
 
+use super::layouts::{CreateStruct, Message};
 use super::*;
 use crate::gui::native_place as place;
 
@@ -22,8 +23,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     match name {
         // ---- user32 and gdi32: windows of programs on the desktop
         "RegisterClassExW" | "RegisterClassW" | "RegisterClassExA" => {
-            let (wndproc, background, class) =
-                (p.peek64(a[0].wrapping_add(8)), p.peek64(a[0].wrapping_add(48)), p.peek64(a[0].wrapping_add(64)));
+            let layouts::ClassFields { wndproc, background, name: class } =
+                p.class_fields(a[0], name != "RegisterClassW");
             let class_name = if name == "RegisterClassExA" { p.path(class) } else { p.wide(class, 256) };
             let Some(class_name) = class_name else { return Done::Return(0) };
             let color = match background {
@@ -103,18 +104,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (w.place.x, w.place.y) = (near(x) + border, near(y) + top + bar);
                 }
             });
-            // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
-            let create = p.heap_alloc(80);
-            if create != 0 {
-                let mut data = [0u8; 80];
-                data[0..8].copy_from_slice(&parameter.to_le_bytes());
-                data[32..36].copy_from_slice(&height.to_le_bytes());
-                data[36..40].copy_from_slice(&width.to_le_bytes());
-                data[48..52].copy_from_slice(&(a[3] as u32).to_le_bytes());
-                data[56..64].copy_from_slice(&a[2].to_le_bytes());
-                data[64..72].copy_from_slice(&a[1].to_le_bytes());
-                let _ = p.copy_out(create, &data);
-            }
+            let (name, class, style) = (a[2], a[1], a[3] as u32);
+            let create = p.put_create(CreateStruct { parameter, height, width, style, name, class });
             // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
             let mut messages = alloc::vec![(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])];
             if a[3] & WS_VISIBLE != 0 {
@@ -187,32 +178,25 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 if (0x100..=0x109).contains(&message) {
                     p.winx.key_mods = mods;
                 }
-                if !p.accessible(a[0], 48, true) {
+                let time = (cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32;
+                if !p.put_message(a[0], &Message { hwnd, message, wparam, lparam }, time) {
                     return Done::Return(u64::MAX);
                 }
-                let mut data = [0u8; 48];
-                data[0..8].copy_from_slice(&hwnd.to_le_bytes());
-                data[8..12].copy_from_slice(&message.to_le_bytes());
-                data[16..24].copy_from_slice(&wparam.to_le_bytes());
-                data[24..32].copy_from_slice(&lparam.to_le_bytes());
-                data[32..36].copy_from_slice(&((cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32).to_le_bytes());
-                usercopy::write_slice(a[0], &data[..48]);
                 return Done::Return(if name == "PeekMessageW" { 1 } else { (message != 0x12) as u64 });
             }
         }
         "TranslateMessage" => none,
         "DispatchMessageW" => {
-            let (hwnd, message, wparam, lparam) = (
-                p.peek64(a[0]),
-                p.peek32(a[0].wrapping_add(8)),
-                p.peek64(a[0].wrapping_add(16)),
-                p.peek64(a[0].wrapping_add(24)),
-            );
+            let Message { hwnd, message, wparam, lparam } = p.read_message(a[0]);
             let Some(id) = window_of(p, hwnd) else { return none };
             let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
             // a timer with a function calls that: function(window, WM_TIMER, id, time)
             if message == 0x113 && lparam != 0 {
-                return p.call_chain(rsp, &[(lparam, [hwnd, 0x113, wparam, cpu::ticks()])], None);
+                return p.call_chain(
+                    rsp,
+                    &[(lparam, [hwnd, 0x113, wparam, cpu::ticks() * 1000 / cpu::TIMER_HZ])],
+                    None,
+                );
             }
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
         }
@@ -353,6 +337,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 });
                 return Done::Return(before.filter(|&o| o != 0).map_or(0, |o| WND_BASE + o as u64));
             }
+            // a 32 bit program's longs lie at every 4 bytes, two of them in each slot
+            let narrow = p.win32.is_some();
             Done::Return(
                 crate::gui::native::with(id, |w| match (index, set) {
                     (-21, false) => w.userdata,
@@ -362,6 +348,14 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (-16, false) => w.place.style.into(),
                     (-16, true) => core::mem::replace(&mut w.place.style, value as u32).into(),
                     // the extra bytes of a dialog (DWLP_*) and what derpbase.dll keeps about one
+                    (0..=36, _) if narrow && index % 4 == 0 => {
+                        let (slot, shift) = (&mut w.dialog[index as usize / 8], (index as u32 % 8) * 8);
+                        let before = *slot >> shift & u32::MAX as u64;
+                        if set {
+                            *slot = *slot & !((u32::MAX as u64) << shift) | (value & u32::MAX as u64) << shift;
+                        }
+                        before
+                    }
                     (0..=32, _) if index % 8 == 0 => {
                         let slot = &mut w.dialog[index as usize / 8];
                         if set { core::mem::replace(slot, value) } else { *slot }

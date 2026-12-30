@@ -2,7 +2,8 @@
 //! program (`elf32.rs`). Every import is a stub of 16 bytes that puts its number into EAX, raises `int 0x80` and
 //! returns as the function's calling convention wants. The call reads the arguments from the program's stack, turns
 //! its addresses into the kernel's and hands them to the Windows layer of 64 bit programs (`winapi`), with a stack
-//! frame made up for the arguments past the fourth. Only the functions of `table.rs` are there. DLL files of the
+//! frame made up for the arguments past the fourth. Only the functions of `table.rs` and `table_gui.rs` are there; window
+//! procedures are called by the stubs from lists the kernel keeps (`notify.rs`). DLL files of the
 //! program and the C runtimes are loaded with it or by `LoadLibrary` (`dlls.rs`, `load.rs`).
 
 mod calls;
@@ -15,6 +16,7 @@ mod notify;
 mod start;
 mod stubs;
 mod table;
+mod table_gui;
 mod threads;
 
 pub(super) use image::is_pe32;
@@ -163,8 +165,14 @@ impl Process {
 }
 
 /// Functions that may wait: they run without the process's lock, or no other thread could end the wait.
-const FREE: &[&str] =
-    &["Sleep", "SwitchToThread", "EnterCriticalSection", "WaitForSingleObject", "WaitForMultipleObjects"];
+const FREE: &[&str] = &[
+    "Sleep",
+    "SwitchToThread",
+    "EnterCriticalSection",
+    "WaitForSingleObject",
+    "WaitForMultipleObjects",
+    "GetMessageW",
+];
 
 impl Process {
     /// The stub code asks for a list of calls (`notify.rs`).
@@ -189,7 +197,7 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
     let esp = frame.rsp as u32 as u64;
     cpu::sti();
     let waits = matches!(number, stubs::THREAD_GATE | stubs::LOADER_LOCK | stubs::EXIT_CLAIM)
-        || table::FUNCTIONS.get(number as usize).is_some_and(|f| FREE.contains(&f.name));
+        || table::get(number).is_some_and(|f| FREE.contains(&f.name));
     if !waits {
         own.lock();
     }
