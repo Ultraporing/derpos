@@ -4,7 +4,7 @@
 
 use super::image::{Image, Tls};
 use super::stubs::*;
-use super::table::FUNCTIONS;
+use super::table;
 use super::*;
 
 /// The first thread's array of the modules' thread local storage, its blocks behind it, in the pages below the stubs.
@@ -52,16 +52,16 @@ impl Code<'_> {
     /// The function that makes the calls of the list the kernel was just told to make, and returns its result in EAX.
     fn drive(&mut self) -> u32 {
         let drive = self.here();
-        self.put(&[0x53, 0x83, 0xEC, 0x10, 0x89, 0xE3]); // push ebx; sub esp, 16; mov ebx, esp
+        self.put(&[0x53, 0x83, 0xEC, 0x14, 0x89, 0xE3]); // push ebx; sub esp, 20; mov ebx, esp
         let top = self.here();
         self.system(NEXT_CALL);
         self.put(&[0x85, 0xC0]); // test eax, eax
         let done = self.forward(&[0x0F, 0x84]);
-        // the kernel wrote the function and its three arguments: pop eax; call eax; mov esp, ebx; mov [esp], eax
+        // the kernel wrote the function and its four arguments: pop eax; call eax; mov esp, ebx; mov [esp], eax
         self.put(&[0x58, 0xFF, 0xD0, 0x89, 0xDC, 0x89, 0x04, 0x24]);
         self.jump(top);
         self.land(done);
-        self.put(&[0x8B, 0x44, 0x24, 0x04, 0x83, 0xC4, 0x10, 0x5B, 0xC3]); // eax = [esp+4]; add esp, 16; pop ebx; ret
+        self.put(&[0x8B, 0x44, 0x24, 0x04, 0x83, 0xC4, 0x14, 0x5B, 0xC3]); // eax = [esp+4]; add esp, 20; pop ebx; ret
         drive
     }
 
@@ -88,7 +88,7 @@ impl Code<'_> {
 
     /// A stub that jumps to `target` instead of calling the kernel.
     fn patch(&mut self, name: &str, prefix: &[u8], target: u32) {
-        let Some(number) = FUNCTIONS.iter().position(|f| f.name == name) else { return };
+        let Some(number) = table::number(name) else { return };
         let at = (number + 1) * STUB;
         let next = STUBS as u32 + (at + prefix.len() + 5) as u32;
         let jump = target.wrapping_sub(next).to_le_bytes();
@@ -151,14 +151,22 @@ pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
 
     // the stack is as the caller left it when the kernel reads the arguments
     for &(name, arguments) in LOADING {
-        let Some(number) = FUNCTIONS.iter().position(|f| f.name == name) else { continue };
+        let Some(number) = table::number(name) else { continue };
         let at = c.here();
         c.listed(number as u32, drive);
         c.put(&[0xC2, arguments * 4, 0]); // ret n
         c.patch(name, &[], at);
     }
+    // the functions that call window procedures: the kernel lists the calls, no lock is held while they run
+    for (number, function) in table::functions().enumerate().filter(|f| f.1.calls_back) {
+        let at = c.here();
+        c.system(number as u32);
+        c.call_at(drive);
+        c.put(&[0xC2, function.arguments * 4, 0]); // ret n
+        c.patch(function.name, &[], at);
+    }
     // GetProcAddress takes the loader lock only if the kernel says (-1) that a forwarder has to be followed
-    if let Some(number) = FUNCTIONS.iter().position(|f| f.name == "GetProcAddress") {
+    if let Some(number) = table::number("GetProcAddress") {
         let at = c.here();
         c.system(number as u32);
         c.put(&[0x83, 0xF8, 0xFF]); // cmp eax, -1
@@ -169,7 +177,7 @@ pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
         c.patch("GetProcAddress", &[], at);
     }
     // (module, code): the DLL goes, then the thread ends as with ExitThread(code)
-    if let Some(number) = FUNCTIONS.iter().position(|f| f.name == "FreeLibraryAndExitThread") {
+    if let Some(number) = table::number("FreeLibraryAndExitThread") {
         let at = c.here();
         c.listed(number as u32, drive);
         c.put(&[0x8B, 0x44, 0x24, 0x08, 0x50, 0x6A, 0x00]); // mov eax, [esp+8]; push eax; push 0

@@ -14,8 +14,11 @@ pub(super) const THREAD_DETACH: u8 = 3;
 /// STATUS_DLL_INIT_FAILED, ERROR_DLL_INIT_FAILED
 const INIT_FAILED: u32 = 0xC000_0142;
 const FAILED: u32 = 1114;
-/// The most lists a thread has at once: each needs a call of the program, so only forged ones come near it.
+/// The most lists a thread has at once: each is a call of the program that is not over yet, so only window procedures
+/// that send themselves messages without end (and forged calls) come near it. One more ends the program.
 const NESTED: usize = 256;
+/// STATUS_STACK_OVERFLOW
+const TOO_DEEP: u32 = 0xC000_00FD;
 
 struct Call {
     function: u32,
@@ -41,6 +44,14 @@ pub(super) struct Op {
     checked: bool,
     /// What goes when the calls are done.
     dead: Vec<u32>,
+    /// Window and timer procedures to call: the function and its four arguments.
+    procedures: VecDeque<[u32; 5]>,
+    /// The function returns what the last call returned.
+    last_is_result: bool,
+    /// The thread of the window if the procedures run for a sent message, else 0.
+    sent_to: u32,
+    /// The list that was one too many: asking for its calls ends the program.
+    too_deep: bool,
 }
 
 impl Win32 {
@@ -96,11 +107,14 @@ impl Win32 {
                 self.ops.len() - 1
             }
         };
-        let room = self.ops[at].1.len() < NESTED;
-        if room {
+        let depth = self.ops[at].1.len();
+        if depth < NESTED {
             self.ops[at].1.push(op);
+        } else if depth == NESTED {
+            // the caller's code goes through a list in any case: it must not find an outer one
+            self.ops[at].1.push(Op { too_deep: true, ..Op::default() });
         }
-        room
+        depth < NESTED
     }
 
     /// The list of the start of the program: its DLLs, then its own TLS callbacks.
@@ -141,6 +155,36 @@ impl Win32 {
     /// A list without calls: the function returns `result` and sets `error`.
     pub(super) fn begin_answer(&mut self, result: u32, error: u32) -> bool {
         self.push(Op { result, error, ..Op::default() })
+    }
+
+    /// The window procedures a function of user32 is to call (`winapi`: `call_chain`); it returns `result`, or what
+    /// the last of them did.
+    pub(in crate::process) fn queue_procedures(&mut self, calls: &[(u64, [u64; 4])], result: Option<u64>) {
+        let procedures =
+            calls.iter().map(|&(f, [a, b, c, d])| [f as u32, a as u32, b as u32, c as u32, d as u32]).collect();
+        let last_is_result = result.is_none();
+        self.push(Op { procedures, result: result.unwrap_or(0) as u32, last_is_result, ..Op::default() });
+    }
+
+    /// The lists the calling thread is in.
+    pub(super) fn depth(&self) -> usize {
+        let tid = task::current_tid();
+        self.ops.iter().find(|o| o.0 == tid).map_or(0, |o| o.1.len())
+    }
+
+    /// The procedures listed last run for a message sent to a window of thread `owner`.
+    pub(in crate::process) fn mark_sent(&mut self, owner: u32) {
+        let tid = task::current_tid();
+        if let Some(op) = self.ops.iter_mut().find(|o| o.0 == tid).and_then(|o| o.1.last_mut()) {
+            op.sent_to = owner;
+        }
+    }
+
+    /// The thread of the window whose sent message the calling thread is inside of.
+    pub(in crate::process) fn sent_to(&self) -> Option<u32> {
+        let tid = task::current_tid();
+        let (_, lists) = self.ops.iter().find(|o| o.0 == tid)?;
+        lists.iter().rev().map(|op| op.sent_to).find(|&owner| owner != 0)
     }
 
     /// The detach calls of what nothing holds any more; those DLLs are gone for every search.
@@ -200,13 +244,17 @@ impl Win32 {
         (op.result, op.error) = (0, FAILED);
     }
 
-    /// The next call of the calling thread's list, as `[function, module, reason, reserved]`; else the list's end.
+    /// The next call of the calling thread's list, as the function and four arguments (`DllMain`: module, reason,
+    /// reserved and one it does not have); else the list's end.
     /// `last` is what the call before returned.
-    fn next(&mut self, last: u32) -> Result<Result<[u32; 4], Op>, i32> {
+    fn next(&mut self, last: u32) -> Result<Result<[u32; 5], Op>, i32> {
         let tid = task::current_tid();
         let done = Op { result: 0, ..Op::default() };
         let Some(at) = self.ops.iter().position(|o| o.0 == tid) else { return Ok(Err(done)) };
         let Some(mut op) = self.ops[at].1.pop() else { return Ok(Err(done)) };
+        if op.too_deep {
+            return Err(TOO_DEEP as i32);
+        }
         if core::mem::take(&mut op.checked) && last == 0 {
             if op.start {
                 return Err(INIT_FAILED as i32);
@@ -224,9 +272,16 @@ impl Win32 {
                 m.started |= call.reason == PROCESS_ATTACH;
             }
             op.checked = call.checked;
-            let words = [call.function, call.module, call.reason as u32, call.reserved as u32];
+            let words = [call.function, call.module, call.reason as u32, call.reserved as u32, 0];
             self.ops[at].1.push(op);
             return Ok(Ok(words));
+        }
+        if let Some(words) = op.procedures.pop_front() {
+            self.ops[at].1.push(op);
+            return Ok(Ok(words));
+        }
+        if op.last_is_result {
+            op.result = last;
         }
         Ok(Err(op))
     }
@@ -242,12 +297,18 @@ impl Process {
     /// behind it (0). Err ends the program.
     pub(super) fn next_call(&mut self, esp: u64) -> Result<u64, i32> {
         const GONE: i32 = 255;
-        if !self.accessible(BASE + esp, 16, true) {
+        if !self.accessible(BASE + esp, 20, true) {
             return Err(GONE);
         }
         let last = self.peek32(BASE + esp);
         let Some(w) = self.win32.as_mut() else { return Err(GONE) };
-        match w.next(last)? {
+        let next = w.next(last).inspect_err(|&code| {
+            if code == TOO_DEEP as i32 {
+                let text = "\nthe Windows program nests its calls too deeply\n";
+                console::print_for(self.output_terminal, text);
+            }
+        })?;
+        match next {
             Ok(words) => {
                 for (i, word) in words.iter().enumerate() {
                     self.store_dword(BASE + esp + i as u64 * 4, *word);

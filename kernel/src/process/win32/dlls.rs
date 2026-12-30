@@ -94,7 +94,7 @@ pub(super) fn file_name(name: &str, stem: &str) -> String {
     }
 }
 
-/// The modules whose functions DerpOS's stubs are.
+/// The names that stand for KERNEL32 (USER32 and GDI32, whose functions have stubs too, are only known by their names).
 pub(super) fn is_kernel(stem: &str) -> bool {
     matches!(stem, "kernel32" | "kernelbase") || stem.starts_with("api-ms-win-core-")
 }
