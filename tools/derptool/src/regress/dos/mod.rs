@@ -28,6 +28,9 @@ pub fn g_dos(r: &mut R) {
     let (t28, t29) = (r.work.join("t28.com"), r.work.join("t29.com"));
     let _ = fs::write(&t28, T28);
     let _ = fs::write(&t29, T29);
+    let (t47, t48) = (r.work.join("t47.com"), r.work.join("t48.com"));
+    let _ = fs::write(&t47, T47);
+    let _ = fs::write(&t48, T48);
     let hlt = r.work.join("HLT.COM");
     let _ = fs::write(&hlt, HLT);
     let (t1, t2, hello) = (r.work.join("t1.com"), r.work.join("t2.com"), r.work.join("hello.txt"));
@@ -105,6 +108,8 @@ pub fn g_dos(r: &mut R) {
             format!("T28.COM={}", t28.display()),
             format!("T29.COM={}", t29.display()),
             format!("HLT.COM={}", hlt.display()),
+            format!("T47.COM={}", t47.display()),
+            format!("T48.COM={}", t48.display()),
             format!("H.EXE={}", exe1.display()),
             format!("W16.EXE={}", ne.display()),
         ],
@@ -164,7 +169,8 @@ pub fn g_dos(r: &mut R) {
             "dos T26.COM",
             "dos T28.COM",
             "dos T29.COM",
-            "dos HLT.COM"
+            "dos HLT.COM",
+            "dos T48.COM"
         ],
     );
     // without AMD-V or VT-x (the host's QEMU does not offer it) there is nothing to run
@@ -243,6 +249,27 @@ pub fn g_dos(r: &mut R) {
         o[34].contains("OK") && o[34].contains("exit code 9"),
     );
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
+    // typed keys reach the program through the keyboard, so this one runs alone
+    let keys = r.boot(
+        disk.clone(),
+        steps![
+            "virt",
+            "mount d0p1",
+            Step::N(b"dos T47.COM\r".to_vec()),
+            Step::U("ready1", 30.0),
+            Step::M("sendkey shift-a".into()),
+            Step::U("ready2", 30.0),
+            Step::M("sendkey shift 2000".into()),
+            Step::U("exit code", 30.0),
+            "echo keys-done"
+        ],
+    );
+    let keys = keys.0.concat();
+    r.check(
+        "DOS: the BIOS keyboard buffer, grey keys through INT 21h, shift flags and INT 15h waiting",
+        skip || keys.contains("exit code 47"),
+    );
+    r.check("DOS: a VGA is detected and the CGA modes take pixels", skip || o[39].contains("exit code 48"));
     // a batch file: variables, the exit code of a program as ERRORLEVEL, a call with parameters, and `run` finds it too
     let o = r.boot(
         disk,

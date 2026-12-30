@@ -14,8 +14,13 @@ struct Held {
     key: (Source, u16),
     vk: u32,
     raw: u16,
+    /// `EXTENDED` or 0, repeated at the release.
+    extended: u64,
 }
 static HELD: Lock<Vec<Held>> = Lock::new(Vec::new());
+
+/// The lParam bit of a key with the E0 prefix: here the right Ctrl and Alt.
+pub const EXTENDED: u64 = 1 << 24;
 
 /// The virtual key code of a character as the keyboard layout made it; 0 for none.
 pub fn vk(c: char) -> u32 {
@@ -34,6 +39,9 @@ pub fn vk(c: char) -> u32 {
         text::LEFT => 0x25,
         text::RIGHT => 0x27,
         text::DELETE => 0x2E,
+        text::INSERT => 0x2D,
+        text::PAGE_UP => 0x21,
+        text::PAGE_DOWN => 0x22,
         text::HOME => 0x24,
         text::END => 0x23,
         c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
@@ -69,7 +77,7 @@ fn release(h: &Held) {
     if h.raw != 0 {
         native::post(h.window, WM_RAW_KEY, h.raw.into(), 0);
     } else {
-        native::post(h.window, WM_KEYUP, h.vk.into(), 0xC000_0001);
+        native::post(h.window, WM_KEYUP, h.vk.into(), 0xC000_0001 | h.extended);
     }
 }
 
@@ -113,7 +121,7 @@ pub fn track(id: u32, key: &KeyEvent) {
         // a virtual machine repeats held keys itself
         let raw = crate::input::codes::set1(key);
         if raw != 0 && !key.repeat {
-            held.push(Held { window: id, key: physical, vk: 0, raw });
+            held.push(Held { window: id, key: physical, vk: 0, raw, extended: 0 });
             native::post(id, WM_RAW_KEY, raw.into(), 1);
         }
         return;
@@ -125,9 +133,11 @@ pub fn track(id: u32, key: &KeyEvent) {
     if code == 0 {
         return;
     }
-    held.push(Held { window: id, key: physical, vk: code, raw: 0 });
+    let right = matches!(physical, (Source::Ps2, 0x11D | 0x138) | (Source::Usb, 0xE4 | 0xE6));
+    let extended = if right { EXTENDED } else { 0 };
+    held.push(Held { window: id, key: physical, vk: code, raw: 0, extended });
     if alone != 0 {
-        native::post(id, WM_KEYDOWN, alone as u64, 1);
+        native::post(id, WM_KEYDOWN, alone as u64, 1 | extended);
     }
 }
 

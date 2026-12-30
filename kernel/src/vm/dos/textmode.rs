@@ -81,6 +81,13 @@ impl<H: Host> Dos<H> {
         self.cursor = (0, 0);
     }
 
+    /// A graphics mode takes the screen: the text screen of its own, if one is on, goes first.
+    pub(super) fn close_text_screen(&mut self) {
+        if core::mem::take(&mut self.text.screen) {
+            self.host.graphics(false, 0, 0).ok();
+        }
+    }
+
     /// INT 10h function 00h in a text mode: the screen is cleared.
     pub(super) fn text_mode_set(&mut self) {
         self.blank_screen(0x07);

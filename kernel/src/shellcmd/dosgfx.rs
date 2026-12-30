@@ -2,7 +2,7 @@
 //! window), or the screen of the text console (scaled, centred).
 
 use crate::console;
-use crate::gui::{self, native};
+use crate::gui::{self, native, native_keys};
 use crate::vm::dos::GuestKey;
 use alloc::string::String;
 
@@ -117,7 +117,8 @@ impl Gfx {
                 let event = w.events.pop_front()?;
                 let ascii = match w.events.front() {
                     Some(next) if next.message == native::WM_CHAR && event.message == native::WM_KEYDOWN => {
-                        let c = next.wparam as u8;
+                        // cursor keys and the like are private use characters: no character for DOS
+                        let c = u8::try_from(next.wparam).unwrap_or(0);
                         w.events.pop_front();
                         c
                     }
@@ -156,7 +157,9 @@ impl Gfx {
                 self.stopped = true; // Ctrl+C
                 return None;
             }
-            if let Some((scan, extended)) = scan_of_vk(vk) {
+            if let Some((scan, mut extended)) = scan_of_vk(vk) {
+                // the right Ctrl and Alt (AltGr) carry the extended bit of lParam
+                extended |= matches!(vk, 0x11 | 0x12) && packed as u64 & native_keys::EXTENDED != 0;
                 return Some(GuestKey { ascii, scan, extended, pressed });
             }
         }
@@ -181,6 +184,11 @@ fn scan_of_vk(vk: u32) -> Option<(u8, bool)> {
         0x24 => (0x47, true),
         0x23 => (0x4F, true),
         0x2E => (0x53, true),
+        0x2D => (0x52, true),
+        0x21 => (0x49, true),
+        0x22 => (0x51, true),
+        0x70..=0x79 => (0x3B + (vk - 0x70) as u8, false),
+        0x7A | 0x7B => (0x57 + (vk - 0x7A) as u8, false),
         0xBC => (0x33, false),
         0xBE => (0x34, false),
         0xBD => (0x0C, false),

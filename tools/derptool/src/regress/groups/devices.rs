@@ -8,6 +8,8 @@ pub const DOS: Group = Group {
     heavy: false,
     weight: 20,
     checks: &[
+        "DOS: the BIOS keyboard buffer, grey keys through INT 21h, shift flags and INT 15h waiting",
+        "DOS: a VGA is detected and the CGA modes take pixels",
         "DOS: INT 21h prints text and ends with an exit code",
         "DOS: a file is read through INT 21h",
         "DOS: a missing program is reported",
