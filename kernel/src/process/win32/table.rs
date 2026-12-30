@@ -107,6 +107,7 @@ pub(super) const FUNCTIONS: &[Function] = &[
     f("DisableThreadLibraryCalls", 1, 0),
     f("LoadLibraryA", 1, 1),
     f("LoadLibraryW", 1, 1),
+    f("LoadLibraryExA", 3, 1),
     f("GetConsoleCP", 0, 0),
     f("SetConsoleMode", 2, 0),
     f("SetConsoleCtrlHandler", 2, 0),

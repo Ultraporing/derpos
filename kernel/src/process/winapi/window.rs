@@ -196,7 +196,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 data[16..24].copy_from_slice(&wparam.to_le_bytes());
                 data[24..32].copy_from_slice(&lparam.to_le_bytes());
                 data[32..36].copy_from_slice(&((cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32).to_le_bytes());
-                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[0] as *mut u8, 48) }
+                usercopy::write_slice(a[0], &data[..48]);
                 return Done::Return(if name == "PeekMessageW" { 1 } else { (message != 0x12) as u64 });
             }
         }
@@ -317,10 +317,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             let n = units.len().min(room - 1);
-            unsafe {
-                core::ptr::copy_nonoverlapping(units.as_ptr(), a[1] as *mut u16, n);
-                (a[1] as *mut u16).add(n).write_unaligned(0);
-            }
+            usercopy::write_slice(a[1], &units[..n]);
+            usercopy::write(a[1] + n as u64 * 2, 0u16);
             Done::Return(n as u64)
         }
         "SetWindowTextW" if control_of(p, a[0]).is_some() => {

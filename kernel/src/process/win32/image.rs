@@ -64,6 +64,11 @@ pub fn is_pe32(file: &[u8]) -> bool {
     pe.is_some_and(|pe| number(file, pe, 4) == Some(0x4550) && number(file, pe + 4, 2) == Some(0x14C))
 }
 
+/// The size of the image as the headers give it, before anything is checked.
+pub fn size_of(file: &[u8]) -> Option<u64> {
+    number(file, number(file, 0x3C, 4)?.checked_add(24 + 56)?, 4)
+}
+
 /// Builds a program's image. It goes to its own base if all of it lies in `window`, else to `fallback`.
 pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result<Image, &'static str> {
     build(file, Some(window), fallback, &mut Budget::default())

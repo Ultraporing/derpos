@@ -55,8 +55,7 @@ fn read_row(p: &mut Process, shape: Shape, y: i32, row: &mut [u32]) -> bool {
         if !p.accessible(from, row.len() as u64 * 4, false) {
             return false;
         }
-        // SAFETY: the program's own memory, checked readable just now
-        unsafe { core::ptr::copy_nonoverlapping(from as *const u8, row.as_mut_ptr() as *mut u8, row.len() * 4) };
+        usercopy::read_slice(from, row);
         return true;
     }
     let copy = |pixels: &[u32], row: &mut [u32]| {
@@ -76,8 +75,7 @@ fn write_row(p: &mut Process, shape: Shape, y: i32, row: &[u32]) -> bool {
         if !p.accessible(to, row.len() as u64 * 4, true) {
             return false;
         }
-        // SAFETY: the program's own memory, checked writable just now
-        unsafe { core::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, to as *mut u8, row.len() * 4) };
+        usercopy::write_slice(to, row);
         return true;
     }
     let copy =
@@ -121,8 +119,7 @@ fn transfer(p: &mut Process, rsp: u64, a: [u64; 4], get: bool) -> u64 {
             }
             let _ = p.copy_out(at, &bytes);
         } else {
-            // SAFETY: inside the buffer checked readable above
-            unsafe { core::ptr::copy_nonoverlapping(at as *const u8, bytes.as_mut_ptr(), bytes.len()) };
+            usercopy::read_slice(at, &mut bytes);
             for (pixel, from) in row.iter_mut().zip(bytes.chunks(size)) {
                 *pixel = u32::from_le_bytes([from[0], from[1], from[2], 0]);
             }
@@ -168,11 +165,7 @@ fn create(p: &mut Process, [width, height, planes, depth]: [u64; 4], bits: u64) 
     let mut row = alloc::vec![0u32; width as usize];
     let mut bytes = alloc::vec![0u8; stride as usize];
     for y in 0..height {
-        // SAFETY: inside the buffer checked readable above
-        unsafe {
-            let from = (bits + y as u64 * stride) as *const u8;
-            core::ptr::copy_nonoverlapping(from, bytes.as_mut_ptr(), bytes.len())
-        };
+        usercopy::read_slice(bits + y as u64 * stride, &mut bytes);
         for (x, pixel) in row.iter_mut().enumerate() {
             *pixel = if depth == 32 {
                 u32::from_le_bytes([bytes[x * 4], bytes[x * 4 + 1], bytes[x * 4 + 2], 0])

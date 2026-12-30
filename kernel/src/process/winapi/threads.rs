@@ -36,7 +36,7 @@ impl Process {
         if !self.accessible(address, 8, true) || address % 8 != 0 {
             return;
         }
-        let word = unsafe { &*(address as *const AtomicU64) };
+        let word = usercopy::UserU64::at(address);
         let mut seen = match word.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed) {
             Ok(_) => return,
             Err(v) => v,
@@ -59,7 +59,7 @@ impl Process {
         if !self.accessible(address, 8, true) || address % 8 != 0 {
             return;
         }
-        if unsafe { &*(address as *const AtomicU64) }.swap(0, Ordering::Release) == 2 {
+        if usercopy::UserU64::at(address).swap(0, Ordering::Release) == 2 {
             self.futex_wake(address, 1);
         }
     }
@@ -177,15 +177,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             let deadline = if a[3] & 0xFFFF_FFFF == 0xFFFF_FFFF { None } else { deadline_in(a[3] & 0xFFFF_FFFF) };
-            let equal = |p: &mut Process| {
-                p.accessible(a[0], size, false)
-                    && unsafe {
-                        core::slice::from_raw_parts(a[0] as *const u8, size as usize)
-                            == core::slice::from_raw_parts(a[1] as *const u8, size as usize)
-                    }
-            };
+            let equal =
+                |p: &mut Process| p.accessible(a[0], size, false) && usercopy::compare(a[0], a[1], size as usize) == 0;
             if size == 4 && a[0] % 4 == 0 {
-                let expected = unsafe { (a[1] as *const u32).read_unaligned() } as u64;
+                let expected = usercopy::read::<u32>(a[1]) as u64;
                 if p.futex_wait_until(a[0], expected, deadline) == ETIMEDOUT {
                     p.set_error(1460);
                     return none;
@@ -221,17 +216,18 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "TryAcquireSRWLockExclusive" | "TryAcquireSRWLockShared" => Done::Return(
-            (p.accessible(a[0], 8, true)
-                && unsafe {
-                    (&*(a[0] as *const AtomicU64)).compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok()
-                }) as u64,
+            (a[0] % 8 == 0
+                && p.accessible(a[0], 8, true)
+                && usercopy::UserU64::at(a[0]).compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok())
+                as u64,
         ),
         // SleepConditionVariableSRW(condition, lock, milliseconds, flags)
         "SleepConditionVariableSRW" => {
-            if !p.accessible(a[0], 4, true) {
+            if a[0] % 4 != 0 || a[1] % 8 != 0 || !p.accessible(a[0], 4, true) {
+                p.set_error(87);
                 return none;
             }
-            let seen = unsafe { (a[0] as *const u32).read_volatile() } as u64;
+            let seen = usercopy::UserU32::at(a[0]).load(Ordering::Relaxed) as u64;
             p.srw_release(a[1]);
             let deadline = if a[2] & 0xFFFF_FFFF == 0xFFFF_FFFF { None } else { deadline_in(a[2] & 0xFFFF_FFFF) };
             let r = p.futex_wait_until(a[0], seen, deadline);
@@ -250,8 +246,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // SleepConditionVariableCS(condition, section, milliseconds)
         "SleepConditionVariableCS" => Done::Return(p.sleep_on_section(a[0], a[1], a[2]) as u64),
         "WakeConditionVariable" | "WakeAllConditionVariable" => {
-            if p.accessible(a[0], 4, true) {
-                unsafe { (&*(a[0] as *const AtomicU32)).fetch_add(1, Ordering::Release) };
+            if a[0] % 4 == 0 && p.accessible(a[0], 4, true) {
+                usercopy::UserU32::at(a[0]).fetch_add(1, Ordering::Release);
                 p.futex_wake(a[0], if name == "WakeConditionVariable" { 1 } else { u64::MAX });
             }
             none
@@ -275,10 +271,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             p.set_error(0);
             if name.ends_with("SetValue") {
-                unsafe { (slot as *mut u64).write_unaligned(a[1]) };
+                usercopy::write(slot, a[1]);
                 Done::Return(1)
             } else {
-                Done::Return(unsafe { (slot as *const u64).read_unaligned() })
+                Done::Return(usercopy::read(slot))
             }
         }
         "ExitThread" => p.end_thread(rsp, a[0], Vec::new()),

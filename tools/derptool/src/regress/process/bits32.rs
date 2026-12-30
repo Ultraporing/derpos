@@ -60,6 +60,9 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32thr.exe",
         "run z32lst.exe",
         "run z32prk.exe",
+        "run z32load.exe",
+        "echo alive",
+        "run z32flg.exe",
     ]
 }
 
@@ -263,5 +266,39 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "32 bit Windows program: the other threads stop before the DLL detach calls, their sections do not hang it",
         stopped.iter().all(|w| o[54].contains(w)),
+    );
+    let loads = [
+        "dependency attach",
+        "plugin attach",
+        "loaded, older thread has its data",
+        "thread notifications ok",
+        "still loaded",
+        "plugin detach",
+        "dependency detach",
+        "freed",
+        "loaded and freed 200 times",
+        "bad libraries refused",
+        "forwarder loaded its DLL",
+        // the one still loaded at the end hears of the end of the process
+        "plugin detach",
+        "dependency detach",
+        "exit code 7",
+    ];
+    let mut rest = o[55].as_str();
+    let in_order = loads.iter().all(|w| rest.split_once(w).map(|(_, after)| rest = after).is_some());
+    r.check(
+        "32 bit Windows program: LoadLibrary, GetProcAddress and FreeLibrary with DllMain and thread local storage",
+        in_order && o[56].contains("alive"),
+    );
+    let flags = [
+        "load flags ok",
+        "references and pin ok",
+        "no memory among the DLLs",
+        "GetProcAddress needs no loader lock",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program: LoadLibraryEx flags, GetModuleHandleEx, VirtualAlloc among DLLs, GetProcAddress",
+        flags.iter().all(|w| o[57].contains(w)),
     );
 }

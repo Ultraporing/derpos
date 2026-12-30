@@ -65,13 +65,13 @@ fn changes_of(zone: &zones::Zone) -> [SystemTime; 2] {
 
 impl Process {
     fn read_system_time(&mut self, address: u64) -> Option<SystemTime> {
-        self.accessible(address, 16, false).then(|| unsafe { (address as *const SystemTime).read_unaligned() })
+        self.accessible(address, 16, false).then(|| usercopy::read(address))
     }
 
     fn write_system_time(&mut self, address: u64, time: SystemTime) -> bool {
         let ok = self.accessible(address, 16, true);
         if ok {
-            unsafe { (address as *mut SystemTime).write_unaligned(time) }
+            usercopy::write(address, time);
         }
         ok
     }
@@ -103,8 +103,7 @@ impl Process {
                 data[at + i * 2..at + i * 2 + 2].copy_from_slice(&value.to_le_bytes());
             }
         }
-        // SAFETY: just checked
-        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), out as *mut u8, 172) }
+        usercopy::write_slice(out, &data[..172]);
         match (changes, current.dst) {
             (false, _) => 0,
             (true, false) => 1,

@@ -31,13 +31,12 @@ impl Process {
             if array == 0 || !self.accessible(at, width, false) {
                 break;
             }
-            // SAFETY: checked above
             let pointer = match width {
-                4 => match unsafe { (at as *const u32).read_unaligned() } {
+                4 => match usercopy::read::<u32>(at) {
                     0 => 0,
                     user => BASE + user as u64,
                 },
-                _ => unsafe { (at as *const u64).read_unaligned() },
+                _ => usercopy::read(at),
             };
             if pointer == 0 {
                 break;

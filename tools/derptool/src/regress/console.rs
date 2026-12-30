@@ -59,6 +59,12 @@ pub fn g_shell(r: &mut R) {
         "the kernel image, heap and stacks are in the upper half",
         o[0].contains("kernel image, heap and stacks: in the upper half"),
     );
+    // the machine's CPU has it (`accel_args`): every test of a program runs with it
+    r.check(
+        "SMAP and SMEP are on",
+        o[0].contains("SMAP (kernel reads program memory only on purpose): on")
+            && o[0].contains("SMEP (no kernel code from user pages): on"),
+    );
 
     let o = all.seg(hist);
     r.check("Up recalls the last command", o[2].matches("second").count() == 2);

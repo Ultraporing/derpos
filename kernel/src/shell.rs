@@ -249,12 +249,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" }
             );
             println!(
-                "SMAP: {}",
-                if smap {
-                    "offered by the CPU, not used yet (the kernel reads user memory directly)"
-                } else {
-                    "not offered by this CPU"
-                }
+                "SMAP (kernel reads program memory only on purpose): {}",
+                if smap { "on" } else { "not offered by this CPU" }
             );
             println!(
                 "random numbers from hardware: {}",

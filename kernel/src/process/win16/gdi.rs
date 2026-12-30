@@ -3,6 +3,7 @@
 use super::api::{Call, Function, function};
 use super::user::Windows;
 use crate::gui::native::{self, Native};
+use crate::usercopy;
 
 pub(super) const API: &[Function] = &[
     function("GDI", 1, "SETBKCOLOR", 6, set_background),
@@ -123,7 +124,7 @@ fn text_out(call: &mut Call) -> Option<u32> {
     let (y, x) = (point(call, 6)?, point(call, 8)?);
     let address = call.process.segment_address(at.segment, at.offset as u32, count as usize, false)?;
     // SAFETY: `count` bytes of the program's readable memory, checked
-    let text = unsafe { core::slice::from_raw_parts(address as *const u8, count as usize) }.to_vec();
+    let text = usercopy::vec::<u8>(address, count as usize);
     draw(call, 10, |w| w.text(x, y, text.iter().map(|&b| b as char)))
 }
 

@@ -43,9 +43,7 @@ impl Process {
             if bytes > NAME_LIMIT || bytes % 2 != 0 || (bytes > 0 && !self.accessible(units_at, bytes, false)) {
                 return None;
             }
-            // SAFETY: just checked
-            let units = unsafe { core::slice::from_raw_parts(units_at as *const u16, (bytes / 2) as usize) };
-            String::from_utf16_lossy(units)
+            String::from_utf16_lossy(&usercopy::vec::<u16>(units_at, (bytes / 2) as usize))
         };
         Some(Object { root, name, inherit: attributes & OBJ_INHERIT != 0 })
     }

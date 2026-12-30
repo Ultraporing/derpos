@@ -38,13 +38,13 @@ impl Program {
     }
 
     /// A jump whose target is set later with `land`.
-    fn forward(&mut self, opcode: &[u8]) -> usize {
+    pub(super) fn forward(&mut self, opcode: &[u8]) -> usize {
         self.put(opcode);
         self.put(&[0; 4]);
         self.code.len()
     }
 
-    fn land(&mut self, from: usize) {
+    pub(super) fn land(&mut self, from: usize) {
         let distance = (self.code.len() - from) as u32;
         self.code[from - 4..from].copy_from_slice(&distance.to_le_bytes());
     }

@@ -3,7 +3,6 @@
 
 use super::sync::{COUNT, STATE, TIMER_AUTO, TIMER_MANUAL};
 use super::*;
-use core::sync::atomic::AtomicU64;
 
 /// Where the block keeps the tick at which the timer fires (0: not set). The same place as a thread's function.
 const DUE: u64 = sync::FUNCTION;
@@ -55,8 +54,8 @@ pub(super) fn period_ticks(period_ms: u64) -> u64 {
 }
 
 /// Callers have checked that `handle` is a timer.
-fn due_word(handle: u64) -> &'static AtomicU64 {
-    unsafe { &*((handle + DUE) as *const AtomicU64) }
+fn due_word(handle: u64) -> usercopy::UserU64 {
+    usercopy::UserU64::at(handle + DUE)
 }
 
 pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done {

@@ -42,14 +42,7 @@ impl Process {
                         record[14] = if c < 0x80 { c as u8 } else { b'?' };
                         record[15] = 0;
                     }
-                    // SAFETY: `accessible` checked that `max` records at `a[1]` are mapped and writable; i < max.
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            record.as_ptr(),
-                            (a[1] as *mut u8).add(i * RECORD_SIZE),
-                            RECORD_SIZE,
-                        )
-                    }
+                    usercopy::write_slice(a[1] + (i * RECORD_SIZE) as u64, &record[..RECORD_SIZE]);
                 }
                 self.store_dword(a[3], records.len() as u32);
                 self.set_error(0);

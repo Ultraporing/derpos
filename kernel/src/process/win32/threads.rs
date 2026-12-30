@@ -7,7 +7,7 @@ use crate::cpu::UserDesc;
 use crate::process::winapi::stack_reserve;
 
 /// The environment block and, behind it, the frame of the thread's calls.
-const BLOCK: u64 = 2 * PAGE;
+pub(super) const BLOCK: u64 = 2 * PAGE;
 /// MAXIMUM_WAIT_OBJECTS
 const MAXIMUM_WAIT: u64 = 64;
 /// CREATE_SUSPENDED
@@ -27,7 +27,7 @@ pub(super) struct Shared {
     loader: AtomicU32,
     depth: AtomicU32,
     /// The thread that ends the process; the others are stopped.
-    exiting: AtomicU32,
+    pub(super) exiting: AtomicU32,
     /// The threads that are on their way out (changed under the process's lock).
     ending: Vec<u32>,
 }
@@ -96,7 +96,7 @@ impl Process {
 
     fn start_thread32(
         &mut self,
-        templates: &[Vec<u8>],
+        templates: &[Option<Vec<u8>>],
         size: u64,
         function: u32,
         parameter: u32,
@@ -142,7 +142,7 @@ impl Process {
     /// The memory of a new thread; returns its stack pointer.
     fn fill_thread(
         &mut self,
-        templates: &[Vec<u8>],
+        templates: &[Option<Vec<u8>>],
         teb: u64,
         tls_room: u64,
         length: u64,
@@ -171,10 +171,12 @@ impl Process {
         self.unlock_loader(true);
         if let Some(w) = self.win32.as_mut() {
             w.shared.ending.retain(|&t| t != tid);
+            w.forget_thread(tid);
         }
         crate::gui::native::close_thread(self.id as u32, tid);
         self.thread_ends(code);
         let teb = task::gs_base();
+        self.drop_tls(|extra| extra.teb == teb);
         if let Some(w) = self.win32.as_mut()
             && let Some(i) = w.threads.iter().position(|t| t.teb == teb)
         {
@@ -250,6 +252,9 @@ impl Process {
             s.depth.store(1, Ordering::Relaxed);
             s.loader.store(tid, Ordering::Release);
         }
+        if let Some(w) = self.win32.as_mut() {
+            w.begin_exit();
+        }
         self.own.unlock();
         Some(1)
     }
@@ -266,7 +271,7 @@ impl Process {
             return None;
         }
         // SAFETY: aligned, writable memory of the program, checked; atomic because its threads share it
-        let [owner, recursion] = [OWNER, RECURSION].map(|at| unsafe { &*((address + at) as *const AtomicU32) });
+        let [owner, recursion] = [OWNER, RECURSION].map(|at| usercopy::UserU32::at(address + at));
         let tid = task::current_tid();
         let entered = match owner.compare_exchange(0, tid, Ordering::Acquire, Ordering::Relaxed) {
             Ok(_) => {
@@ -293,7 +298,7 @@ impl Process {
             return;
         }
         // SAFETY: as above
-        let [owner, recursion] = [OWNER, RECURSION].map(|at| unsafe { &*((address + at) as *const AtomicU32) });
+        let [owner, recursion] = [OWNER, RECURSION].map(|at| usercopy::UserU32::at(address + at));
         if owner.load(Ordering::Relaxed) == task::current_tid() && recursion.fetch_sub(1, Ordering::Relaxed) == 1 {
             owner.store(0, Ordering::Release);
         }
@@ -328,7 +333,7 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> 
         "InitializeCriticalSection" | "InitializeCriticalSectionEx" | "InitializeCriticalSectionAndSpinCount" => {
             if p.accessible(args[0], CRITICAL_SECTION, true) {
                 // SAFETY: that many writable bytes of the program, checked
-                unsafe { core::ptr::write_bytes(args[0] as *mut u8, 0, CRITICAL_SECTION as usize) }
+                usercopy::fill(args[0], 0, CRITICAL_SECTION as usize);
             }
             (name != "InitializeCriticalSection") as u64
         }

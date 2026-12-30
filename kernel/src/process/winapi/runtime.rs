@@ -14,7 +14,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
         "GetStartupInfoW" | "GetStartupInfoA" => {
             if p.accessible(a[0], 104, true) {
-                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 104) }
+                usercopy::fill(a[0], 0, 104);
                 p.store_dword(a[0], 104);
             }
             none
@@ -56,16 +56,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "abort" => Done::Exit(0xC000_0409_u32 as i32),
         // HeapReAlloc(heap, flags, memory, size)
         "HeapReAlloc" => {
-            let old = if a[2] >= 16 && p.accessible(a[2] - 16, 8, false) {
-                unsafe { ((a[2] - 16) as *const u64).read_unaligned() }
-            } else {
-                0
-            };
+            let old =
+                if a[2] >= 16 && p.accessible(a[2] - 16, 8, false) { usercopy::read::<u64>(a[2] - 16) } else { 0 };
             let new = p.heap_alloc(a[3]);
             if new != 0 && a[2] != 0 {
                 let n = old.min(a[3]);
                 if p.accessible(a[2], n, false) && p.accessible(new, n, true) {
-                    unsafe { core::ptr::copy_nonoverlapping(a[2] as *const u8, new as *mut u8, n as usize) }
+                    usercopy::copy(a[2], new, n as usize);
                 }
             }
             Done::Return(new)
@@ -93,10 +90,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetCurrentThread" => Done::Return(u64::MAX - 1),
         "lstrlenW" | "wcslen" => {
             let mut n = 0;
-            while n < 1 << 20
-                && p.accessible(a[0] + n * 2, 2, false)
-                && unsafe { ((a[0] + n * 2) as *const u16).read_unaligned() } != 0
-            {
+            while n < 1 << 20 && p.accessible(a[0] + n * 2, 2, false) && usercopy::read::<u16>(a[0] + n * 2) != 0 {
                 n += 1;
             }
             Done::Return(n)
@@ -105,15 +99,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if !p.accessible(a[0], a[2], false) || !p.accessible(a[1], a[2], false) {
                 return none;
             }
-            let (x, y) = unsafe {
-                (
-                    core::slice::from_raw_parts(a[0] as *const u8, a[2] as usize),
-                    core::slice::from_raw_parts(a[1] as *const u8, a[2] as usize),
-                )
-            };
-            Done::Return(
-                x.iter().zip(y).find(|(x, y)| x != y).map_or(0, |(x, y)| (*x as i32 - *y as i32) as u32 as u64),
-            )
+            Done::Return(usercopy::compare(a[0], a[1], a[2] as usize) as u32 as u64)
         }
         // WideCharToMultiByte(codepage, flags, wide, units, narrow, bytes, default, &used)
         "WideCharToMultiByte" => {
@@ -121,9 +107,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let text = if units < 0 {
                 p.wide(a[2], 1 << 16)
             } else if p.accessible(a[2], units as u64 * 2, false) {
-                Some(String::from_utf16_lossy(unsafe {
-                    core::slice::from_raw_parts(a[2] as *const u16, units as usize)
-                }))
+                Some(String::from_utf16_lossy(&usercopy::vec::<u16>(a[2], units as usize)))
             } else {
                 None
             };
@@ -139,7 +123,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.set_error(122);
                 return none;
             }
-            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), narrow as *mut u8, bytes.len()) }
+            usercopy::write_slice(narrow, bytes);
             Done::Return(bytes.len() as u64)
         }
         // MultiByteToWideChar(codepage, flags, narrow, bytes, wide, units)
@@ -147,7 +131,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let (bytes, wide, capacity) = (a[3] as i32, p.stack_argument(rsp, 0), p.stack_argument(rsp, 1) as i32);
             let length = if bytes < 0 {
                 let mut n = 0;
-                while n < 1 << 16 && p.accessible(a[2] + n, 1, false) && unsafe { *((a[2] + n) as *const u8) } != 0 {
+                while n < 1 << 16 && p.accessible(a[2] + n, 1, false) && usercopy::read::<u8>(a[2] + n) != 0 {
                     n += 1;
                 }
                 n + 1
@@ -157,9 +141,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if !p.accessible(a[2], length, false) {
                 return none;
             }
-            let text =
-                String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(a[2] as *const u8, length as usize) })
-                    .into_owned();
+            let text = String::from_utf8(usercopy::vec(a[2], length as usize))
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
             let units: Vec<u16> = text.encode_utf16().collect();
             if capacity == 0 {
                 return Done::Return(units.len() as u64);
@@ -169,7 +152,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             for (i, u) in units.iter().enumerate() {
-                unsafe { (wide as *mut u16).add(i).write_unaligned(*u) }
+                usercopy::write(wide + i as u64 * 2, *u);
             }
             Done::Return(units.len() as u64)
         }
@@ -189,7 +172,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "_resetstkoflw" => Done::Return(p.rearm_stack(rsp) as u64),
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
-                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 16) }
+                usercopy::fill(a[0], 0, 16);
             }
             none
         }
@@ -205,7 +188,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 info[32..36].copy_from_slice(&(cpus as u32).to_le_bytes());
                 info[36..40].copy_from_slice(&8664u32.to_le_bytes());
                 info[40..44].copy_from_slice(&0x10000u32.to_le_bytes());
-                unsafe { core::ptr::copy_nonoverlapping(info.as_ptr(), a[0] as *mut u8, 48) }
+                usercopy::write_slice(a[0], &info[..48]);
             }
             none
         }

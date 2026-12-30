@@ -17,7 +17,7 @@ fn clear(p: &mut Process, address: u64, length: usize) -> bool {
     let writable = p.accessible(address, length as u64, true);
     if writable {
         // SAFETY: that many writable bytes of the program, checked
-        unsafe { core::ptr::write_bytes(address as *mut u8, 0, length) }
+        usercopy::fill(address, 0, length);
     }
     writable
 }
@@ -65,7 +65,7 @@ fn slots(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> {
 
 /// The answer to `name`, or None for a function of the 64 bit layer. `args` hold the kernel's addresses already.
 pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Result<u64, i32>> {
-    let answered = modules::call(p, name, args).or_else(|| slots(p, name, args));
+    let answered = load::call(p, name, args).or_else(|| modules::call(p, name, args)).or_else(|| slots(p, name, args));
     if let Some(answer) = answered.or_else(|| threads::call(p, name, args)) {
         return Some(Ok(answer));
     }
@@ -86,7 +86,7 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Resul
                 return Some(Ok(0));
             }
             // SAFETY: aligned, writable memory of the program, checked; its threads push with atomic instructions
-            let header = unsafe { &*(args[0] as *const AtomicU64) };
+            let header = usercopy::UserU64::at(args[0]);
             header.swap(0, Ordering::AcqRel) & u32::MAX as u64
         }
         // no handler is kept: an exception ends the program

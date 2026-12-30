@@ -185,14 +185,14 @@ impl Process {
                 let termios = (*self.shared.termios.lock()).unwrap_or(DEFAULT_TERMIOS);
                 // SAFETY: `accessible` checked that the program's memory at `argument` is mapped and writable
                 // for these bytes; the source is a local array.
-                unsafe { core::ptr::copy_nonoverlapping(termios.as_ptr(), argument as *mut u8, TERMIOS) }
+                usercopy::write_slice(argument, &termios[..TERMIOS]);
                 0
             }
             TCSETS..=TCSETSF if self.accessible(argument, TERMIOS as u64, false) => {
                 let mut termios = [0u8; TERMIOS];
                 // SAFETY: `accessible` checked that the program's memory at `argument` is mapped for these
                 // bytes; the destination is a local array.
-                unsafe { core::ptr::copy_nonoverlapping(argument as *const u8, termios.as_mut_ptr(), TERMIOS) }
+                usercopy::read_slice(argument, &mut termios[..TERMIOS]);
                 let lflag = u32::from_le_bytes([termios[12], termios[13], termios[14], termios[15]]);
                 // without ICANON, VMIN 0 means that a read does not wait
                 let no_wait = lflag & ICANON == 0 && termios[VMIN] == 0;
@@ -208,14 +208,14 @@ impl Process {
                 let waiting = self.shared.input.lock().len() as u32;
                 // SAFETY: `accessible` checked that the 4 bytes at `argument` are mapped and writable; the write
                 // is unaligned-safe.
-                unsafe { (argument as *mut u32).write_unaligned(waiting) }
+                usercopy::write(argument, waiting);
                 0
             }
             TIOCGWINSZ if self.accessible(argument, 8, true) => {
                 // the size of the screen the program prints on: its console, or its pane in a mux
                 let size = [crate::console::rows() as u16, crate::console::cols() as u16, 0, 0];
                 // SAFETY: `accessible` checked that the 8 bytes at `argument` are mapped and writable
-                unsafe { (argument as *mut [u16; 4]).write_unaligned(size) }
+                usercopy::write(argument, size);
                 0
             }
             TCGETS | TCSETS..=TCSETSF | FIONREAD | TIOCGWINSZ => EFAULT,

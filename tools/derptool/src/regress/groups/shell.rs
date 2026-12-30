@@ -33,6 +33,7 @@ pub const SHELL: Group = Group {
         "checksum, compression and TLS crypto selftest",
         "the physical memory map is there and supervisor only",
         "the kernel image, heap and stacks are in the upper half",
+        "SMAP and SMEP are on",
     ],
     run: g_shell,
 };
@@ -108,6 +109,8 @@ pub const STICK: Group = Group {
         "32 bit Windows program whose thread faults ends as a whole, the system goes on",
         "32 bit Windows program: the end of its last thread ends the process with the DLL detach calls",
         "32 bit Windows program: the other threads stop before the DLL detach calls, their sections do not hang it",
+        "32 bit Windows program: LoadLibrary, GetProcAddress and FreeLibrary with DllMain and thread local storage",
+        "32 bit Windows program: LoadLibraryEx flags, GetModuleHandleEx, VirtualAlloc among DLLs, GetProcAddress",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

@@ -139,7 +139,7 @@ impl Process {
         let at = self.heap_alloc(block.len() as u64 * 2 + 2);
         if at != 0 && self.accessible(at, block.len() as u64 * 2, true) {
             for (i, u) in block.iter().enumerate() {
-                unsafe { (at as *mut u16).add(i).write_unaligned(*u) }
+                usercopy::write(at + i as u64 * 2, *u);
             }
             self.winx.env_block = at;
         }
@@ -211,7 +211,7 @@ impl Process {
     }
 
     /// A path of the program for the file server: relative names start in the current folder if it was set.
-    pub(super) fn user_path(&mut self, path: &str, asking: bool) -> String {
+    pub(in crate::process) fn user_path(&mut self, path: &str, asking: bool) -> String {
         let relative = !path.starts_with(['/', '\\']) && !path.get(1..2).is_some_and(|c| c == ":");
         match &self.winx.cwd {
             Some(cwd) if relative => {

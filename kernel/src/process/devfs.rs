@@ -82,8 +82,7 @@ impl Process {
         while done < length {
             let chunk = if random { super::syscalls::random_bytes::<64>() } else { [0; 64] };
             let n = (length - done).min(64);
-            // SAFETY: the range was checked to be writable
-            unsafe { core::ptr::copy_nonoverlapping(chunk.as_ptr(), (address + done) as *mut u8, n as usize) }
+            usercopy::write_slice(address + done, &chunk[..n as usize]);
             done += n;
         }
         Some(length as i64)

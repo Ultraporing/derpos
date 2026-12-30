@@ -118,8 +118,7 @@ impl Process {
         self.own.threads.lock().push(handle);
         for (flag, address) in [(CLONE_PARENT_SETTID, parent_tid), (CLONE_CHILD_SETTID, child_tid)] {
             if flags & flag != 0 {
-                // SAFETY: checked above; the memory is shared with the thread
-                unsafe { ((BASE + address) as *mut u32).write_volatile(tid) }
+                usercopy::write(BASE + address, tid);
             }
         }
         tid as i64
