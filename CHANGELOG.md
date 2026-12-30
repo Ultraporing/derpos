@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 32-bit Windows programs can start child processes (`CreateProcess`, wait, exit codes, inherited handles and pipes,
+  `TerminateProcess`), and 32 and 64 bit programs start each other. A child left suspended ends with the program that
+  started it (#235).
 - 16-bit Windows programs (#239, part): modeless dialogs (`CreateDialog`, `IsDialogMessage`), keyboard accelerators, `FindResource`/`LoadResource`, the `_lopen` family of file functions and `MoveWindow`.
 - DOS programs (#237): the CGA graphics modes 4, 5 and 6 work; VGA detection (INT 10h 1A00h, 12h) answers; arrow and function keys reach programs that read through INT 21h; Shift, Ctrl and Alt no longer put empty keys into the buffer and show in the shift flags; the BIOS keyboard buffer is in the data area; INT 21h 0Ch flushes and reads; INT 15h 86h really waits and INT 1Ah 02h/04h give time and date.
 - 32-bit Windows programs have exception handling: faults and `RaiseException` reach the handlers at `fs:[0]`

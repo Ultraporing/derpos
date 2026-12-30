@@ -74,6 +74,11 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32sehr.exe",
         "echo alive",
         "run z32eh.exe noncontinuable",
+        "run zchild32.exe zchild64.exe",
+        "run zchild64.exe zchild32.exe",
+        "run zchild32.exe bad",
+        "run zchild64.exe bad",
+        "echo alive",
         "mount d0p1 -w",
         "run znersc.exe",
         "mount d0p1",
@@ -360,9 +365,52 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit Windows program: a filter cannot go on behind a noncontinuable exception",
         !crate::c32::available() || o[68].contains("exit code -1073741787") && !o[68].contains("NOT STOPPED"),
     );
-    let loaded = ["rcdata says hi|", "named type too|", "file|", "loaded ok", "exit code 8"];
+    children_checks(r, o);
+    win16_checks(r, o);
+}
+
+/// `userland/windows/children` prints the same on Windows, except that there is no limit and nobody ends the child
+/// that is left suspended.
+fn children_checks(r: &mut R, o: &Outs) {
+    let children = [
+        "exit codes: 0 42",
+        "wide: 1 6",
+        "redirect: through the pipes 3",
+        "inherit yes: 0 [used]",
+        "inherit not marked: 1 []",
+        "inherit not asked: 1 []",
+        "inherit duplicate: 0 [used]",
+        "inherit file: 0",
+        "no handles: 0 [none",
+        "terminate: 258 259 1 9",
+        "suspended: 258 1 5",
+        "refused: 87 2 6 6",
+        "limit: kept",
+        "other size: 17",
+        "orphan: 0",
+        "children: done",
+        "exit code 7",
+    ];
+    let all = |out: &str| children.iter().all(|w| out.contains(w)) && out.matches("through the pipes 3").count() == 2;
+    r.check(
+        "32 bit Windows program with children: CreateProcess, pipes, inherited handles, TerminateProcess, the limit",
+        all(&o[69]),
+    );
+    r.check("Windows programs start each other across 32 and 64 bit", all(&o[70]));
+    let refused = |out: &str| {
+        let words = ["bad pointers: 0 0 0 0 0 0 0 0", "other process: 0 5 0 5 0 6", "exit code 7"];
+        words.iter().all(|w| out.contains(w))
+    };
+    r.check(
+        "Windows programs: bad pointers to CreateProcess and CreatePipe and handles of other processes are refused",
+        refused(&o[71]) && refused(&o[72]) && o[73].contains("alive"),
+    );
+}
+
+fn win16_checks(r: &mut R, o: &Outs) {
+    let loaded = ["rcdata says hi|", "named type too|", "FILE|", "loaded ok", "exit code 8"];
     r.check(
         "16 bit program: loaded resources, file functions and accelerator tables",
-        loaded.iter().all(|w| o[70].contains(w)) && o[70].matches("rcdata says hi|").count() == 2,
+        loaded.iter().all(|w| o[75].contains(w)) && o[75].matches("rcdata says hi|").count() == 2,
     );
 }

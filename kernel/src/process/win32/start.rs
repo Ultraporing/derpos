@@ -166,6 +166,7 @@ pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
     c.jump(exit_thread);
 
     let main = c.here();
+    c.system(THREAD_GATE);
     c.listed(BEGIN_START, drive);
     c.number(&[0xB8], entry);
     c.put(&[0xFF, 0xE0]); // jmp eax

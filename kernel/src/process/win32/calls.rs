@@ -24,6 +24,10 @@ const HANDLES: &[&str] = &[
     "SuspendThread",
     "SetThreadPriority",
     "GetThreadPriority",
+    "GetExitCodeProcess",
+    "TerminateProcess",
+    "SetHandleInformation",
+    "GetHandleInformation",
 ];
 
 fn read32(p: &mut Process, address: u64) -> Option<u32> {
@@ -63,11 +67,17 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     if HANDLES.contains(&function.name) {
         args[0] = threads::handle(args[0]);
     }
+    if let Some(answer) = super::spawn::call(p, name, &args) {
+        keep_error(p);
+        return Ok(answer);
+    }
     let first: [u64; 8] = core::array::from_fn(|i| args[i]);
     if let Some(answer) = local::call(p, name, &first) {
         keep_error(p);
         return answer;
     }
+    // of SECURITY_ATTRIBUTES only bInheritHandle counts, and it lies elsewhere in a 32 bit program's
+    let mut inherit = false;
     match name {
         // the structures of overlapped I/O and of security differ between 32 and 64 bits
         "ReadFile" | "WriteFile" if args[4] != 0 => return Ok(refuse(p, 0)),
@@ -75,6 +85,8 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
             if args[5] as u32 & OVERLAPPED != 0 {
                 return Ok(refuse(p, u32::MAX as u64));
             }
+            // no pointer of the table: still the program's own address
+            inherit = args[3] != 0 && p.peek32(BASE + args[3] + 8) != 0;
             args[3] = 0;
         }
         "CreateDirectoryA" => args[1] = 0,
@@ -99,6 +111,11 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     // calls back
     let depth = if function.calls_back { p.win32.as_ref().map_or(0, |w| w.depth()) } else { 0 };
     let result = winapi::call32(p, rsp, name, [args[0], args[1], args[2], args[3]]);
+    if let (true, Ok(handle)) = (inherit, result)
+        && let Some(descriptor) = p.descriptor_of(handle)
+    {
+        p.set_inherit(descriptor, true);
+    }
     keep_error(p);
     // the stub of such a function goes through a list in any case: one with nothing to call holds the answer
     if function.calls_back

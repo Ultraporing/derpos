@@ -81,13 +81,6 @@ impl Process {
         }
     }
 
-    fn store_duplicate(&mut self, target: u64, handle: u64) -> bool {
-        if target != 0 {
-            self.store_qword(target, handle);
-        }
-        handle != 0
-    }
-
     /// A duplicate has a buffer of its own. A file that is written goes to the volume first and is written through
     /// from then on, so that no handle stores a stale buffer over what the other wrote.
     pub(super) fn share_writes(&mut self, descriptor: u64) -> bool {
@@ -104,7 +97,20 @@ impl Process {
         true
     }
 
-    fn duplicate_handle(&mut self, source: u64, target: u64, inherit: bool, close_source: bool) -> bool {
+    /// Are both process handles of `DuplicateHandle` this program's? Handles are only moved within it: acting on
+    /// this program's table for another process would hand out what that one never had.
+    pub(in crate::process) fn own_handles_only(&mut self, from: u64, to: u64) -> bool {
+        let [from, to] = [from, to].map(|handle| self.process_handle(handle));
+        let own = from == Some(self.id) && to == Some(self.id);
+        if !own {
+            // ERROR_ACCESS_DENIED for another process, ERROR_INVALID_HANDLE for no process
+            self.set_error(if from.is_some() && to.is_some() { 5 } else { 6 });
+        }
+        own
+    }
+
+    /// The new handle of `DuplicateHandle` of `source`, or None and an error.
+    pub(in crate::process) fn duplicate_handle(&mut self, source: u64, inherit: bool, close: bool) -> Option<u64> {
         let new = match source {
             CURRENT_THREAD => {
                 let handle = self.own_thread();
@@ -114,29 +120,33 @@ impl Process {
                 handle
             }
             _ if self.object_kind(source).is_some() => {
-                if !close_source {
+                if !close {
                     self.word(source, REFERENCES).fetch_add(1, Ordering::AcqRel);
                 }
                 source
             }
             _ if (HANDLE_BASE..HANDLE_BASE + 0x1_0000).contains(&source) => {
                 let descriptor = source - HANDLE_BASE;
+                if self.descriptor_of(source).is_none() {
+                    self.set_error(6);
+                    return None;
+                }
                 // the console is not in the file table: its handle stays what it is
                 if descriptor < 3 && self.stdio[descriptor as usize].is_none() {
-                    return self.store_duplicate(target, source);
+                    return Some(source);
                 }
                 if !self.share_writes(descriptor) {
-                    return false;
+                    return None;
                 }
                 let new = self.duplicate(descriptor, None);
                 if new < 0 {
                     self.set_error(6);
-                    return false;
+                    return None;
                 }
                 let overlapped = self.is_overlapped(descriptor);
                 self.set_overlapped(new as u64, overlapped);
                 self.share_port(descriptor, new as u64);
-                if close_source {
+                if close {
                     self.overlapped_moved(descriptor, new as u64);
                     self.close(descriptor);
                 }
@@ -145,7 +155,7 @@ impl Process {
             }
             _ => source,
         };
-        self.store_duplicate(target, new)
+        (new != 0).then_some(new)
     }
 }
 
@@ -155,8 +165,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // DuplicateHandle(from process, handle, to process, &new, access, inherit, options)
         "DuplicateHandle" => {
             let inherit = p.stack_argument(rsp, 1) & 0xFFFF_FFFF != 0;
-            let close_source = p.stack_argument(rsp, 2) & 1 != 0;
-            boolean(p.duplicate_handle(a[1], a[3], inherit, close_source))
+            let close = p.stack_argument(rsp, 2) & 1 != 0;
+            if !p.own_handles_only(a[0], a[2]) {
+                return boolean(false);
+            }
+            let new = p.duplicate_handle(a[1], inherit, close);
+            if let Some(new) = new.filter(|_| a[3] != 0) {
+                p.store_qword(a[3], new);
+            }
+            boolean(new.is_some())
         }
         // a suspended thread starts here and goes on to its function when it was resumed
         "ThreadGate" => {

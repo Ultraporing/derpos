@@ -165,6 +165,7 @@ mod pool;
 mod poolapi;
 mod procattr;
 mod processes;
+pub(super) use processes::{Launch, Started};
 mod registry;
 mod regoverlay;
 mod regwrite;

@@ -321,6 +321,9 @@ impl Process {
     }
 
     pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
+        if self.no_standard(descriptor) {
+            return None;
+        }
         let file = if descriptor < 3 {
             self.stdio.get_mut(descriptor as usize)?.as_mut()?
         } else {
@@ -479,6 +482,9 @@ impl Process {
 
     pub(super) fn close(&mut self, descriptor: u64) -> i64 {
         if descriptor < 3 {
+            if self.no_standard(descriptor) {
+                return EBADF; // closing nothing must not give the terminal back
+            }
             self.stdio[descriptor as usize] = None;
             return 0;
         }
