@@ -32,7 +32,7 @@ fn read32(p: &mut Process, address: u64) -> Option<u32> {
 /// Runs the function of stub `number` with the program's stack at `esp`: Ok is its result, Err ends the program.
 pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     let Some(function) = FUNCTIONS.get(number as usize) else {
-        let missing = p.win32.as_ref().and_then(|w| w.missing.get(number.wrapping_sub(MISSING) as usize));
+        let missing = p.win32.as_ref().and_then(|w| w.loader.stubs.names.get(number.wrapping_sub(MISSING) as usize));
         let name = missing.cloned().unwrap_or_default();
         console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} is not implemented\n"));
         return Err(127);
@@ -83,7 +83,7 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
 }
 
 /// LastErrorValue of the 32 bit block, for programs that read it themselves.
-fn keep_error(p: &mut Process) {
+pub(super) fn keep_error(p: &mut Process) {
     let teb = task::gs_base();
     let error = p.peek32(teb + 0x68);
     p.store_dword(teb + 0x34, error);

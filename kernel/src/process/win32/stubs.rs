@@ -13,6 +13,13 @@ pub(super) const LOADER_LOCK: u32 = u32::MAX - 2;
 pub(super) const LOADER_UNLOCK: u32 = u32::MAX - 3;
 pub(super) const THREAD_LEAVES: u32 = u32::MAX - 4;
 pub(super) const EXIT_CLAIM: u32 = u32::MAX - 5;
+/// The next `DllMain` or TLS callback call, and the lists of them (`notify.rs`).
+pub(super) const NEXT_CALL: u32 = u32::MAX - 6;
+pub(super) const BEGIN_START: u32 = u32::MAX - 7;
+pub(super) const BEGIN_ATTACH: u32 = u32::MAX - 8;
+pub(super) const BEGIN_DETACH: u32 = u32::MAX - 9;
+/// `GetProcAddress` under the loader lock.
+pub(super) const PROC_LOCKED: u32 = u32::MAX - 10;
 /// The number of the first stub of a function that is missing.
 pub(super) const MISSING: u32 = 0x1_0000;
 /// Different functions that are not there, over the program and all its DLLs.
@@ -32,6 +39,7 @@ fn code(number: u32, arguments: u8) -> [u8; STUB] {
 
 /// The stubs: first what the entry point returns to, then one of each function of `FUNCTIONS`, then those that are
 /// missing.
+#[derive(Default)]
 pub(super) struct Stubs {
     pub code: Vec<u8>,
     /// The names of the missing ones by their number.
