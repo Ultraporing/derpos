@@ -70,6 +70,8 @@ const WM_CLOSE: u32 = 0x0010;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_SYSCHAR: u32 = 0x0106;
 const WM_INITDIALOG: u32 = 0x0110;
+const DM_GETDEFID: u32 = 0x0400;
+const DM_SETDEFID: u32 = 0x0401;
 const IDCANCEL: usize = 2;
 const USEDEFAULT: i32 = i32::MIN;
 
@@ -78,6 +80,7 @@ const BUTTON: [u16; 7] = wide(*b"button\0");
 const EDIT: [u16; 5] = wide(*b"edit\0");
 const STATIC: [u16; 7] = wide(*b"static\0");
 const LISTBOX: [u16; 8] = wide(*b"listbox\0");
+const COMBOBOX: [u16; 9] = wide(*b"combobox\0");
 const EMPTY: [u16; 1] = [0];
 
 const fn wide<const N: usize>(text: [u8; N]) -> [u16; N] {
@@ -105,6 +108,9 @@ unsafe extern "system" fn dialog_procedure(window: isize, message: u32, wparam: 
             if message == WM_CLOSE {
                 SendMessageW(window, WM_COMMAND, IDCANCEL, 0);
                 return 0;
+            }
+            if matches!(message, DM_GETDEFID | DM_SETDEFID) {
+                return DerpDialogKey(window, message, wparam) as isize;
             }
         }
         DefWindowProcW(window, message, wparam, lparam)
@@ -176,6 +182,7 @@ unsafe fn control(reader: &mut Reader, extended: bool, dialog: isize) -> isize {
             0x81 => EDIT.as_ptr(),
             0x82 => STATIC.as_ptr(),
             0x83 => LISTBOX.as_ptr(),
+            0x85 => COMBOBOX.as_ptr(),
             _ => return 0,
         };
         let [x, y, w, h] = item.place.map(|v| v as i32 * 2);

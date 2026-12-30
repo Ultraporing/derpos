@@ -200,7 +200,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   the thread's other windows are painted and their timers run. Without the desktop the text goes to the terminal and the
   answer is No or Cancel where there is one
 - Menus (#96): `CreateMenu`, `CreatePopupMenu`, `AppendMenu`, `InsertMenu`, `DeleteMenu`, `CheckMenuItem`,
-  `EnableMenuItem`, `SetMenu`, `TrackPopupMenu(Ex)`, `LoadMenu` (standard templates, not `MENUEX`). The desktop draws
+  `EnableMenuItem`, `SetMenu`, `TrackPopupMenu(Ex)`, `LoadMenu` (standard and `MENUEX` templates). The desktop draws
   the bar above the client area and the popups, and sends `WM_COMMAND`; Escape closes. At most 128 menus of 64 items a
   program, 8 popups deep. A window class's menu name is ignored
 - Menu keyboard (#240): F10 or a tap of the left Alt selects the menu bar, Alt and a letter opens a menu; arrows, Enter,
@@ -210,15 +210,22 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   (16 tables of 128 entries a program). The command of a greyed menu item is not sent. `GetKeyState` of Shift, Ctrl and
   Alt answers as of the key message the program took
 - Controls: `BUTTON` (push, check box, radio, group box), `STATIC`, `EDIT` (one line), `LISTBOX` (one column, 256
-  rows, wheel and arrow keys). No combo boxes, scroll bars or common controls
+  rows, wheel and arrow keys). No scroll bars
+- Combo boxes and common controls (#240): `COMBOBOX` as a drop-down list (`CB_` messages, `CBN_SELCHANGE`,
+  `CBN_DROPDOWN`, `CBN_CLOSEUP`; click, wheel, arrows, Space, Enter and Escape), `msctls_progress32` (`PBM_`) and
+  `msctls_statusbar32` (parts and texts, always along the bottom); `InitCommonControlsEx` answers TRUE. No editable
+  combo boxes, list views, tabs or other common controls
+
+  ![Combo box, progress bar and status bar](screenshots/win-controls.png)
+
 - Dialogs: `DialogBoxParam`, `DialogBoxIndirectParam`, `CreateDialog(Indirect)Param`, `EndDialog`, `IsDialogMessage`,
   the `DlgItem` helpers, standard and extended templates. A dialog unit is 2 pixels
 - Dialog keyboard (#240): Tab and Shift+Tab go through the `WS_TABSTOP` controls, the arrows through the buttons of a
   `WS_GROUP` group (a radio button reached is chosen), Space presses the button with the focus, Enter that button or else
   the default one (`BS_DEFPUSHBUTTON`, else OK), Escape Cancel, Alt and a letter the control with that mnemonic (a label:
   the control after it). `SetFocus`, `GetFocus`, `GetNextDlgTabItem`, `GetNextDlgGroupItem`, `WM_GETDLGCODE`,
-  `BM_CLICK`. A message box moves its focus with Tab and the arrows too. No `MapDialogRect`, `DM_GETDEFID`,
-  `WM_SETFOCUS` or `EN_SETFOCUS`
+  `BM_CLICK`, `DM_GETDEFID` and `DM_SETDEFID`. A message box moves its focus with Tab and the arrows too. No
+  `MapDialogRect`, `WM_SETFOCUS`, `EN_SETFOCUS` or `WM_GETMINMAXINFO`
 - Disabled windows (#240): `EnableWindow` and `IsWindowEnabled` for windows and controls. A modal dialog and a
   `MessageBox` with an owner disable it: it takes no keys and clicks, and they stay above it. `GWLP_HWNDPARENT` names
   the owner
@@ -228,7 +235,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 ## What does not work yet
 
 - 32-bit programs beyond simple console and window programs (see below), most 16-bit ones
-- Many programs with windows of their own (common controls, fonts), and 3D games
+- Many programs with windows of their own (list views, tabs and other common controls, fonts), and 3D games
 - Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 

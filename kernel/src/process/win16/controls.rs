@@ -54,7 +54,8 @@ pub(super) fn create(
     rect: (i32, i32, i32, i32),
     text: String,
 ) -> u16 {
-    let Some((kind, auto)) = control_kind(class, style as u64) else { return 0 };
+    // a 16 bit program has no messages for the later controls
+    let Some((kind, auto)) = control_kind(class, style as u64).filter(|k| k.0 <= children::LISTBOX) else { return 0 };
     let Some(win16) = call.process.win16.as_mut() else { return 0 };
     let table = &mut win16.windows.controls;
     // the places of controls whose window is gone are used again
