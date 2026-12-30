@@ -58,7 +58,11 @@ fn user_dll(source: &str, name: &str, entry: &str, (target, sysroot): (&str, Opt
     command.args(["-C", "linker=rust-lld", "-C", entry, "-C", "link-arg=/NODEFAULTLIB"]);
     command.args(["-C", "link-arg=/DYNAMICBASE", "-o"]).arg(out).arg(format!("../{source}/src/lib.rs"));
     let built = command.status().is_ok_and(|s| s.success());
-    assert!(built, "cannot build {name}.dll (needs: rustup target add {target})");
+    let elsewhere = match target.starts_with("i686") {
+        true => format!(", or DERP_I686_WIN_SYSROOT naming an unpacked rust-std of it; it is {sysroot:?}"),
+        false => String::new(),
+    };
+    assert!(built, "cannot build {name}.dll (needs: rustup target add {target}{elsewhere})");
 }
 
 /// The earliest time this kernel can be running: `SOURCE_DATE_EPOCH`, else the time of the checked out commit,
