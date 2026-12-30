@@ -5,6 +5,7 @@
 - 32-bit Windows programs have exception handling: faults and `RaiseException` reach the handlers at `fs:[0]`
   (`__try`, C++ exceptions of Microsoft's compiler, vectored handlers, the unhandled exception filter), and what
   nobody handles ends only that program (#235).
+- DirectSound for 64 and 32 bit Windows programs (#236, part): DerpOS's own `dsound.dll` with buffers, `Lock`, playing once or looped, positions, volume, pan and frequency; 32 bit programs also get the `winmm` timer and joystick calls (no joystick).
 - `guest -f`: a reboot inside the guest resets the machine and starts the firmware again, with any number of processors; disk changes and UEFI variables survive it (#253).
 - 32-bit Windows programs (#235): `MessageBox`, menus, accelerators and dialogs from resources, from the 64-bit code of `derpbase.dll` built again for 32 bits. Building the kernel now also needs `rustup target add i686-pc-windows-msvc` (or `DERP_I686_WIN_SYSROOT`).
 - Windows programs (#240, part): combo boxes (drop-down list), progress bars and status bars, `DM_GETDEFID`/`DM_SETDEFID` in dialogs, and `LoadMenu` reads `MENUEX` templates.

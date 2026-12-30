@@ -23,6 +23,9 @@ const BIG: &str = "the DLLs of the program are too big";
 /// `userland/windows/winbase` built for 32 bit programs, and its name.
 static DERPBASE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase32.dll"));
 pub(super) const OWN: &str = "derpbase32";
+/// `userland/windows/dsound`: for programs without a `dsound.dll` of their own.
+static DSOUND32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dsound32.dll"));
+pub(super) const DSOUND_PATH: &str = "/@windows/dsound32.dll";
 /// The functions of USER32 that run in the program, from that DLL.
 const IN_PROGRAM: &[&str] = &[
     "MessageBoxA",
@@ -174,6 +177,8 @@ pub(super) fn candidates(folders: &[String], file: &str, stem: &str, no_installe
         // a copy planted beside a program must not replace the system's two C runtimes
         "msvcrt" | "ucrtbase" => list.insert(0, installed),
         _ if RUNTIME_DLLS.contains(&stem) && !no_installed => list.push(installed),
+        // after the program's own file; a path never ends here (`load.rs`)
+        "dsound" => list.push(String::from(DSOUND_PATH)),
         _ => {}
     }
     list
@@ -323,7 +328,10 @@ impl Loader {
         // DerpOS's own DLL is never a file of the volume
         let found = match stem {
             OWN => Some((String::from("/@windows/derpbase32.dll"), DERPBASE32.to_vec())),
-            _ => list.iter().find_map(|path| fetch(path).map(|file| (path.clone(), file))),
+            _ => list.iter().find_map(|path| match path.as_str() {
+                DSOUND_PATH => Some((path.clone(), DSOUND32.to_vec())),
+                _ => fetch(path).map(|file| (path.clone(), file)),
+            }),
         };
         let Some((path, file)) = found else { return Ok(None) };
         // the size only chooses the place: the file is checked as it is loaded
@@ -336,6 +344,7 @@ impl Loader {
         drop(file);
         let exports = core::mem::take(&mut image.exports);
         let imports = core::mem::take(&mut image.imports);
+        let own = stem == OWN || path == DSOUND_PATH;
         let module = Module {
             stem: String::from(stem),
             path,
@@ -347,7 +356,7 @@ impl Loader {
             needs: Vec::new(),
             refs: 0,
             // the dialog class it registers names its code: it stays
-            pinned: stem == OWN,
+            pinned: own,
             queued: false,
             started: false,
             quiet: false,
@@ -360,7 +369,7 @@ impl Loader {
         self.modules.push(module);
         self.images.push((base, image));
         for import in &imports {
-            let name = if stem == OWN { undecorated(&import.name) } else { &import.name };
+            let name = if own { undecorated(&import.name) } else { &import.name };
             let address = self.resolve(&import.dll, name, depth + 1, Some(index), &mut *fetch)?;
             let slot = import.slot as usize;
             self.images[at].1.data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());

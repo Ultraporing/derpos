@@ -136,6 +136,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             ne.push(format!("{name}={}", program.display()));
         }
     }
+    let directsound = crate::dstest::build(root, work).unwrap_or_else(|e| fatal(&format!("cannot build dstest: {e}")));
+    for (name, program) in ["DSTEST.EXE", "DSTEST32.EXE"].iter().zip(&directsound) {
+        ne.push(format!("{name}={}", program.display()));
+    }
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
     fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));
     fs::write(&bad_interpreter, crate::badelf::interpreter())
