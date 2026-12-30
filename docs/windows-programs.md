@@ -1,6 +1,6 @@
 # Windows programs
 
-DerpOS runs 64-bit Windows programs (PE `.exe`) and simple 32-bit console programs from a mounted volume. This is its own Win32 layer, written for DerpOS:
+DerpOS runs 64-bit Windows programs (PE `.exe`) and simple 32-bit programs (console and plain windows) from a mounted volume. This is its own Win32 layer, written for DerpOS:
 no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far from complete.
 
 ## Starting a program
@@ -231,7 +231,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 ## What does not work yet
 
-- 32-bit programs beyond simple console programs (see below), most 16-bit ones
+- 32-bit programs beyond simple console and window programs (see below), most 16-bit ones
 - Many programs with windows of their own (list views, tabs and other common controls, fonts), and 3D games
 - Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
@@ -312,14 +312,20 @@ C++17), an exception in a `__finally` block that leaves a running unwind (a coll
 
 ## 32-bit programs (PE32)
 
-`run` starts a 32-bit console program in compatibility mode, on the page tables of a 32-bit program
+`run` starts a 32-bit program in compatibility mode, on the page tables of a 32-bit program
 (`kernel/src/process/win32`). The file is checked as hostile input (image up to 64 MiB, 96 sections, 64 DLLs, 1024
 imports); an image whose own address is not free is relocated. Every import goes to a stub that turns the 32-bit
 arguments into a call of the 64-bit layer, so the same rules about writes and the overlay apply.
 
-- Only functions of `kernel32.dll` (`kernel/src/process/win32/table.rs`): files, console, heap, time, environment,
-  code pages and what the start-up of Microsoft's static C runtime asks for, so a console program built with
-  `cl /MT` runs. A call of anything else ends the program and names it.
+- Of `kernel32.dll` (`kernel/src/process/win32/table.rs`): files, console, heap, time, environment, code pages and
+  what the start-up of Microsoft's static C runtime asks for, so a console program built with `cl /MT` runs.
+  A call of anything that is not there ends the program and names it.
+- Windows (`table_gui.rs`, on the same window layer as for 64-bit programs): classes, windows and the system's
+  controls, the message loop (`GetMessage`, `PeekMessage`, `DispatchMessage`, `SendMessage`, `PostMessage`,
+  `PostQuitMessage`), timers with and without a procedure, painting (`BeginPaint`, brushes, pens, lines, rectangles,
+  text, memory contexts with `BitBlt`, `StretchDIBits`). Mostly the Unicode (`W`) forms only. Window and timer
+  procedures run in the program, from lists the kernel keeps. Not yet: `MessageBox`, dialogs, menus, resources,
+  `CreateDIBSection`, raw input, `GetProcAddress` on `user32.dll` or `gdi32.dll`.
 - DLLs: those the program imports are loaded with it, from its folder, up to 64 (at most 224 MiB). Of the installed
   Windows only the C runtimes are taken, from `\Windows\SysWOW64` (`msvcrt` and `ucrtbase` from there first), so a
   program built with `cl /MD` can run. Exports by name, number and forwarder, `DllMain` at the start (one that fails
@@ -341,8 +347,8 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
   do not block it.
 - An exception (`RaiseException`, a C++ `throw`, a fault) ends the program, whichever thread it is in.
 - Not yet: exception handlers, APCs, thread pools, child processes, overlapped
-  I/O, windows. FS points to the thread environment block with the usual first fields. Tested with programs made for
-  this repository, one of them (by hand) a `cl /MD` program with a DLL.
+  I/O. FS points to the thread environment block with the usual first fields. Tested with programs made for
+  this repository (`z32win.exe` for the windows), one of them (by hand) a `cl /MD` program with a DLL.
 
 ## File mappings
 

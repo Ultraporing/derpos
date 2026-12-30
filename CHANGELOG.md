@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Windows programs (#240, part): combo boxes (drop-down list), progress bars and status bars, `DM_GETDEFID`/`DM_SETDEFID` in dialogs, and `LoadMenu` reads `MENUEX` templates.
+- 32-bit Windows programs can open windows: user32 and gdi32 on the window layer of the 64-bit programs, with window and timer procedures, the message loop, controls and painting (#235). No `MessageBox`, dialogs or menus yet.
 - 32-bit Windows programs can load DLLs while they run: `LoadLibrary`, `GetProcAddress` and `FreeLibrary` with `DllMain` attach and detach under the loader lock, thread notifications and `__declspec(thread)` data (#235).
 - SMAP (#234, part): where the CPU has it, the kernel reaches a program's memory only through one checked place (`usercopy`); any other access faults. Every interrupt and exception clears the flag that would open it. The tests run on a QEMU CPU with SMEP and SMAP.
 - XFS writing (#271): version 5 volumes with blocks of 1 and 2 KiB are written too (directory blocks of 4 KiB, also ones Linux spread over separate blocks; names can be removed from such a folder on a full volume). Every directory block is now verified before a folder is rewritten. Checked with `xfs_repair -n` and Linux mounts, also replaying the log after sampled power cuts.
