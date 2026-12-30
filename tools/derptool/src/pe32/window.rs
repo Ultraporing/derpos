@@ -30,6 +30,7 @@ const USER32: &[&str] = &[
     "GetWindowLongW",
     "SetWindowTextW",
     "GetWindowTextW",
+    "SendDlgItemMessageW",
 ];
 const GDI32: &[&str] = &["CreateSolidBrush", "DeleteObject", "GetPixel", "SetBkMode", "SetTextColor", "TextOutW"];
 const BLUE: u32 = 0x00C0_6020;
@@ -246,6 +247,43 @@ fn timer_procedure(p: &mut Program) -> u32 {
     start
 }
 
+/// A combo box, a progress bar and a status bar: the messages whose `lparam` is an address of the program.
+fn controls(p: &mut Program, at: &Places) {
+    p.invoke("InitCommonControlsEx", &[Number(0)]);
+    p.expect(1);
+    let hwnd = Value(at.hwnd);
+    let n = Number;
+    for (class, id) in [("combobox", 8), ("msctls_progress32", 9), ("msctls_statusbar32", 10)] {
+        let class = p.wide(class);
+        let child = [n(0), At(class), n(0), n(0x5000_0000), n(200), n(100), n(120), n(90), hwnd, n(id), n(0), n(0)];
+        p.invoke("CreateWindowExW", &child);
+        p.expect_some();
+    }
+    let (item, text) = (p.wide("Item"), p.space(32));
+    // CB_ADDSTRING, CB_GETLBTEXT
+    p.invoke("SendDlgItemMessageW", &[hwnd, n(8), n(0x143), n(0), At(item)]);
+    p.expect(0);
+    p.invoke("SendDlgItemMessageW", &[hwnd, n(8), n(0x148), n(0), At(text)]);
+    p.expect(4);
+    p.expect_at(text, u32::from(b'I') | u32::from(b't') << 16);
+    // PBM_GETRANGE with a PBRANGE
+    let range = p.space(8);
+    p.invoke("SendDlgItemMessageW", &[hwnd, n(9), n(0x407), n(1), At(range)]);
+    p.expect(0);
+    p.expect_at(range + 4, 100);
+    // SB_SETPARTS, SB_SETTEXTW, SB_GETTEXTW
+    let parts = p.space(8);
+    p.set((parts - BASE - DATA) as usize, 100);
+    p.set((parts + 4 - BASE - DATA) as usize, u32::MAX);
+    p.invoke("SendDlgItemMessageW", &[hwnd, n(10), n(0x404), n(2), At(parts)]);
+    p.expect(1);
+    p.invoke("SendDlgItemMessageW", &[hwnd, n(10), n(0x40B), n(1), At(item)]);
+    p.expect(1);
+    p.invoke("SendDlgItemMessageW", &[hwnd, n(10), n(0x40D), n(1), At(text)]);
+    p.expect(4);
+    p.print("window: common controls\r\n");
+}
+
 /// Pointers, handles and classes that are wrong are answered with an error.
 fn hostile(p: &mut Program, at: &Places) {
     p.invoke("RegisterClassExW", &[Number(NOWHERE)]);
@@ -270,7 +308,8 @@ fn hostile(p: &mut Program, at: &Places) {
 
 pub fn window() -> Vec<u8> {
     let user = USER32.iter().map(|&n| ("USER32.dll", n)).chain(GDI32.iter().map(|&n| ("GDI32.dll", n)));
-    let imports: Vec<_> = [("KERNEL32.dll", "GetTickCount")].into_iter().chain(user).collect();
+    let other = [("KERNEL32.dll", "GetTickCount"), ("COMCTL32.dll", "InitCommonControlsEx")];
+    let imports: Vec<_> = other.into_iter().chain(user).collect();
     let mut p = Program::new(&imports);
     let at = Places {
         class: p.wide("Derp32"),
@@ -333,6 +372,7 @@ pub fn window() -> Vec<u8> {
         p.invoke("GetWindowLongW", &[hwnd, n(offset)]);
         p.expect(value);
     }
+    controls(&mut p, &at);
     hostile(&mut p, &at);
     p.invoke("SetTimer", &[hwnd, n(1), n(10), n(0)]);
     p.expect(1);

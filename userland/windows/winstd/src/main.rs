@@ -4,6 +4,7 @@
 mod alertable;
 mod badptr;
 mod chainforged;
+mod common;
 mod completion;
 mod crt;
 mod cxx;
@@ -92,6 +93,7 @@ fn main() {
         Some("sysui") => sysui::run(),
         Some("menus") => menus::run(),
         Some("keys") => keys::run(),
+        Some("common") => common::run(),
         Some("msgbox") => msgbox::run(),
         Some("names") => names::run(),
         Some("wave") => wave::run(),

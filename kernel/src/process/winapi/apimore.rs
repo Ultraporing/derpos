@@ -89,4 +89,7 @@ pub(super) const MORE_API: &[&str] = &[
     "getprotobyname",
     "getprotobynumber",
     "gethostbyaddr",
+    // comctl32 (commoncontrols.rs)
+    "InitCommonControls",
+    "InitCommonControlsEx",
 ];

@@ -345,8 +345,8 @@ pub fn program() -> Vec<u8> {
 
 /// Calls a function DerpOS does not provide to 32 bit programs.
 pub fn unknown_import() -> Vec<u8> {
-    let mut p = Program::new(&[("USER32.dll", "MessageBoxA")]);
-    p.call("MessageBoxA");
+    let mut p = Program::new(&[("USER32.dll", "MessageBeep")]);
+    p.call("MessageBeep");
     p.put(&[0xC3]);
     p.file(false)
 }

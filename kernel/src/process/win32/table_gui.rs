@@ -100,7 +100,11 @@ pub(super) const USER32: &[Function] = &[
     f("DerpMenuOpen", 4, 0),
     f("DerpMenuResult", 1, 0),
     f("DerpDialogKey", 3, 0),
+    // a message to a control of a dialog (`calls.rs` turns it into `SendMessageW`)
+    f("SendDlgItemMessageW", 5, 0),
 ];
+
+pub(super) const COMCTL32: &[Function] = &[f("InitCommonControls", 0, 0), f("InitCommonControlsEx", 1, 1)];
 
 pub(super) const GDI32: &[Function] = &[
     f("CreateSolidBrush", 1, 0),

@@ -37,7 +37,6 @@ const IN_PROGRAM: &[&str] = &[
     "CreateDialogIndirectParamW",
     "EndDialog",
     "IsDialogMessageW",
-    "SendDlgItemMessageW",
     "SetDlgItemTextW",
     "GetDlgItemTextW",
     "SetDlgItemInt",
@@ -322,7 +321,8 @@ impl Loader {
             callbacks: image.tls.as_ref().map_or_else(Vec::new, |t| t.callbacks.clone()),
             needs: Vec::new(),
             refs: 0,
-            pinned: false,
+            // the dialog class it registers names its code: it stays
+            pinned: stem == OWN,
             queued: false,
             started: false,
             quiet: false,
