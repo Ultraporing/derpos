@@ -27,13 +27,15 @@ pub struct Vga {
     pub mode: u8,
     /// The VESA mode, if one is set (vbe.rs).
     pub vbe: Option<super::vbe::Active>,
+    /// The colour select register of the CGA modes (cga.rs).
+    pub(super) cga: u8,
     pub(super) palette: [[u8; 3]; 256],
     write_index: u8,
     read_index: u8,
     write_phase: u8,
     read_phase: u8,
     mask: u8,
-    last_shown: u64,
+    pub(super) last_shown: u64,
     /// Unchained (planar) memory: sequencer, graphics controller and CRT controller registers and the 4 planes.
     seq_index: u8,
     seq: [u8; 8],
@@ -53,6 +55,7 @@ impl Vga {
         Vga {
             mode: 3,
             vbe: None,
+            cga: 0,
             palette: default_palette(),
             write_index: 0,
             read_index: 0,
@@ -145,6 +148,7 @@ impl<H: Host> Dos<H> {
         // the same mode again keeps its window
         if self.vga.mode != 0x13 {
             self.leave_graphics();
+            self.close_text_screen();
             self.host.graphics(true, 320, 200)?;
         }
         if let Some(ram) = self.guest(0xA000, 0, SIZE) {
@@ -187,6 +191,12 @@ impl<H: Host> Dos<H> {
         self.vga.last_shown = now;
         if let Some((width, height, rgb)) = self.vbe_picture() {
             return self.host.show(width, height, &rgb);
+        }
+        if super::cga::is_cga(self.vga.mode) {
+            if let Some((width, height, rgb)) = self.cga_picture() {
+                self.host.show(width, height, &rgb);
+            }
+            return;
         }
         self.flush_planes();
         let unchained = self.vga.seq[4] & 8 == 0;
@@ -280,6 +290,10 @@ impl<H: Host> Dos<H> {
                     self.indexed(base, true, value);
                 }
                 return true;
+            }
+            0x3D9 => {
+                self.vga.cga = value;
+                self.vga.last_shown = 0;
             }
             0x3C6 => self.vga.mask = value,
             0x3C7 => {

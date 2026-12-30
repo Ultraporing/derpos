@@ -9,6 +9,7 @@
 
 mod audio;
 mod bios;
+mod cga;
 mod disk;
 mod dma;
 mod dpmi;
@@ -39,6 +40,7 @@ mod timer;
 mod vbe;
 mod vbe_display;
 mod vga;
+mod video_bios;
 mod xms;
 
 pub use keys::GuestKey;
@@ -183,8 +185,11 @@ pub struct Dos<H: Host> {
     /// The current directory below the root of the program's volume, with '/' and without a leading one.
     cwd: String,
     cursor: (u8, u8),
-    /// The BIOS keyboard buffer (ASCII, scan code) and the scan codes the keyboard controller still holds.
-    typed: VecDeque<(u8, u8)>,
+    /// The scan code of a key without a character that INT 21h console input still owes (the BIOS keyboard buffer
+    /// itself is in guest memory, keys.rs), and the scan codes the keyboard controller still holds.
+    pending_scan: Option<u8>,
+    /// When INT 15h 86h last looked after keys, screen and sound (time stamp counter).
+    serviced: u64,
     scans: VecDeque<u8>,
     keyboard_busy: bool,
     timer: Timer,
@@ -222,7 +227,8 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         dma: dma::Dma::default(),
         cwd: String::new(),
         cursor: (0, 0),
-        typed: VecDeque::new(),
+        pending_scan: None,
+        serviced: 0,
         scans: VecDeque::new(),
         keyboard_busy: false,
         timer: Timer::new(),
@@ -238,6 +244,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
+    dos.init_keyboard();
     dos.init_text();
     dos.install_ems();
     if dos.host.dpmi() {

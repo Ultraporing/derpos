@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Hardening (#234, part): the identity map of all memory is out of every program's page tables and out of the kernel's own; only firmware calls, Linux driver modules and the start of the other processors run with it. Programs that are not position independent can now use 2 MiB to 1 GiB on every machine (no memory is set aside for them any more, and `memmap` no longer reports a range). `security` shows the state.
+- DOS programs (#237): the CGA graphics modes 4, 5 and 6 work; VGA detection (INT 10h 1A00h, 12h) answers; arrow and function keys reach programs that read through INT 21h; Shift, Ctrl and Alt no longer put empty keys into the buffer and show in the shift flags; the BIOS keyboard buffer is in the data area; INT 21h 0Ch flushes and reads; INT 15h 86h really waits and INT 1Ah 02h/04h give time and date.
 - 32-bit Windows programs have exception handling: faults and `RaiseException` reach the handlers at `fs:[0]`
   (`__try`, C++ exceptions of Microsoft's compiler, vectored handlers, the unhandled exception filter), and what
   nobody handles ends only that program (#235).

@@ -64,10 +64,10 @@ impl<H: Host> Dos<H> {
         let function = self.ah();
         match function {
             0x00 => self.end_program(0),
-            0x01 | 0x07 | 0x08 => match self.read_key(true) {
-                Some((c, _)) => {
+            0x01 | 0x07 | 0x08 => match self.read_char(true) {
+                Some(c) => {
                     self.set_al(c);
-                    if function == 1 {
+                    if function == 1 && c != 0 {
                         self.out(&[c]);
                     }
                 }
@@ -81,7 +81,7 @@ impl<H: Host> Dos<H> {
                 let c = self.reg(Reg::Dx) as u8;
                 if c != 0xFF {
                     self.out(&[c]);
-                } else if let Some((c, _)) = self.read_key(false) {
+                } else if let Some(c) = self.read_char(false) {
                     self.set_al(c);
                     self.zero(false);
                 } else {
@@ -102,12 +102,12 @@ impl<H: Host> Dos<H> {
             }
             0x0A => self.buffered_input(),
             0x0B => {
-                let ready = self.peek_key().is_some();
+                let ready = self.char_ready();
                 self.set_al(if ready { 0xFF } else { 0 });
             }
-            0x0C => {} // flush the keyboard buffer and call: the nested function is not served
+            0x0C => self.flush_and_call(),
             0x0E => self.put(Reg::Ax, 0x0300 | 3), // select drive: 3 logical drives
-            0x19 => self.set_al(2), // the current drive is C:
+            0x19 => self.set_al(2),                // the current drive is C:
             0x1A => self.dta = (self.reg(Reg::Ds), self.reg(Reg::Dx)),
             // the vectors of a protected mode program are its own ones, not the real mode table
             0x25 if self.in_protected() => {
@@ -211,6 +211,18 @@ impl<H: Host> Dos<H> {
                     self.fail(INVALID_FUNCTION)
                 }
             }
+        }
+    }
+
+    /// 0Ch: empty the keyboard buffer, then do the input function AL names.
+    fn flush_and_call(&mut self) {
+        self.flush_keys();
+        let next = self.al();
+        if matches!(next, 0x01 | 0x06 | 0x07 | 0x08 | 0x0A) {
+            self.set_ah(next);
+            self.dos();
+        } else {
+            self.set_al(0);
         }
     }
 
@@ -331,7 +343,7 @@ impl<H: Host> Dos<H> {
 }
 
 /// (year, month, day, weekday with 0 = Sunday) of the local date.
-fn date() -> (u16, u8, u8, u8) {
+pub(super) fn date() -> (u16, u8, u8, u8) {
     let Some((c, _)) = crate::clock::local::local_time() else { return (1980, 1, 1, 2) };
     let (y, m, d) = (c.year, c.month as i64, c.day as i64);
     // Zeller-like day of week (Sakamoto)
@@ -341,7 +353,7 @@ fn date() -> (u16, u8, u8, u8) {
     (y as u16, m as u8, d as u8, weekday as u8)
 }
 
-fn time() -> (u8, u8, u8) {
+pub(super) fn time() -> (u8, u8, u8) {
     match crate::clock::local::local_time() {
         Some((c, _)) => (c.hour as u8, c.minute as u8, c.second as u8),
         None => (0, 0, 0),
