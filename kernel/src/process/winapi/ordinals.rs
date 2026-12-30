@@ -5,6 +5,7 @@ pub(super) fn known(stem: &str, ordinal: u64) -> Option<&'static str> {
     let table: &[(u64, &str)] = match stem {
         "ws2_32" | "wsock32" => WS2_32,
         "oleaut32" => OLEAUT32,
+        "comctl32" => &[(17, "InitCommonControls")],
         _ => return None,
     };
     table.iter().find(|(n, _)| *n == ordinal).map(|(_, name)| *name)

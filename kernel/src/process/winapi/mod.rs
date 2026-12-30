@@ -118,6 +118,7 @@ mod apimore;
 mod apinames;
 mod blit;
 mod cmdline;
+mod commoncontrols;
 mod completion;
 mod coninput;
 mod controls;
@@ -329,7 +330,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 54] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 55] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -364,6 +365,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 54] = [
     menus::call,
     dialogkeys::call,
     controls::call,
+    commoncontrols::call,
     window::call,
     dib::call,
     memdc::call,

@@ -1,4 +1,4 @@
-//! The controls of the system (classes BUTTON, STATIC, EDIT and LISTBOX): created as children of a program's window
+//! The controls of the system (classes BUTTON, STATIC, EDIT, LISTBOX and those of commoncontrols.rs): created as children of a program's window
 //! and drawn by the desktop (gui/native_children.rs).
 
 use super::*;
@@ -25,6 +25,9 @@ pub(super) fn create(p: &mut Process, rsp: u64, a: [u64; 4], class: &str, parent
 
 /// `SendMessage` to a control; the messages that carry text move it here.
 fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
+    if let Some(result) = super::commoncontrols::message(p, handle, message, wparam, lparam) {
+        return result;
+    }
     match message {
         // LB_ADDSTRING, LB_INSERTSTRING (at -1: the end)
         0x180 | 0x181 => {

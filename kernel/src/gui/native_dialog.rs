@@ -4,6 +4,7 @@
 
 use super::native::{Native, WM_KEYDOWN, WM_SYSCHAR, with};
 use super::native_children::{BUTTON, CHECKBOX, Child, GROUP, RADIO, STATIC, click, note};
+use super::native_common::{self as common, PROGRESS, STATUS};
 use alloc::string::String;
 
 const VK_TAB: u64 = 0x09;
@@ -43,7 +44,7 @@ pub fn mnemonic(text: &str) -> Option<char> {
 
 /// Can the control take the focus?
 fn focusable(c: &Child) -> bool {
-    c.enabled && c.kind != STATIC && c.kind != GROUP
+    c.enabled && !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS)
 }
 
 /// The place `steps` after `from` in a ring of `length`.
@@ -75,6 +76,7 @@ pub fn next_in_group(children: &[Child], from: usize, backwards: bool) -> Option
 }
 
 fn focus(w: &mut Native, index: usize) {
+    common::close(w);
     (w.focus, w.cues) = (Some(index), true);
 }
 
@@ -154,6 +156,17 @@ pub fn key(w: &mut Native, message: u32, wparam: u64, shift: bool) -> bool {
     true
 }
 
+/// `DM_GETDEFID`: the id of the default button with `DC_HASDEFID` above it, 0 without one.
+pub fn default_id(id: u32) -> u64 {
+    let find = |w: &Native| w.children.iter().find(|c| c.default).map(|c| 0x534B_0000 | c.control & 0xFFFF);
+    super::native::peek(id, find).flatten().unwrap_or(0)
+}
+
+/// `DM_SETDEFID`: the push button with this id is the default one now, the others are not.
+pub fn set_default(id: u32, control: u64) {
+    with(id, |w| w.children.iter_mut().filter(|c| c.kind == BUTTON).for_each(|c| c.default = c.control == control));
+}
+
 /// `key` for the window `id`.
 pub fn window_key(id: u32, message: u32, wparam: u64, shift: bool) -> bool {
     with(id, |w| key(w, message, wparam, shift)).unwrap_or(false)
@@ -177,6 +190,7 @@ pub fn selftest() -> bool {
         items: alloc::vec::Vec::new(),
         selected: None,
         top: 0,
+        common: Default::default(),
     };
     // a tab stop, then a group of three whose middle one is disabled
     let c = [child(true, true, true), child(true, true, true), child(false, false, false), child(false, false, true)];

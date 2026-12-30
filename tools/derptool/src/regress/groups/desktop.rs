@@ -62,6 +62,7 @@ pub const GUI_WIN: Group = Group {
         "desktop: a 16 bit Windows program's menu, button, modal dialog and controls",
         "desktop: menus, controls, dialogs and minimising of a Windows program",
         "desktop: keyboard navigation in menus and dialogs of a Windows program",
+        "desktop: combo box, progress bar, status bar and MENUEX of a Windows program",
     ],
     run: g_gui_win,
 };

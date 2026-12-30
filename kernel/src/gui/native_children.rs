@@ -1,7 +1,8 @@
-//! The controls of a program's window (classes BUTTON, STATIC, EDIT and LISTBOX): drawn by the desktop, changed by the
-//! program's messages and by the user's keys and clicks.
+//! The controls of a program's window (classes BUTTON, STATIC, EDIT and LISTBOX; the others are in native_common.rs):
+//! drawn by the desktop, changed by the program's messages and by the user's keys and clicks.
 
 use super::native::{Event, Native, WM_COMMAND, near, with};
+use super::native_common::{self as common, COMBO, Common, PROGRESS, STATUS};
 use crate::text;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -36,6 +37,7 @@ pub struct Child {
     pub items: Vec<String>,
     pub selected: Option<usize>,
     pub top: usize, // the first row shown
+    pub common: Common,
 }
 
 /// The kind of a control of the system's classes (in lower case) and whether it is an automatic radio button.
@@ -51,6 +53,9 @@ pub fn control_kind(class: &str, style: u64) -> Option<(u8, bool)> {
         "static" => (STATIC, false),
         "edit" => (EDIT, false),
         "listbox" => (LISTBOX, false),
+        "combobox" => (COMBO, false),
+        "msctls_progress32" => (PROGRESS, false),
+        "msctls_statusbar32" => (STATUS, false),
         _ => return None,
     })
 }
@@ -58,7 +63,7 @@ pub fn control_kind(class: &str, style: u64) -> Option<(u8, bool)> {
 /// Handles of controls: this plus the window id times 256 plus the index.
 pub const CHILD_BASE: u64 = 0x4000_0000;
 
-fn split(handle: u64) -> (u32, usize) {
+pub(super) fn split(handle: u64) -> (u32, usize) {
     let at = handle.wrapping_sub(CHILD_BASE);
     ((at / 256) as u32, (at % 256) as usize)
 }
@@ -70,6 +75,8 @@ pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), te
         }
         let handle = CHILD_BASE + id as u64 * 256 + w.children.len() as u64;
         let rect = (near(rect.0), near(rect.1), near(rect.2), near(rect.3));
+        // the title of a status bar is the text of its first part
+        let items = if kind == STATUS { alloc::vec![text.clone()] } else { Vec::new() };
         w.children.push(Child {
             handle,
             control,
@@ -83,9 +90,10 @@ pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), te
             enabled: true,
             default: false,
             prefix: true,
-            items: Vec::new(),
+            items,
             selected: None,
             top: 0,
+            common: Common::new(),
         });
         handle
     })
@@ -124,11 +132,19 @@ pub fn child_enabled(handle: u64) -> Option<bool> {
 }
 
 pub fn set_child_text(handle: u64, text: String) -> bool {
-    with_child(handle, |c| c.text = text).is_some()
+    with_child(handle, |c| match c.kind {
+        STATUS => c.items[0] = text,
+        _ => c.text = text,
+    })
+    .is_some()
 }
 
 pub fn child_text(handle: u64) -> Option<String> {
-    with_child(handle, |c| c.text.clone())
+    with_child(handle, |c| match c.kind {
+        STATUS => c.items.first().cloned().unwrap_or_default(),
+        COMBO => c.selected.and_then(|at| c.items.get(at)).cloned().unwrap_or_default(),
+        _ => c.text.clone(),
+    })
 }
 
 pub(super) fn note(w: &mut Native, code: u64, control: u64, handle: u64) {
@@ -150,7 +166,7 @@ fn show_selected(child: &mut Child) {
 pub fn child_at(w: &Native, x: i32, y: i32) -> Option<usize> {
     w.children.iter().position(|c| {
         let inside = x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3;
-        c.kind != STATIC && c.kind != GROUP && c.enabled && inside
+        !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS) && c.enabled && inside
     })
 }
 
@@ -168,6 +184,7 @@ pub fn press_child(w: &mut Native, index: usize, y: i32) {
                 note(w, 1, control, handle); // LBN_SELCHANGE
             }
         }
+        COMBO => common::press(w, index),
         _ => {
             w.focus = Some(index);
             w.pressed = Some(index);
@@ -221,6 +238,9 @@ pub fn key(id: u32, c: char) -> bool {
             return true;
         }
         let (control, handle) = (child.control, child.handle);
+        if child.kind == COMBO {
+            return common::key(w, index, c);
+        }
         if child.kind == LISTBOX {
             let at = match (c, child.selected) {
                 (text::UP, Some(at)) => at.saturating_sub(1),
@@ -258,6 +278,9 @@ pub fn key(id: u32, c: char) -> bool {
 /// The wheel over a list box scrolls it; false if there is none under the pointer.
 pub fn wheel(id: u32, x: i32, y: i32, down: i32) -> bool {
     with(id, |w| {
+        if common::wheel(w, x, y, down) {
+            return true;
+        }
         let Some(child) = child_at(w, x, y).map(|i| &mut w.children[i]).filter(|c| c.kind == LISTBOX) else {
             return false;
         };
@@ -287,6 +310,7 @@ pub fn dialog_code(handle: u64) -> u64 {
         EDIT => 0x0001 | 0x0008 | 0x0080, // arrows, selecting text, characters
         LISTBOX => 0x0001 | 0x0080,       // arrows, characters
         RADIO => 0x2000 | 0x0040,         // a button that is a radio button
+        COMBO => 0x0001 | 0x0080,         // arrows, characters
         BUTTON => 0x2000 | if child.default { 0x10 } else { 0x20 },
         CHECKBOX => 0x2000,
         _ => 0x0100, // static

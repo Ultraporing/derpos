@@ -1,5 +1,6 @@
 //! gui
 
+mod common;
 mod files;
 mod keys;
 mod menus;
@@ -315,6 +316,7 @@ pub fn g_gui_win(r: &mut R) {
     r.check("desktop: a 16 bit Windows program's menu, button, modal dialog and controls", ok);
     menus::check(r, &udisk);
     keys::check(r, &udisk);
+    common::check(r, &udisk);
 }
 
 pub fn g_gui_bgout(r: &mut R) {

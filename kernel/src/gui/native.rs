@@ -301,6 +301,10 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
         if message == WM_LBUTTONDOWN {
             w.cues = false;
         }
+        // an open drop-down list lies over everything else
+        if message == WM_LBUTTONDOWN && super::native_common::press_dropped(w, x, y) {
+            return true;
+        }
         match (message, over) {
             (WM_LBUTTONDOWN, Some(index)) => {
                 press_child(w, index, y);

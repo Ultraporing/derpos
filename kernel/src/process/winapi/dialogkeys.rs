@@ -39,7 +39,12 @@ fn set_focus(p: &mut Process, handle: u64) -> u64 {
         None => window_of(p, handle).map(|id| (id, None)),
     };
     let Some((id, child)) = target else { return 0 };
-    native::with(id, |w| (w.focus, w.cues) = (child, child.is_some()));
+    native::with(id, |w| {
+        if w.focus != child {
+            crate::gui::native_common::close(w);
+        }
+        (w.focus, w.cues) = (child, child.is_some());
+    });
     p.winx.focus_window = id;
     before
 }
@@ -87,11 +92,16 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "IsWindowEnabled" => enabled(p, a[0]) as u64,
         "GetNextDlgTabItem" => next_item(p, a, false),
         "GetNextDlgGroupItem" => next_item(p, a, true),
-        // DerpDialogKey(dialog, message, wparam): 1 if the key moved the focus or pressed a button
-        "DerpDialogKey" => window_of(p, a[0]).is_some_and(|id| {
-            let shift = p.winx.key_mods & 1 != 0;
-            dialog::window_key(id, a[1] as u32, a[2], shift)
-        }) as u64,
+        // DerpDialogKey(dialog, message, wparam): 1 if the key moved the focus or pressed a button; also the dialog
+        // messages derpbase.dll cannot answer itself: DM_GETDEFID and DM_SETDEFID
+        "DerpDialogKey" => window_of(p, a[0]).map_or(0, |id| match a[1] as u32 {
+            0x400 => dialog::default_id(id),
+            0x401 => {
+                dialog::set_default(id, a[2] & 0xFFFF);
+                1
+            }
+            message => dialog::window_key(id, message, a[2], p.winx.key_mods & 1 != 0) as u64,
+        }),
         _ => return Done::Next,
     };
     Done::Return(result)
