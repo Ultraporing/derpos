@@ -13,14 +13,8 @@ const TLS_ROOM: u64 = 4 << 20;
 /// The most modules with thread local storage.
 const TLS_MODULES: usize = 64;
 /// The functions that load and free DLLs, with their number of arguments.
-const LOADING: &[(&str, u8)] = &[
-    ("LoadLibraryA", 1),
-    ("LoadLibraryW", 1),
-    ("LoadLibraryExA", 3),
-    ("LoadLibraryExW", 3),
-    ("GetProcAddress", 2),
-    ("FreeLibrary", 1),
-];
+const LOADING: &[(&str, u8)] =
+    &[("LoadLibraryA", 1), ("LoadLibraryW", 1), ("LoadLibraryExA", 3), ("LoadLibraryExW", 3), ("FreeLibrary", 1)];
 
 /// The code being made; it lies at `STUBS`.
 struct Code<'a>(&'a mut Vec<u8>);
@@ -162,6 +156,17 @@ pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
         c.listed(number as u32, drive);
         c.put(&[0xC2, arguments * 4, 0]); // ret n
         c.patch(name, &[], at);
+    }
+    // GetProcAddress takes the loader lock only if the kernel says (-1) that a forwarder has to be followed
+    if let Some(number) = FUNCTIONS.iter().position(|f| f.name == "GetProcAddress") {
+        let at = c.here();
+        c.system(number as u32);
+        c.put(&[0x83, 0xF8, 0xFF]); // cmp eax, -1
+        let done = c.forward(&[0x0F, 0x85]);
+        c.listed(PROC_LOCKED, drive);
+        c.land(done);
+        c.put(&[0xC2, 0x08, 0x00]); // ret 8
+        c.patch("GetProcAddress", &[], at);
     }
     // (module, code): the DLL goes, then the thread ends as with ExitThread(code)
     if let Some(number) = FUNCTIONS.iter().position(|f| f.name == "FreeLibraryAndExitThread") {

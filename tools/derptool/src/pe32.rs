@@ -13,7 +13,7 @@ mod dll;
 mod load;
 mod threads;
 pub use dll::{failing_dll, failing_program, library, library_user};
-pub use load::{dependency, loader, plugin};
+pub use load::{dependency, flags, loader, plugin, waiting};
 pub use threads::{last_thread, stopped_threads, thread_fault, thread_library, threads};
 
 const KERNEL32: &[&str] = &[

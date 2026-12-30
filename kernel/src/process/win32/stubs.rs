@@ -18,6 +18,8 @@ pub(super) const NEXT_CALL: u32 = u32::MAX - 6;
 pub(super) const BEGIN_START: u32 = u32::MAX - 7;
 pub(super) const BEGIN_ATTACH: u32 = u32::MAX - 8;
 pub(super) const BEGIN_DETACH: u32 = u32::MAX - 9;
+/// `GetProcAddress` under the loader lock.
+pub(super) const PROC_LOCKED: u32 = u32::MAX - 10;
 /// The number of the first stub of a function that is missing.
 pub(super) const MISSING: u32 = 0x1_0000;
 /// Different functions that are not there, over the program and all its DLLs.

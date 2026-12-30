@@ -5,7 +5,8 @@ use super::*;
 
 /// The handle of KERNEL32, which is no file.
 pub(super) const KERNEL: u32 = 0x7FFF_0000;
-/// ERROR_MOD_NOT_FOUND
+/// ERROR_INVALID_PARAMETER and ERROR_MOD_NOT_FOUND
+const INVALID: u32 = 87;
 const NO_MODULE: u32 = 126;
 
 /// Does `name` mean the program: its file name, with or without `.exe`, or its whole path?
@@ -47,6 +48,37 @@ fn text(p: &mut Process, address: u64, wide: bool) -> Option<String> {
     if wide { p.wide(address, 260) } else { p.path(address) }
 }
 
+/// `GetModuleHandleEx(flags, name or address, &module)`: the module counts as loaded once more, or stays for good
+/// (PIN), unless UNCHANGED_REFCOUNT says to leave it.
+fn handle_ex(p: &mut Process, args: &[u64; 8]) -> u64 {
+    const PIN: u64 = 1;
+    const UNCHANGED: u64 = 2;
+    const FROM_ADDRESS: u64 = 4;
+    let [flags, what, out, ..] = *args;
+    if out == 0 || flags > (PIN | UNCHANGED | FROM_ADDRESS) || flags & (PIN | UNCHANGED) == PIN | UNCHANGED {
+        p.set_error(INVALID);
+        return 0;
+    }
+    let module = match what {
+        0 => p.win32.as_ref().map_or(0, |w| w.image),
+        at if flags & FROM_ADDRESS != 0 => holding(p, at.wrapping_sub(BASE) as u32),
+        at => text(p, at, true).map_or(0, |n| named(p, &n)),
+    };
+    p.store_dword(out, module);
+    if module == 0 {
+        p.set_error(NO_MODULE);
+    }
+    if let Some(w) = p.win32.as_mut()
+        && let Some(i) = w.loader.index(module)
+        && flags & UNCHANGED == 0
+    {
+        let m = &mut w.loader.modules[i];
+        m.pinned |= flags & PIN != 0;
+        m.refs = m.refs.saturating_add(1);
+    }
+    (module != 0) as u64
+}
+
 /// The answer to `name`, or None if it asks nothing about modules. `args` hold the kernel's addresses already.
 pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> {
     let image = p.win32.as_ref().map_or(0, |w| w.image);
@@ -65,17 +97,7 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> 
             };
             found(p, module)
         }
-        // (flags, name or address, &module)
-        "GetModuleHandleExW" => {
-            const FROM_ADDRESS: u64 = 4;
-            let module = match args[1] {
-                0 => image,
-                at if args[0] & FROM_ADDRESS != 0 => holding(p, at.wrapping_sub(BASE) as u32),
-                at => text(p, at, true).map_or(0, |n| named(p, &n)),
-            };
-            p.store_dword(args[2], module);
-            found(p, module).min(1)
-        }
+        "GetModuleHandleExW" => handle_ex(p, args),
         // the file of a DLL; the program's own is asked of the 64 bit layer
         "GetModuleFileNameW" => {
             let module = p.win32.as_ref()?.loader.modules.iter().find(|m| m.base as u64 == args[0])?;

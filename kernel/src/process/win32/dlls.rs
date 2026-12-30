@@ -18,6 +18,8 @@ const FORWARDS: u32 = 8;
 /// The most names of missing DLL files that are remembered.
 const ABSENT: usize = 1024;
 
+const BIG: &str = "the DLLs of the program are too big";
+
 pub(super) type Fetch<'a> = &'a mut dyn FnMut(&str) -> Option<Vec<u8>>;
 
 /// A DLL that is loaded.
@@ -57,8 +59,11 @@ pub(super) struct Loader {
     pub stubs: Stubs,
     /// How much of the stubs' code is in the program's memory.
     pub placed: usize,
-    /// Where what a DLL needs is looked for, with their separators.
+    /// Where what a DLL needs is looked for, with their separators; `no_installed` leaves out the installed Windows.
     pub folders: Vec<String>,
+    pub no_installed: bool,
+    /// Ranges among the DLLs that the program has memory of its own in.
+    pub occupied: Vec<(u64, u64)>,
     pub absent: BTreeSet<String>,
     pub budget: Budget,
 }
@@ -100,14 +105,14 @@ pub(super) fn is_system(stem: &str) -> bool {
 }
 
 /// The files the module `stem` may be, in the order of the search.
-pub(super) fn candidates(folders: &[String], file: &str, stem: &str) -> Vec<String> {
+pub(super) fn candidates(folders: &[String], file: &str, stem: &str, no_installed: bool) -> Vec<String> {
     let installed = format!("/@syswow64/{stem}.dll");
     // the name as the import has it: a volume may tell upper case from lower case
     let mut list: Vec<String> = folders.iter().map(|folder| format!("{folder}{file}")).collect();
     match stem {
         // a copy planted beside a program must not replace the system's two C runtimes
         "msvcrt" | "ucrtbase" => list.insert(0, installed),
-        _ if RUNTIME_DLLS.contains(&stem) => list.push(installed),
+        _ if RUNTIME_DLLS.contains(&stem) && !no_installed => list.push(installed),
         _ => {}
     }
     list
@@ -147,10 +152,11 @@ impl Loader {
             return Ok(Some(index));
         }
         let plain = !stem.is_empty() && !stem.starts_with('.') && !stem.contains(':');
-        if !plain || self.absent.contains(&stem) {
+        // at a limit nothing is known about the file: it is not remembered as absent
+        if !plain || self.absent.contains(&stem) || self.full(depth) {
             return Ok(None);
         }
-        let list = candidates(&self.folders, &file_name(dll, &stem), &stem);
+        let list = candidates(&self.folders, &file_name(dll, &stem), &stem, self.no_installed);
         let found = self.load(&stem, &list, depth, fetch)?;
         if found.is_none() && self.absent.len() < ABSENT {
             self.absent.insert(stem);
@@ -188,7 +194,7 @@ impl Loader {
     }
 
     /// The export `name` of module number `index`: its address, or the DLL and name it is forwarded to.
-    fn export_of(&self, index: usize, name: &str) -> Option<Result<u32, (String, String)>> {
+    pub(super) fn export_of(&self, index: usize, name: &str) -> Option<Result<u32, (String, String)>> {
         let module = &self.modules[index];
         let at = module.exports.binary_search_by(|e| e.name.as_str().cmp(name)).ok()?;
         match &module.exports[at].target {
@@ -217,10 +223,15 @@ impl Loader {
         Ok(0)
     }
 
+    fn full(&self, depth: u32) -> bool {
+        depth > DEPTH || self.modules.len() >= MODULES
+    }
+
     /// Room for `size` bytes among the DLLs: the lowest that is free.
     fn room(&self, size: u64) -> Option<u64> {
         let mut used: Vec<(u64, u64)> =
             self.modules.iter().map(|m| (m.base as u64, m.base as u64 + m.size as u64)).collect();
+        used.extend_from_slice(&self.occupied);
         used.sort_unstable();
         let mut at = AREA.start;
         for (start, end) in used {
@@ -240,13 +251,12 @@ impl Loader {
         depth: u32,
         fetch: Fetch<'_>,
     ) -> Result<Option<usize>, &'static str> {
-        if depth > DEPTH || self.modules.len() >= MODULES {
-            return Ok(None);
+        if self.full(depth) {
+            return Err(BIG);
         }
         let Some((path, file)) = list.iter().find_map(|path| fetch(path).map(|file| (path.clone(), file))) else {
             return Ok(None);
         };
-        const BIG: &str = "the DLLs of the program are too big";
         // the size only chooses the place: the file is checked as it is loaded
         let size = image::size_of(&file).filter(|&s| s <= image::IMAGE_LIMIT).ok_or("not a PE32 DLL")?;
         let base = self.room(size).ok_or(BIG)?;

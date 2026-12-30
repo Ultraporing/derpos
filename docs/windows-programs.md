@@ -323,7 +323,9 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
 - `LoadLibrary`/`LoadLibraryEx`, `GetProcAddress` (also forwarders, which load their DLL) and `FreeLibrary` work
   while the program runs, with `DllMain`, TLS callbacks and `__declspec(thread)` data, also for threads that are there
   already. A name is looked for beside the program, then among the installed C runtimes, then in the current folder; a
-  path means that file (`LOAD_WITH_ALTERED_SEARCH_PATH`: what it needs is looked for in its folder first). A
+  path means that file (`LOAD_WITH_ALTERED_SEARCH_PATH`: what it needs is looked for in its folder first; with a
+  `LOAD_LIBRARY_SEARCH_...` flag only the places it names are searched). Loads as data or without resolving are
+  refused with 50. `GetModuleHandleEx` counts a reference and honours `PIN`. A
   `DllMain` that returns FALSE makes the load fail with 1114, a file that is no 32-bit DLL with 193. The last
   `FreeLibrary` detaches the DLL and what only it needed and gives their memory back.
 - Threads: `CreateThread` (also suspended), `ExitThread`, waits on one or several threads, events, mutexes and

@@ -207,6 +207,7 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
             Ok(0)
         }
         stubs::THREAD_LEAVES => Ok(process.leaving()),
+        stubs::PROC_LOCKED => Ok(process.procedure_locked(esp)),
         stubs::NEXT_CALL => process.next_call(esp),
         stubs::BEGIN_START | stubs::BEGIN_ATTACH | stubs::BEGIN_DETACH => Ok(process.begin(number)),
         // a thread that comes second is stopped on the way back
