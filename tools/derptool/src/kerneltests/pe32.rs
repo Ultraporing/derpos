@@ -3,7 +3,7 @@
 #[path = "../../../../kernel/src/process/win32/image.rs"]
 mod image;
 
-use image::{Budget, is_pe32, load};
+use image::{Budget, is_pe32, load, size_of};
 
 const WINDOW: std::ops::Range<u64> = 0x40_0000..0x3000_0000;
 
@@ -47,6 +47,9 @@ fn the_test_dll_has_its_exports_and_thread_data() {
     let tls = image.tls.unwrap_or_else(|| panic!("no thread local storage"));
     assert_eq!((tls.data, tls.zero, tls.callbacks.len()), (vec![5, 0, 0, 0], 4, 1));
     assert!(load(&crate::pe32::library(), WINDOW, 0x40_0000).is_err());
+    // what places a DLL before it is read
+    assert_eq!(size_of(&crate::pe32::library()), Some(0x4000));
+    assert_eq!(size_of(b"MZ"), None);
     assert!(load_dll(&crate::pe32::program(), 0x3000_0000, &mut Budget::default()).is_err());
 }
 

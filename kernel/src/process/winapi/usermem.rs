@@ -25,7 +25,7 @@ impl Process {
 
     /// A write while the program runs: only into memory it has. `copy_in` maps what is missing, which is for the
     /// loader: here it would take a page of a range that counts as free.
-    pub(super) fn copy_out(&mut self, address: u64, data: &[u8]) -> Result<(), &'static str> {
+    pub(in crate::process) fn copy_out(&mut self, address: u64, data: &[u8]) -> Result<(), &'static str> {
         if !self.accessible(address, data.len() as u64, true) {
             return Err("no such memory");
         }

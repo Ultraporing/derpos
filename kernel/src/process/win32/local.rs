@@ -65,7 +65,7 @@ fn slots(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> {
 
 /// The answer to `name`, or None for a function of the 64 bit layer. `args` hold the kernel's addresses already.
 pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<Result<u64, i32>> {
-    let answered = modules::call(p, name, args).or_else(|| slots(p, name, args));
+    let answered = load::call(p, name, args).or_else(|| modules::call(p, name, args)).or_else(|| slots(p, name, args));
     if let Some(answer) = answered.or_else(|| threads::call(p, name, args)) {
         return Some(Ok(answer));
     }
