@@ -7,13 +7,14 @@ use crate::files::Files;
 use crate::fs::{DirEntry, Kind};
 use crate::gui::trace;
 use crate::gui::viewer::{VIEW_LIMIT, Viewer};
+use crate::i18n::{Phrase, T};
 use alloc::format;
 use alloc::string::String;
 
 impl Browser {
     pub(super) fn open_file(&mut self, files: &mut Files, e: &DirEntry, path: &str, view_only: bool) -> Option<Viewer> {
         if e.size > VIEW_LIMIT {
-            self.status = String::from("file too large to view");
+            self.status = Phrase::new(T::TooLarge);
             return None;
         }
         match files.read(path) {
@@ -25,7 +26,7 @@ impl Browser {
                 Some(viewer)
             }
             Err(error) => {
-                self.status = format!("error: {error}");
+                self.status = Phrase::with(T::ErrorOf, &[error]);
                 None
             }
         }
@@ -34,20 +35,28 @@ impl Browser {
     pub(super) fn properties(&mut self, files: &mut Files, e: &DirEntry, path: &str) {
         let size = match e.kind {
             Kind::Directory => match files.list_dir(path) {
-                Ok(list) => format!("{} entries", list.iter().filter(|x| x.name != "." && x.name != "..").count()),
-                Err(_) => String::from("unknown"),
+                Ok(list) => {
+                    let entries = list.iter().filter(|x| x.name != "." && x.name != "..").count();
+                    Phrase::with(T::Entries, &[&format!("{entries}")])
+                }
+                Err(_) => Phrase::new(T::Unknown),
             },
-            Kind::File => format!("{} bytes", e.size),
-            Kind::Symlink(_) => String::from("a link"),
+            Kind::File => Phrase::with(T::Bytes, &[&format!("{}", e.size)]),
+            Kind::Symlink(_) => Phrase::new(T::ALink),
         };
         let id = self.mounted_name.clone().unwrap_or_default();
         let shown = files.display_name(&id);
         let volume = if shown == id { id } else { format!("{shown} {id}") };
-        let access = if self.writable { "read-write" } else { "read-only" };
-        self.say(
-            "Properties",
-            format!("{}  Type: {}  Size: {size}  Path: {path}  Volume: {volume} ({access})", e.name, type_name(e)),
-        );
+        let access = Phrase::new(if self.writable { T::ReadWrite } else { T::ReadOnly });
+        let parts = [
+            Phrase::plain(e.name.clone()),
+            Phrase::new(type_name(e)),
+            size,
+            Phrase::plain(path),
+            Phrase::plain(volume),
+            access,
+        ];
+        self.say(Phrase::new(T::Properties), Phrase::of(T::PropertiesText, &parts));
     }
 
     fn unique(&self, files: &mut Files, name: &str, numbered_name: bool) -> String {
@@ -68,10 +77,10 @@ impl Browser {
         let result = files.make_dir(&self.entry_path(&name));
         self.refresh(files);
         self.status = match &result {
-            Ok(()) => format!("created {name}"),
-            Err(e) => format!("error: {e}"),
+            Ok(()) => Phrase::with(T::Created, &[&name]),
+            Err(e) => Phrase::with(T::ErrorOf, &[e]),
         };
-        trace::line(&format!("gui: context new folder {name}: {}", self.status));
+        trace::line(&format!("gui: context new folder {name}: {}", self.status.english));
     }
 
     /// Creates an empty file and opens it in the editor.
@@ -86,12 +95,12 @@ impl Browser {
         self.refresh(files);
         match result {
             Ok(()) => {
-                self.status = format!("created {name}");
+                self.status = Phrase::with(T::Created, &[&name]);
                 trace::line(&format!("gui: context new file {name}"));
                 Some(Viewer::new(name, path, b""))
             }
             Err(e) => {
-                self.status = format!("error: {e}");
+                self.status = Phrase::with(T::ErrorOf, &[e]);
                 None
             }
         }
@@ -101,7 +110,7 @@ impl Browser {
     pub(super) fn remount(&mut self, files: &mut Files) {
         match super::super::mounts::remount_writable(files, &self.path) {
             Ok(name) => trace::line(&format!("gui: explorer remounted {name} rw")),
-            Err(e) => self.say("Cannot remount", e),
+            Err(e) => self.say(Phrase::new(T::CannotRemount), Phrase::plain(e)),
         }
         self.refresh(files);
     }
@@ -116,9 +125,9 @@ impl Browser {
         });
         self.refresh(files);
         self.status = match result {
-            Ok(()) => String::from("boot file changed"),
-            Err(e) => format!("error: {e}"),
+            Ok(()) => Phrase::new(T::BootChanged),
+            Err(e) => Phrase::with(T::ErrorOf, &[e]),
         };
-        trace::line(&format!("gui: explorer boot file: {}", self.status));
+        trace::line(&format!("gui: explorer boot file: {}", self.status.english));
     }
 }

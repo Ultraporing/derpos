@@ -5,7 +5,7 @@ use crate::files::{Place, System};
 use crate::gui::draw::{BLACK, Canvas, Rect, button_width};
 use crate::gui::theme;
 use crate::gui::widgets::{BAR_WIDTH, Scrollbar, View};
-use crate::i18n::{T, tr};
+use crate::i18n::{Phrase, T, tr};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -229,7 +229,7 @@ impl Places {
         canvas.fill(Rect::new(side.x, side.y, side.w - 1, HEAD), theme::palette().panel);
         canvas.label(side.x + 6, side.y + 3, tr(T::Places), 10, BLACK);
         if self.list.is_empty() {
-            canvas.label(side.x + 6, side.y + HEAD + 4, "no volumes found", 23, 0x606060);
+            canvas.label(side.x + 6, side.y + HEAD + 4, tr(T::NoVolumes), 23, 0x606060);
         }
         let (rows, top) = (self.inner(side), self.top(side));
         for n in top..(top + Self::visible(side)).min(self.rows()) {
@@ -241,7 +241,7 @@ impl Places {
                 }
                 Row::Header => {
                     canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), theme::palette().panel);
-                    canvas.label(r.x + 6, r.y + 10, "Drives", 10, BLACK);
+                    canvas.label(r.x + 6, r.y + 10, tr(T::Drives), 10, BLACK);
                     continue;
                 }
                 Row::Place(i) => i,
@@ -283,20 +283,23 @@ impl Places {
             let state = match (is_mounted, &place.refusal) {
                 (true, _) => {
                     if volume.is_some_and(|m| m.1) {
-                        "read-write"
+                        tr(T::ReadWrite)
                     } else {
-                        "read-only"
+                        tr(T::ReadOnly)
                     }
                 }
-                (false, _) if place.encrypted == Some(false) => "locked",
+                (false, _) if place.encrypted == Some(false) => tr(T::Locked),
                 (false, Some(reason)) => reason,
-                (false, None) if place.encrypted == Some(true) => "unlocked",
-                (false, None) => "unmounted",
+                (false, None) if place.encrypted == Some(true) => tr(T::Unlocked),
+                (false, None) => tr(T::Unmounted),
             };
             // a drive mounted through a system says which one
             let owners = self.owners(&place.name);
-            let state =
-                if is_mounted && !owners.is_empty() { format!("{state} via {owners}") } else { String::from(state) };
+            let state = if is_mounted && !owners.is_empty() {
+                Phrase::with(T::Via, &[state, &owners]).shown
+            } else {
+                String::from(state)
+            };
             let room = ((r.w - 12) / 8) as usize;
             // id, size and state; the size goes first when they do not fit (Properties shows it), a reason has no size
             let with_size = format!("{id}{} {state}", Self::size(place.mib));

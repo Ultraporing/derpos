@@ -5,26 +5,21 @@ use super::places::Hit;
 use crate::files::Files;
 use crate::gui::draw::Rect;
 use crate::gui::trace;
-use crate::i18n::{T, tr};
+use crate::i18n::{Phrase, T};
 use alloc::format;
 use alloc::string::String;
 
 impl Browser {
-    pub(super) fn say(&mut self, title: &str, text: String) {
-        trace::line(&format!("gui: message {title}: {text}"));
-        self.notice = Some((String::from(title), text));
+    /// A message box in the current language; the trace line is English.
+    pub(super) fn say(&mut self, title: Phrase, text: Phrase) {
+        trace::line(&format!("gui: message {}: {}", title.english, text.english));
+        self.notice = Some((title.shown, text.shown));
     }
 
     /// Mounted and not writable: the message that says how to get write access.
     pub(super) fn read_only_notice(&mut self) {
-        self.say(
-            "Read-only",
-            format!(
-                "This volume is mounted read-only. {} it, tick \"{}\" and mount it again.",
-                tr(T::Eject),
-                tr(T::MountReadWrite)
-            ),
-        );
+        let parts = [Phrase::new(T::Eject), Phrase::new(T::MountReadWrite)];
+        self.say(Phrase::new(T::ReadOnlyTitle), Phrase::of(T::ReadOnlyText, &parts));
     }
 
     /// Eject: writes back what is cached and unmounts the volume shown; another mounted one takes its place.
@@ -35,7 +30,8 @@ impl Browser {
             None => Ok(()),
         };
         if let Err(e) = result {
-            self.say("Eject failed", format!("could not write back the changes: {e}"));
+            let text = Phrase::with(T::WriteBackFailed, &[&format!("{e}")]);
+            self.say(Phrase::new(T::EjectFailed), text);
         } else {
             trace::line("gui: explorer unmounted");
         }
@@ -64,7 +60,7 @@ impl Browser {
                     self.ask_unlock(&name);
                 } else if let Some(reason) = refusal {
                     let text = if reason.starts_with(fs) { String::from(reason) } else { format!("{fs}: {reason}") };
-                    self.say(&format!("Cannot open {name}"), text);
+                    self.say(Phrase::with(T::CannotOpen, &[&name]), Phrase::plain(text));
                 } else {
                     self.mount_place(files, &name);
                 }
@@ -86,7 +82,7 @@ impl Browser {
     /// Mounts a place: read-only unless the tick box is set (it counts for this one mount only).
     pub(super) fn mount_place(&mut self, files: &mut Files, name: &str) {
         if crate::session::require(crate::session::Right::Mount).is_err() {
-            return self.say("Login required", String::from("Log in before mounting a volume."));
+            return self.say(Phrase::new(T::LoginRequired), Phrase::new(T::LoginToMount));
         }
         // the tick box counts for one mount only: the next foreign disk is read-only again
         let writable = core::mem::take(&mut self.places.read_write);
@@ -102,7 +98,7 @@ impl Browser {
             Ok(fs) => self.show_mounted(files, name, fs, writable),
             Err(e) => {
                 self.refresh(files);
-                self.say(&format!("Cannot mount {name}"), e);
+                self.say(Phrase::with(T::CannotMount, &[name]), Phrase::plain(e));
             }
         }
     }
