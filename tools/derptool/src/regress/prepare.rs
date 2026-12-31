@@ -34,12 +34,13 @@ fn libc32_env() -> Vec<(&'static str, String)> {
     flags.into_iter().collect()
 }
 
-/// Builds the guest programs (the six cargo builds run side by side).
+/// Builds the guest programs (the cargo builds run side by side).
 fn build_guests(root: &Path, tmp: &Path, nopie_dir: &Path) {
     let flags = "-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie";
     std::thread::scope(|s| {
         s.spawn(|| cargo_build(root, tmp, "userland/linux/std", &[]));
         s.spawn(|| cargo_build(root, tmp, "userland/libc32", &libc32_env()));
+        s.spawn(|| cargo_build(root, tmp, "userland/derpos/template", &[]));
         s.spawn(|| {
             let env = [("CARGO_TARGET_DIR", s_(nopie_dir)), ("RUSTFLAGS", flags.to_string())];
             cargo_build(root, tmp, "userland/linux/std", &env)
@@ -48,6 +49,13 @@ fn build_guests(root: &Path, tmp: &Path, nopie_dir: &Path) {
         s.spawn(|| cargo_build(root, tmp, "userland/windows/winstd", &[]));
         s.spawn(|| cargo_build(root, tmp, "userland/windows/windll", &[]));
     });
+}
+
+/// The native program marked with the ABI version after the newest one (the mark: name `DerpOS`, then the version).
+fn newer_abi(mut program: Vec<u8>) -> Option<Vec<u8>> {
+    let at = program.windows(8).position(|w| w == b"DerpOS\0\0")? + 8;
+    program.get_mut(at..at + 4)?.copy_from_slice(&2u32.to_le_bytes());
+    Some(program)
 }
 
 /// Builds the guest programs and makes the demo stick (user.img) in the shared work dir.
@@ -59,6 +67,11 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         |dir: &str, exe: &str| root.join(dir).join("target").join("x86_64-pc-windows-msvc").join("release").join(exe);
     let demo = root.join("userland/linux/demo/target").join("x86_64-unknown-none").join("release").join("demo");
     let musl = linux(&root.join("userland/linux/std").join("target"));
+    let native = root.join("userland/derpos/template/target/x86_64-unknown-none/release/derptest");
+    let newer = work.join("newabi.elf");
+    let data = fs::read(&native).ok().and_then(newer_abi);
+    let data = data.unwrap_or_else(|| fatal("the native template program has no DerpOS mark"));
+    fs::write(&newer, data).unwrap_or_else(|e| fatal(&format!("newabi.elf: {e}")));
     let nopie = linux(&nopie_dir);
     let libc32 = root.join("userland/libc32/target").join("i686-unknown-linux-musl").join("release").join("libc32");
     let winexe = windows("userland/windows/win", "hello-win.exe");
@@ -171,6 +184,8 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             s_(udisk),
             format!("DEMO.ELF={}", demo.display()),
             format!("MUSL.ELF={}", musl.display()),
+            format!("DERPTEST.ELF={}", native.display()),
+            format!("NEWABI.ELF={}", newer.display()),
             format!("NOPIE.ELF={}", nopie.display()),
             format!("X86.ELF={}", i386.display()),
             format!("X86DYN.ELF={}", dynamic_file.display()),
