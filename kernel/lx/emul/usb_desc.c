@@ -128,7 +128,7 @@ void lx_usb_choose_configuration(int index, struct lxdev *ld)
 		if (!other)
 			return;
 		got = lx_usb_control(index, 0x80, USB_REQ_GET_DESCRIPTOR, USB_DT_CONFIG << 8 | n, 0, other, total);
-		if (got < 9 || !wants_ethernet(other, got) || dk_usb_set_config(index, other, got) != 0) {
+		if (got < 9 || !wants_ethernet(other, got) || LX_WAITING(dk_usb_set_config(index, other, got)) != 0) {
 			kfree(other);
 			continue;
 		}

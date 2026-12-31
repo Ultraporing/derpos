@@ -116,6 +116,15 @@ fn sleep(key: usize, microseconds: u64, done: impl Fn() -> bool) {
     }
 }
 
+/// Runs DerpOS code that waits for a device without the processor, which a thread of the layer holds here. `wait` must
+/// not call into module code, and the C caller puts `current` back (lx/emul/usb_lx.h).
+pub fn released<R>(wait: impl FnOnce() -> R) -> R {
+    CPU.release();
+    let result = wait();
+    CPU.acquire();
+    result
+}
+
 /// The layer's keys are addresses on the identity map: kept apart from the kernel's own.
 fn key(of: u64) -> usize {
     (of | 1 << 62) as usize

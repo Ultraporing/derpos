@@ -25,6 +25,8 @@ struct action {
 	const char *name;
 	void *data;
 	struct task_struct *thread;
+	unsigned long seen;     // MSI: how many had come when the handler was asked
+	unsigned long woken_at; // polled line without a handler of its own: when the thread was last woken
 	int disabled;
 	bool wanted, running;
 };
@@ -37,6 +39,17 @@ void lx_irq_msi(unsigned int irq)
 {
 	if (irq < MSI_NUMBERS)
 		__set_bit(irq, msi);
+}
+
+static bool sends_msi(unsigned int irq)
+{
+	return irq < MSI_NUMBERS && test_bit(irq, msi);
+}
+
+// the interrupts of an MSI so far; the number is the device's plus one (pci.c)
+static unsigned long arrivals(unsigned int irq)
+{
+	return dk_msi_count(irq - 1);
 }
 
 static int irq_thread(void *argument)
@@ -57,8 +70,8 @@ static int irq_thread(void *argument)
 		a->thread_fn(a->irq, a->data);
 		a->running = false;
 		wake_up_all(&irq_idle);
-		// a one-shot line was not asked while this ran: what came meanwhile is asked for now
-		if (a->flags & IRQF_ONESHOT)
+		// a one-shot line is not asked while this runs: an interrupt that came meanwhile is asked for now
+		if (a->flags & IRQF_ONESHOT && sends_msi(a->irq) && arrivals(a->irq) != a->seen)
 			lx_softirq_raise();
 	}
 	__set_current_state(TASK_RUNNING);
@@ -87,6 +100,7 @@ int request_threaded_irq(unsigned int irq, irq_handler_t handler, irq_handler_t 
 	a->name = name;
 	a->data = data;
 	a->disabled = flags & IRQF_NO_AUTOEN ? 1 : 0;
+	a->seen = sends_msi(irq) ? arrivals(irq) : 0;
 	if (thread_fn) {
 		a->thread = kthread_run(irq_thread, a, "irq/%u", irq);
 		if (IS_ERR(a->thread)) {
@@ -170,6 +184,18 @@ void enable_irq(unsigned int irq)
 	lx_softirq_raise();
 }
 
+// A thread without a handler of its own cannot say whether its device has something: it runs when an MSI came, and on a
+// line DerpOS does not route as often as that is polled.
+static bool due(struct action *a)
+{
+	if (sends_msi(a->irq))
+		return arrivals(a->irq) != a->seen;
+	if (dk_time_us() - a->woken_at < POLL_US)
+		return false;
+	a->woken_at = dk_time_us();
+	return true;
+}
+
 // Handlers are asked on every round; a driver's handler answers IRQ_NONE if its device has nothing.
 static void run_handlers(void)
 {
@@ -179,6 +205,10 @@ static void run_handlers(void)
 		// a one-shot line stays masked until its thread is done
 		if (a->disabled || (a->flags & IRQF_ONESHOT && (a->wanted || a->running)))
 			continue;
+		if (a->handler == wake_thread && !due(a))
+			continue;
+		if (sends_msi(a->irq))
+			a->seen = arrivals(a->irq);
 		if (a->handler(a->irq, a->data) == IRQ_WAKE_THREAD && a->thread) {
 			a->wanted = true;
 			wake_up_process(a->thread);
@@ -355,7 +385,7 @@ static unsigned long pause_us(void)
 	struct action *a;
 
 	list_for_each_entry(a, &actions, list)
-		if (a->irq >= MSI_NUMBERS || !test_bit(a->irq, msi))
+		if (!sends_msi(a->irq))
 			longest = POLL_US;
 	if (lx_usb_active())
 		longest = POLL_US;

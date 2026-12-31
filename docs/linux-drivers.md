@@ -88,7 +88,8 @@ others, so a driver waiting on its hardware does not stop the network. Each thre
 | Interrupts (also threaded), tasklets, `irq_work`, bottom halves | `emul/irq.c`: a thread for the bottom halves, one per threaded handler |
 | `call_rcu`, `kfree_rcu`, the rtnl lock | `emul/rcu.c`; `synchronize_rcu` has nothing to wait for (readers cannot sleep) |
 
-USB control transfers (`usb_control_msg`) still hold the processor until the controller has answered. `lxmod` runs a
+A thread waiting for a USB control transfer (`usb_control_msg`, control URBs, `usb_set_interface`) gives the processor
+away, too. `lxmod` runs a
 self test of all of this (`probe/threads_test.h`) and leaves a thread asleep for 8 seconds, so that the network can be
 tried meanwhile.
 

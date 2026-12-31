@@ -43,6 +43,7 @@ void dk_yield(void);              // lets the others that wait for the lock go f
 unsigned long dk_irq_count(void); // interrupts and dk_irq_raise so far
 void dk_irq_wait(unsigned long seen, unsigned long microseconds); // unless there were more than `seen` since
 void dk_irq_raise(void);
+unsigned long dk_msi_count(unsigned int index); // MSIs of the device so far
 unsigned long dk_time_us(void);
 
 // The other direction: what DerpOS calls.

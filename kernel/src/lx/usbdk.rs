@@ -1,5 +1,6 @@
 //! The `dk_usb_*` functions of lx/derp.h: the calling convention of Linux, the work in `usb/lx.rs`.
 
+use super::threads::released;
 use crate::usb::lx;
 
 extern "sysv64" fn dk_usb_info(
@@ -34,24 +35,26 @@ extern "sysv64" fn dk_usb_control(index: i32, setup: u64, buffer: *mut u8) -> i3
     let length = (setup >> 48) as usize;
     // SAFETY: the layer's bounce buffer of at least `length` bytes (an empty request may pass null)
     let data = if length == 0 { &mut [][..] } else { unsafe { core::slice::from_raw_parts_mut(buffer, length) } };
-    lx::control(
-        index.max(0) as usize,
-        setup as u8,
-        (setup >> 8) as u8,
-        (setup >> 16) as u16,
-        (setup >> 32) as u16,
-        data,
-    )
+    released(|| {
+        lx::control(
+            index.max(0) as usize,
+            setup as u8,
+            (setup >> 8) as u8,
+            (setup >> 16) as u16,
+            (setup >> 32) as u16,
+            data,
+        )
+    })
 }
 
 extern "sysv64" fn dk_usb_set_config(index: i32, config: *const u8, length: i32) -> i32 {
     // SAFETY: the layer's copy of the configuration descriptor
     let config = unsafe { core::slice::from_raw_parts(config, length.max(0) as usize) };
-    lx::set_config(index.max(0) as usize, config)
+    released(|| lx::set_config(index.max(0) as usize, config))
 }
 
 extern "sysv64" fn dk_usb_select(index: i32, interface: i32, alt: i32) -> i32 {
-    lx::select(index.max(0) as usize, interface as u8, alt as u8)
+    released(|| lx::select(index.max(0) as usize, interface as u8, alt as u8))
 }
 
 extern "sysv64" fn dk_usb_submit(index: i32, endpoint: u32, buffer: *mut u8, length: u32) -> i32 {

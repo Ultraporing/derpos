@@ -123,6 +123,24 @@ static bool killed_stays_dead(void)
 	return !victim_ran;
 }
 
+static int thread_runs;
+
+static irqreturn_t counted_run(int irq, void *data)
+{
+	thread_runs++;
+	return IRQ_HANDLED;
+}
+
+// no handler of its own, one-shot: it must run as often as its line is polled, not again and again by itself
+static bool oneshot_rests(void)
+{
+	if (request_threaded_irq(1002, NULL, counted_run, IRQF_ONESHOT, "probe-oneshot", &thread_runs))
+		return false;
+	msleep(100);
+	free_irq(1002, &thread_runs);
+	return thread_runs > 0 && thread_runs <= 30;
+}
+
 static int race_steps(void)
 {
 	if (!flush_many())
@@ -131,5 +149,7 @@ static int race_steps(void)
 		return 15;
 	if (!killed_stays_dead())
 		return 16;
+	if (!oneshot_rests())
+		return 17;
 	return 0;
 }

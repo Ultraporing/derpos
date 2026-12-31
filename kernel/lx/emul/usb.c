@@ -25,7 +25,8 @@ static void ready(struct usb_interface *intf)
 	struct usb_interface_descriptor *d = &intf->cur_altsetting->desc;
 
 	if (interface_to_usbdev(intf)->state != USB_STATE_NOTATTACHED)
-		dk_usb_select(interface_to_usbdev(intf)->devnum - 1, d->bInterfaceNumber, d->bAlternateSetting);
+		LX_WAITING(dk_usb_select(interface_to_usbdev(intf)->devnum - 1, d->bInterfaceNumber,
+					 d->bAlternateSetting));
 }
 
 // ---- matching and probing
@@ -245,9 +246,11 @@ int usb_set_interface(struct usb_device *dev, int interface, int alternate)
 		return -EINVAL;
 	for (int i = 0; i < intf->num_altsetting; i++)
 		if (intf->altsetting[i].desc.bAlternateSetting == alternate) {
-			error = dk_usb_select(dev->devnum - 1, interface, alternate);
+			error = LX_WAITING(dk_usb_select(dev->devnum - 1, interface, alternate));
 			if (error)
 				return error;
+			if (dev->state == USB_STATE_NOTATTACHED) // gone while this waited
+				return -ENODEV;
 			intf->cur_altsetting = &intf->altsetting[i];
 			lx_usb_select_endpoints(lx_usb_find(dev->devnum - 1), &intf->altsetting[i]);
 			return 0;
