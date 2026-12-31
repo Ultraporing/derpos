@@ -3,8 +3,7 @@
 //! completion ports and the routines of the other overlapped I/O (../overlapped.rs). An operation that cannot end at
 //! once is tried again by whatever of the program runs, under the process lock and without ever waiting.
 //!
-//! The network has no send buffer here: a send to it is over when the peer has acknowledged it, so it ends in the
-//! call, as a send that fits into Windows' buffer does.
+//! The network has no send buffer here: a send to it is over when the peer has acknowledged it.
 
 use super::*;
 use crate::process::sock::Stage;
@@ -61,7 +60,10 @@ pub(in super::super) struct SocketOp {
 
 pub(super) enum Kind {
     Receive(Receive),
-    Connect(extension::Connecting),
+    /// A send on a connection to the network.
+    Send(extension::Outgoing),
+    /// `ConnectEx`: the connection, then its data.
+    Connect(extension::Outgoing),
     Accept(extension::Accepting),
 }
 
@@ -76,18 +78,40 @@ pub(super) struct Receive {
 }
 
 impl SocketOp {
-    /// The data a `ConnectEx` still has to send.
+    /// The data a send or `ConnectEx` still has to send.
     pub(in super::super) fn held(&self) -> u64 {
         match &self.kind {
-            Kind::Connect(connect) => connect.data.len() as u64,
+            Kind::Send(out) | Kind::Connect(out) => out.data.len() as u64,
             _ => 0,
         }
     }
 
     /// Operations of one direction on one socket end in the order they were started in.
     pub(in super::super) fn conflicts(&self, other: &SocketOp) -> bool {
+        // an AcceptEx that has its connection and waits for that client's data holds nobody else up
+        if matches!(&self.kind, Kind::Accept(accept) if accept.accepted) {
+            return false;
+        }
         let kind = |k: &Kind| core::mem::discriminant(k);
         self.descriptor == other.descriptor && kind(&self.kind) == kind(&other.kind)
+    }
+}
+
+impl SocketOp {
+    pub(in super::super) fn accepts_into(&self, descriptor: u64) -> bool {
+        matches!(&self.kind, Kind::Accept(accept) if accept.into == descriptor)
+    }
+
+    /// A handle became another one.
+    pub(in super::super) fn moved(&mut self, from: u64, to: u64) {
+        if self.descriptor == from {
+            self.descriptor = to;
+        }
+        if let Kind::Accept(accept) = &mut self.kind
+            && accept.into == from
+        {
+            accept.into = to;
+        }
     }
 }
 
@@ -101,7 +125,8 @@ impl Process {
         }
         match &mut op.kind {
             Kind::Receive(receive) => self.advance_receive(descriptor, receive),
-            Kind::Connect(connect) => self.advance_connect(descriptor, connect),
+            Kind::Send(out) => self.advance_send(descriptor, out),
+            Kind::Connect(out) => self.advance_connect(descriptor, out),
             Kind::Accept(accept) => self.advance_accept(descriptor, accept),
         }
     }
@@ -204,9 +229,14 @@ impl Process {
             let writing = ioops::Writing { target: writing, data, done: 0 };
             return self.start_socket(call, Op::Write(writing));
         }
-        self.begin_overlapped(call);
+        if self.inet_network_stream(descriptor) {
+            let kind = Kind::Send(extension::Outgoing::new(data));
+            return self.start_socket(call, Op::Socket(SocketOp { descriptor, kind }));
+        }
+        // a datagram: a call that fails leaves the OVERLAPPED as it was
         let length = data.len();
         let sent = self.send_all(descriptor, data, to.as_deref())?;
+        self.begin_overlapped(call);
         self.end_at_once(call, 0, sent.min(length) as u32);
         Ok(())
     }

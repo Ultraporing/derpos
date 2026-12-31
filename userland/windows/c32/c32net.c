@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "user32.lib")
 
 static void said(const char *what, int ok) {
     printf("c32net: %s %s\n", what, ok ? "ok" : "failed");
@@ -159,6 +160,14 @@ static int overlapped(void) {
     if (WSARecv(peer, &into, 1, 0, &flags, &ov, 0) != -1 || !CancelIoEx((HANDLE)peer, &ov) ||
         WSAGetOverlappedResult(peer, &ov, &bytes, TRUE, &flags) || WSAGetLastError() != ERROR_OPERATION_ABORTED)
         return 15;
+    // an alertable wait of a port that ran a routine fails with WAIT_IO_COMPLETION
+    flags = 0;
+    if (WSARecv(peer, &into, 1, 0, &flags, &own, done) != -1 || WSAGetLastError() != WSA_IO_PENDING) return 16;
+    send(client, "fg", 2, 0);
+    SetLastError(0);
+    if (GetQueuedCompletionStatusEx(port, entries, 2, &removed, 5000, TRUE) || GetLastError() != WAIT_IO_COMPLETION ||
+        routine_calls != 3)
+        return 17;
     closesocket(client);
     closesocket(peer);
     closesocket(server);
@@ -167,7 +176,40 @@ static int overlapped(void) {
     return 0;
 }
 
-int main(void) {
+// WSAAsyncSelect with a window of a 32 bit program: needs the desktop.
+static int notices(void) {
+    HWND window = CreateWindowExA(0, "STATIC", "c32net", 0, 0, 0, 10, 10, 0, 0, 0, 0);
+    struct sockaddr_in address = {0};
+    int length = sizeof address;
+    SOCKET server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0);
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (!window || bind(server, (struct sockaddr *)&address, sizeof address) || listen(server, 1) ||
+        getsockname(server, (struct sockaddr *)&address, &length) ||
+        WSAAsyncSelect(server, window, WM_APP, FD_ACCEPT) ||
+        connect(client, (struct sockaddr *)&address, sizeof address))
+        return 0;
+    MSG message;
+    for (int i = 0; i < 200; i++) {
+        if (PeekMessageA(&message, window, WM_APP, WM_APP, PM_REMOVE) && message.message == WM_APP) {
+            int ok = message.wParam == server && WSAGETSELECTEVENT(message.lParam) == FD_ACCEPT &&
+                     !WSAGETSELECTERROR(message.lParam);
+            closesocket(client);
+            closesocket(server);
+            DestroyWindow(window);
+            return ok;
+        }
+        Sleep(10);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        WSADATA started;
+        if (!strcmp(argv[1], "notices") && !WSAStartup(MAKEWORD(2, 2), &started)) said("notices", notices());
+        return 0;
+    }
     WSADATA data;
     int started = !WSAStartup(MAKEWORD(2, 2), &data) && data.wVersion == MAKEWORD(2, 2) && !data.szDescription[0];
     said("start", started);

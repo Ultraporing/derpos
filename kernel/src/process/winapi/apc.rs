@@ -21,7 +21,7 @@ const RESULT: u64 = 0x30;
 pub(super) struct Apc {
     pub(super) thread: Target,
     pub(super) function: u64,
-    pub(super) args: [u64; 3],
+    pub(super) args: [u64; 4],
 }
 
 /// The thread a routine is for.
@@ -98,12 +98,17 @@ impl Process {
         }
         let mut calls = Vec::new();
         while let Some(apc) = self.next_apc() {
-            let [a, b, c] = apc.args;
-            calls.push((apc.function, [a, b, c, 0]));
+            calls.push((apc.function, apc.args));
         }
         // the list is the process's: the wait itself runs without the lock
         while !self.with_own(|p| {
             p.call_chain(rsp, &calls, Some(result));
+            // FALSE: the error is WAIT_IO_COMPLETION once the routines, which set errors of their own, are over
+            if result == 0
+                && let Some(w) = p.win32.as_mut()
+            {
+                w.fail_after(WAIT_IO_COMPLETION as u32);
+            }
         }) {
             task::yield_now();
         }
@@ -118,8 +123,7 @@ impl Process {
         if frame.into_iter().any(|(address, value)| self.copy_out(address, &value.to_le_bytes()).is_err()) {
             return Done::Exit(139); // the stack is used up
         }
-        let [a, b, c] = apc.args;
-        Done::Enter(apc.function, at, [a, b, c, 0])
+        Done::Enter(apc.function, at, apc.args)
     }
 
     /// `ApcReturn`: a routine is over; its `ret` left the stack pointer 8 bytes into the frame.
@@ -179,7 +183,7 @@ impl Process {
             Target::Object(handle)
         };
         self.prepare_apcs()?;
-        self.push_apc(Apc { thread: target, function, args: [data, 0, 0] });
+        self.push_apc(Apc { thread: target, function, args: [data, 0, 0, 0] });
         Ok(())
     }
 }

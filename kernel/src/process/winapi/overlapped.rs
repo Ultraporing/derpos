@@ -110,7 +110,8 @@ impl Process {
 
     /// A handle is being closed: its waiting operations end cancelled.
     pub(super) fn overlapped_closed(&mut self, descriptor: u64) {
-        self.cancel_overlapped(|p| p.call.descriptor == descriptor);
+        // also an AcceptEx whose socket for the connection this is
+        self.cancel_overlapped(|p| p.call.descriptor == descriptor || p.op.accepts_into(descriptor));
         self.set_overlapped(descriptor, false);
         self.leave_port(descriptor);
     }
@@ -118,11 +119,23 @@ impl Process {
     /// The handle became another one (DuplicateHandle that closes its source): so did its waiting operations.
     pub(super) fn overlapped_moved(&mut self, from: u64, to: u64) {
         let queue = self.winx.ov.queue.clone();
-        for pending in queue.list.lock().iter_mut().filter(|p| p.call.descriptor == from) {
-            pending.call.descriptor = to;
+        for pending in queue.list.lock().iter_mut() {
+            if pending.call.descriptor == from {
+                pending.call.descriptor = to;
+            }
+            if let Op::Socket(socket) = &mut pending.op {
+                socket.moved(from, to);
+            }
         }
         self.set_overlapped(from, false);
         self.leave_port(from);
+    }
+
+    /// For the blocking calls of the sockets, under the process lock: what the program still sends goes on.
+    pub(in crate::process) fn drive_overlapped(&mut self) {
+        if self.windows {
+            self.poll_overlapped(false);
+        }
     }
 
     /// Ends the operations that can end. `force` is false for the calls that come all the time: those look at most
@@ -157,6 +170,11 @@ impl Process {
     fn release_queue(&self, queue: &Queue, op: &Op) {
         queue.count.fetch_sub(1, Ordering::AcqRel);
         queue.bytes.fetch_sub(op.held(), Ordering::AcqRel);
+    }
+
+    /// Whether a waiting `AcceptEx` has the socket for its connection: nothing else may take it then.
+    pub(super) fn accept_reserved(&mut self, descriptor: u64) -> bool {
+        self.winx.ov.queue.list.lock().iter().any(|p| p.op.accepts_into(descriptor))
     }
 
     /// Ends the waiting operations that `hit` names as cancelled. True if there were any.

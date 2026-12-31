@@ -2,6 +2,7 @@
 //! program's, on descriptors, with addresses as Linux `struct sockaddr` bytes and errors as Linux error numbers.
 
 use super::*;
+use crate::net;
 
 /// What a socket is and what it is doing.
 #[derive(Clone, Copy, PartialEq)]
@@ -244,6 +245,67 @@ impl Process {
         if let Some(file) = self.file(descriptor) {
             file.pipe = None;
             file.special = Some(fds::Special::Socket(Arc::new(Sock::Inet(fresh))));
+        }
+    }
+}
+
+/// A send on a connection to the network that is under way. It holds the socket's turn to send until it is dropped;
+/// what was not acknowledged by then is not sent again.
+pub(in crate::process) struct TcpOut {
+    sock: Arc<Sock>,
+    socket: net::Socket,
+    sending: net::Sending,
+}
+
+impl Drop for TcpOut {
+    fn drop(&mut self) {
+        if let Sock::Inet(s) = &*self.sock {
+            s.sending.store(false, Ordering::Release);
+            task::wake(key(&s.sending));
+        }
+    }
+}
+
+impl Process {
+    /// Is the socket a TCP connection to the network (not one of this machine, which is a pipe)?
+    pub(in crate::process) fn inet_network_stream(&mut self, descriptor: u64) -> bool {
+        let Some(sock) = self.sock_of(descriptor) else { return false };
+        matches!(&*sock, Sock::Inet(s) if !s.udp && s.state.lock().tcp.is_some())
+    }
+
+    /// Goes on with sending `data` on a network connection without ever waiting. None while it is under way (or
+    /// another send of the socket has the turn), then the bytes or a Linux error.
+    pub(in crate::process) fn tcp_out(
+        &mut self,
+        descriptor: u64,
+        data: &[u8],
+        out: &mut Option<TcpOut>,
+    ) -> Option<i64> {
+        let Some(sock) = self.sock_of(descriptor) else { return Some(ENOTSOCK) };
+        let Sock::Inet(s) = &*sock else { return Some(ENOTSOCK) };
+        s.settle();
+        let (tcp, write_off) = {
+            let state = s.state.lock();
+            (state.tcp, state.write_off)
+        };
+        let Some(socket) = tcp.filter(|_| !write_off) else { return Some(EPIPE) };
+        if out.is_none() {
+            if s.sending.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                return None;
+            }
+            match net::tcp_send_start(socket, data.len()) {
+                Ok(sending) => *out = Some(TcpOut { sock: sock.clone(), socket, sending }),
+                Err(_) => {
+                    s.sending.store(false, Ordering::Release);
+                    return Some(EPIPE);
+                }
+            }
+        }
+        let going = out.as_mut()?;
+        match net::tcp_send_step(going.socket, data, &mut going.sending)? {
+            Ok(()) => Some(data.len() as i64),
+            Err("connection lost" | "not connected") => Some(EPIPE),
+            Err(_) => Some(ETIMEDOUT),
         }
     }
 }

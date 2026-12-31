@@ -267,7 +267,7 @@ impl Process {
     }
 
     fn connect_socket(&mut self, socket: u64, address: u64, length: u64) -> Result<u64, u32> {
-        let descriptor = self.socket_of(socket)?;
+        let descriptor = self.unreserved(socket)?;
         let raw = self.address_at(address, length)?;
         if self.inet_connecting(descriptor) {
             return Err(10037); // WSAEALREADY
@@ -362,10 +362,10 @@ impl Process {
                 Receive { buffers, flags: value & MSG_PEEK, from: address, from_size: size, flags_out: flags };
             return self.receive_overlapped(&call, receive).map(|()| 0);
         }
-        // a socket that is not for overlapped use does the call at once, and then says so in the OVERLAPPED
+        // a socket that is not for overlapped use does the call at once, and then says so in the OVERLAPPED; one
+        // that fails leaves it as it was
         if ov != 0 {
-            self.may_start_socket(&Call { routine: 0, ..call })?;
-            self.begin_overlapped(&call);
+            self.may_start_socket(&call)?;
         }
         let (n, cut) = if send {
             (self.transmit(a[0], &buffers, value, address, size)?, false)
@@ -376,11 +376,18 @@ impl Process {
             self.store_dword(flags, if cut { 0x8000 } else { 0 }); // MSG_PARTIAL
         }
         if ov != 0 {
+            self.begin_overlapped(&call);
             self.end_at_once(&call, if cut { ioops::OVERFLOW } else { 0 }, n as u32);
         } else {
             self.store_dword(count, n as u32);
         }
         if cut { Err(WSAEMSGSIZE) } else { Ok(0) }
+    }
+
+    /// The socket, unless a waiting `AcceptEx` has it for its connection.
+    fn unreserved(&mut self, handle: u64) -> Result<u64, u32> {
+        let descriptor = self.socket_of(handle)?;
+        if self.accept_reserved(descriptor) { Err(WSAEINVAL) } else { Ok(descriptor) }
     }
 
     fn one(&mut self, rsp: u64, name: &str, a: [u64; 4]) -> Result<u64, u32> {
@@ -411,13 +418,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Option
         }
         "closesocket" => p.close_socket(a[0]).map_err(failed(SOCKET_ERROR)),
         "bind" => p
-            .socket_of(a[0])
+            .unreserved(a[0])
             .and_then(|d| p.address_at(a[1], a[2]).and_then(|raw| zero(p.bind_inet(d, &raw))))
             .map_err(failed(SOCKET_ERROR)),
         // WSAConnect's further arguments are for data sent along, which TCP does not have
         "connect" | "WSAConnect" => p.connect_socket(a[0], a[1], a[2]).map_err(failed(SOCKET_ERROR)),
         "listen" => p
-            .socket_of(a[0])
+            .unreserved(a[0])
             .and_then(|d| zero(p.listen_inet(d, (a[1] as u32 as i32).max(1) as u64)))
             .map_err(failed(SOCKET_ERROR)),
         // a condition function is not called

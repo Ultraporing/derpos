@@ -19,7 +19,7 @@ use super::*;
 use pipe::PipeEnd;
 
 pub(super) use addr::{AF_INET6, Names};
-pub(super) use facade::Stage;
+pub(super) use facade::{Stage, TcpOut};
 pub(super) use inet::Count;
 pub(super) use loopback::Table;
 pub(super) use rights::{Passed, flying_bytes};

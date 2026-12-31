@@ -6,7 +6,7 @@
 
 use super::overlapped::{Kind, SocketOp, status_of};
 use super::*;
-use crate::process::sock::Stage;
+use crate::process::sock::{Stage, TcpOut};
 use crate::process::winapi::ioops::{self, Op};
 use crate::process::winapi::overlapped::Call;
 
@@ -33,27 +33,34 @@ const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
     [a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]
 }
 
-/// A `ConnectEx` under way: what it sends once the connection is there.
-pub(super) struct Connecting {
+/// What a send or a `ConnectEx` still has to send.
+pub(super) struct Outgoing {
     pub(super) data: Vec<u8>,
     sent: usize,
+    /// The send on a network connection, once it has begun.
+    tcp: Option<TcpOut>,
+}
+
+impl Outgoing {
+    pub(super) fn new(data: Vec<u8>) -> Self {
+        Outgoing { data, sent: 0, tcp: None }
+    }
 }
 
 /// An `AcceptEx`: the socket that becomes the connection, the program's buffer and the sizes of its three parts.
 pub(super) struct Accepting {
-    into: u64,
+    pub(super) into: u64,
     buffer: u64,
     receive: u64,
     local: u64,
     remote: u64,
     /// The connection is there; its first data is waited for.
-    accepted: bool,
+    pub(super) accepted: bool,
 }
 
 impl Process {
-    /// Ends once the connection is there and the data is sent, piece by piece as the socket takes it: a `ConnectEx`
-    /// never waits, also when nobody reads yet.
-    pub(super) fn advance_connect(&mut self, descriptor: u64, connect: &mut Connecting) -> Option<(u32, u32)> {
+    /// Ends once the connection is there and the data is sent: a `ConnectEx` never waits, also when nobody reads yet.
+    pub(super) fn advance_connect(&mut self, descriptor: u64, out: &mut Outgoing) -> Option<(u32, u32)> {
         if self.inet_connecting(descriptor) {
             return None;
         }
@@ -65,16 +72,30 @@ impl Process {
                 return Some((status_of(error), 0));
             }
         }
-        while connect.sent < connect.data.len() {
-            let end = connect.data.len().min(connect.sent + CHUNK);
-            let piece = connect.data[connect.sent..end].to_vec();
+        self.advance_send(descriptor, out)
+    }
+
+    /// Sends what the connection takes now: to the network as its window allows, over loopback piece by piece.
+    pub(super) fn advance_send(&mut self, descriptor: u64, out: &mut Outgoing) -> Option<(u32, u32)> {
+        if out.data.is_empty() {
+            return Some((0, 0));
+        }
+        if self.inet_network_stream(descriptor) {
+            return match self.tcp_out(descriptor, &out.data, &mut out.tcp)? {
+                n if n < 0 => Some((status_of(n), 0)),
+                n => Some((0, n as u32)),
+            };
+        }
+        while out.sent < out.data.len() {
+            let end = out.data.len().min(out.sent + CHUNK);
+            let piece = out.data[out.sent..end].to_vec();
             match self.send_inet(descriptor, piece, None, MSG_DONTWAIT) {
                 EAGAIN => return None,
-                n if n <= 0 => return Some((status_of(if n == 0 { -104 } else { n }), connect.sent as u32)),
-                n => connect.sent += n as usize,
+                n if n <= 0 => return Some((status_of(if n == 0 { -104 } else { n }), out.sent as u32)),
+                n => out.sent += n as usize,
             }
         }
-        Some((0, connect.sent as u32))
+        Some((0, out.sent as u32))
     }
 
     /// Stores an end's address in its part of the buffer of `AcceptEx`.
@@ -122,7 +143,10 @@ impl Process {
         let [local, remote, receive] = [local, remote, a[3]].map(|v| v & 0xFFFF_FFFF);
         let listener = self.socket_of(a[0])?;
         let into = self.socket_of(a[1])?;
-        if self.inet_stage(listener) != Stage::Listening || !self.inet_unused(into, listener) {
+        if self.inet_stage(listener) != Stage::Listening
+            || !self.inet_unused(into, listener)
+            || self.accept_reserved(into)
+        {
             return Err(WSAEINVAL);
         }
         if local < PADDING + 16 || remote < PADDING + 16 || receive > DATA || local > 256 || remote > 256 {
@@ -160,6 +184,9 @@ impl Process {
         let [size, count, ov] = [0, 1, 2].map(|i| self.stack_argument(rsp, i));
         let size = size & 0xFFFF_FFFF;
         let descriptor = self.socket_of(a[0])?;
+        if self.accept_reserved(descriptor) {
+            return Err(WSAEINVAL);
+        }
         if self.inet_stage(descriptor) == Stage::Connected {
             return Err(10056); // WSAEISCONN
         }
@@ -194,7 +221,7 @@ impl Process {
             -11 => return Err(WSAENOBUFS),
             error => self.inet_set_failure(descriptor, error),
         }
-        let kind = Kind::Connect(Connecting { data, sent: 0 });
+        let kind = Kind::Connect(Outgoing::new(data));
         self.start_socket(&call, Op::Socket(SocketOp { descriptor, kind }))
     }
 

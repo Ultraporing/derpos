@@ -165,8 +165,9 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `WSASend`, `WSARecv`, `WSASendTo`, `WSARecvFrom`, `ReadFile` and `WriteFile` with events, completion routines or a
   completion port, `WSAGetOverlappedResult`, `CancelIoEx`, and `AcceptEx`, `GetAcceptExSockaddrs`, `ConnectEx` and
   `DisconnectEx` (from `mswsock` or `SIO_GET_EXTENSION_FUNCTION_POINTER`), for 32 and 64 bit. The limits of overlapped
-  I/O above apply. A send on a network connection is done at once, also with an `OVERLAPPED`, so it waits while the
-  other side takes nothing; notices can come up to 10 ms late.
+  I/O above apply. An overlapped send on a network connection ends when the other side has
+  acknowledged it; a send without `OVERLAPPED`, also a non-blocking one, waits for that. Notices can come up to 10 ms
+  late.
   Not there: raw sockets, IPv6 beyond loopback, `TransmitFile`, `WSARecvMsg`/`WSASendMsg`, 16-bit `winsock`
 - Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
   and sound input calls say there is no device, `joyGetPosEx` fails; sound output see below), `version` (no file has version data),

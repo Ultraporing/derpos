@@ -4,7 +4,7 @@
 use crate::netapi::*;
 use std::ptr::{null, null_mut};
 
-unsafe fn result(socket: usize, ov: &mut Overlapped, wait: bool) -> (bool, u32, i32) {
+pub(crate) unsafe fn result(socket: usize, ov: &mut Overlapped, wait: bool) -> (bool, u32, i32) {
     let (mut bytes, mut flags) = (0, 0);
     let ok = unsafe { WSAGetOverlappedResult(socket, ov, &mut bytes, wait.into(), &mut flags) } != 0;
     (ok, bytes, if ok { 0 } else { unsafe { WSAGetLastError() } })
@@ -100,14 +100,14 @@ unsafe fn routines() -> bool {
     }
 }
 
-struct Got {
-    ok: bool,
-    bytes: u32,
-    key: usize,
-    ov: usize,
+pub(crate) struct Got {
+    pub(crate) ok: bool,
+    pub(crate) bytes: u32,
+    pub(crate) key: usize,
+    pub(crate) ov: usize,
 }
 
-unsafe fn packet(port: usize, ms: u32) -> Got {
+pub(crate) unsafe fn packet(port: usize, ms: u32) -> Got {
     let (mut bytes, mut key, mut ov) = (0, 0, null_mut());
     let ok = unsafe { GetQueuedCompletionStatus(port, &mut bytes, &mut key, &mut ov, ms) } != 0;
     Got { ok, bytes, key, ov: ov as usize }
@@ -152,7 +152,7 @@ unsafe fn ports() -> bool {
 }
 
 /// The function a GUID of `mswsock` names.
-unsafe fn extension<T: Copy>(socket: usize, guid: (u32, u16, u16, [u8; 8])) -> Option<T> {
+pub(crate) unsafe fn extension<T: Copy>(socket: usize, guid: (u32, u16, u16, [u8; 8])) -> Option<T> {
     let mut id = [0u8; 16];
     id[..4].copy_from_slice(&guid.0.to_le_bytes());
     id[4..6].copy_from_slice(&guid.1.to_le_bytes());
@@ -164,9 +164,9 @@ unsafe fn extension<T: Copy>(socket: usize, guid: (u32, u16, u16, [u8; 8])) -> O
 }
 
 const TAIL: [u8; 8] = [0x95, 0xCA, 0, 0x80, 0x5F, 0x48, 0xA1, 0x92];
-const ACCEPT_EX: (u32, u16, u16, [u8; 8]) = (0xB536_7DF1, 0xCBAC, 0x11CF, TAIL);
+pub(crate) const ACCEPT_EX: (u32, u16, u16, [u8; 8]) = (0xB536_7DF1, 0xCBAC, 0x11CF, TAIL);
 const ADDRESSES: (u32, u16, u16, [u8; 8]) = (0xB536_7DF2, 0xCBAC, 0x11CF, TAIL);
-const CONNECT_EX: (u32, u16, u16, [u8; 8]) =
+pub(crate) const CONNECT_EX: (u32, u16, u16, [u8; 8]) =
     (0x25A2_07B9, 0xDDF3, 0x4660, [0x8E, 0xE9, 0x76, 0xE5, 0x8C, 0x74, 0x06, 0x3E]);
 const DISCONNECT_EX: (u32, u16, u16, [u8; 8]) =
     (0x7FDA_2E11, 0x8630, 0x436F, [0xA0, 0x31, 0xF5, 0x36, 0xA6, 0xEE, 0xC1, 0x57]);
@@ -311,5 +311,6 @@ pub unsafe fn run(web: u16) {
         said("ports", ports());
         said("extensions", extensions(web) == Some(true));
         said("hostile-io", hostile());
+        crate::netreview::run(web);
     }
 }

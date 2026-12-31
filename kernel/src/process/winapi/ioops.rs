@@ -96,6 +96,11 @@ impl Op {
         }
     }
 
+    /// Whether this is an `AcceptEx` that makes the connection in `descriptor`.
+    pub(super) fn accepts_into(&self, descriptor: u64) -> bool {
+        matches!(self, Op::Socket(socket) if socket.accepts_into(descriptor))
+    }
+
     /// Whether both use the same direction of the same pipe, so that the later one has to wait for the earlier one.
     pub(super) fn conflicts(&self, other: &Op) -> bool {
         let reads = self.read().zip(other.read()).is_some_and(|(a, b)| Arc::ptr_eq(&a.pipe, &b.pipe));

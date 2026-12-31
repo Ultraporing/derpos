@@ -212,6 +212,9 @@ fn windows_sockets(r: &mut R, out: &str) {
     r.check("Winsock: I/O completion ports, also with a thread that waits", said(&["ports"]));
     r.check("Winsock: AcceptEx, ConnectEx, DisconnectEx, over loopback and the network", said(&["extensions"]));
     r.check("Winsock: hostile overlapped requests, freed buffers, the number of operations", said(&["hostile-io"]));
+    r.check("Winsock: AcceptEx reserves its socket, a silent client holds no other up", said(&["reserved"]));
+    r.check("Winsock: moved handles, routines on plain sockets, failed calls, cut datagrams", said(&["moved", "cut"]));
+    r.check("Winsock: a large overlapped send to the network returns at once", said(&["large"]));
     r.check("Winsock: servers and clients over 127.0.0.1 and ::1, threads, copied sockets", said(&["loop4", "loop6"]));
     r.check("Winsock: non-blocking mode, timeouts, refused and cut datagrams; names", said(&["modes", "names"]));
     r.check("Winsock: select, WSAPoll and event objects", said(&["select", "events"]));

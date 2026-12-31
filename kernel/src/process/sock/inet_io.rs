@@ -177,6 +177,7 @@ impl Process {
                 if self.interrupted() {
                     return EINTR;
                 }
+                self.drive_overlapped(); // an overlapped send may have the turn
                 self.sleep_unlocked(key(&sock.sending));
             }
             let sent = self.unlocked(|| net::tcp_send(tcp, data));
@@ -441,6 +442,7 @@ impl Process {
                 }
                 return Err(if self.interrupted() { EINTR } else { EAGAIN });
             }
+            self.drive_overlapped(); // the answer may wait for what this program still sends
             self.sleep_unlocked(key(&*self.shared.events));
         }
     }

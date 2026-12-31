@@ -52,6 +52,8 @@ impl Process {
                         if wsa { socket_error(status) } else { error_of(status) } as u64,
                         bytes as u64,
                         self.program_pointer(ov),
+                        // Winsock's routines get the flags: a datagram that did not fit
+                        if wsa && status == OVERFLOW { 0x8000 } else { 0 },
                     ],
                 });
             }

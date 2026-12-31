@@ -132,63 +132,82 @@ fn forget(id: u32) {
 /// Most bytes in flight, whatever window the peer offers.
 pub(super) const MAX_IN_FLIGHT: usize = 16 * 1024;
 
-/// Sends `data` with as many segments in flight as the peer's window allows (at most `MAX_IN_FLIGHT`); after 500 ms
-/// without progress everything from the oldest unacknowledged byte is sent again (go back N), six times at most.
-pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
+/// How far a send has come: see `tcp_send_step`.
+pub struct Sending {
+    base: u32,
+    sent: usize,
+    tries: u32,
+    /// Without progress until then, everything from the oldest unacknowledged byte is sent again.
+    again: cpu::Deadline,
+    acked: usize,
+    /// Over all of it: a peer that acknowledges a byte now and then would otherwise hold the sender for hours.
+    overall: cpu::Deadline,
+}
+
+/// Begins to send `length` bytes; nothing leaves yet.
+pub fn tcp_send_start(socket: Socket, length: usize) -> Result<Sending, &'static str> {
     let base = with_conn(socket, |net, at| net.conns[at].seq)?;
-    let (mut sent, mut tries) = (0usize, 0);
-    // over all of it: a peer that acknowledges a byte now and then would otherwise hold the sender for hours
-    let overall = cpu::Deadline::after_ms(30_000 + data.len() as u64 / 4);
+    let (again, overall) = (cpu::Deadline::after_ms(500), cpu::Deadline::after_ms(30_000 + length as u64 / 4));
+    Ok(Sending { base, sent: 0, tries: 0, again, acked: 0, overall })
+}
+
+/// Does what can be done now, without waiting: takes in what arrived and fills the peer's window (at most
+/// `MAX_IN_FLIGHT`; go back N after 500 ms without progress, six times at most). Some when all of `data` is
+/// acknowledged, or the send failed.
+pub fn tcp_send_step(socket: Socket, data: &[u8], s: &mut Sending) -> Option<Result<(), &'static str>> {
+    let seen = with_conn(socket, |net, _| {
+        net.poll();
+        let c = net.conns.iter().find(|c| c.id == socket.0)?;
+        // behind `base`: bytes of a send that was given up are still unacknowledged
+        let acked = (c.una.wrapping_sub(s.base) as i32).max(0) as usize;
+        Some((c.state, acked.min(s.sent), c.window as usize, c.mss))
+    });
+    let (acked, window, mss) = match seen {
+        Ok(Some((_, acked, ..))) if acked == data.len() => return Some(Ok(())),
+        Ok(Some((2, acked, window, mss))) => (acked, window, mss),
+        _ => return Some(Err("connection lost")),
+    };
+    if s.overall.expired() {
+        return Some(Err("the server takes the data too slowly"));
+    }
+    if acked > s.acked {
+        (s.acked, s.tries, s.again) = (acked, 0, cpu::Deadline::after_ms(500));
+    } else if s.sent > acked && s.again.expired() {
+        s.tries += 1;
+        if s.tries > 6 {
+            return Some(Err("the server does not acknowledge"));
+        }
+        s.sent = acked; // send again from the oldest unacknowledged byte
+        s.again = cpu::Deadline::after_ms(500);
+    }
+    // fill the window (at least one byte, even if the peer announced none: a window probe)
+    let limit = window.min(MAX_IN_FLIGHT).max(1);
+    while s.sent < data.len() && s.sent - acked < limit {
+        let n = mss.min(data.len() - s.sent).min(limit - (s.sent - acked));
+        let chunk = &data[s.sent..s.sent + n];
+        let (base, sent) = (s.base, s.sent);
+        let gone = with_conn(socket, |net, at| {
+            net.conns[at].seq = base.wrapping_add(sent as u32);
+            net.tcp_segment(at, 0x18, chunk, &[]); // push, ack
+            net.conns[at].seq = base.wrapping_add((sent + n) as u32);
+        });
+        if gone.is_err() {
+            return Some(Err("connection lost"));
+        }
+        s.sent += n;
+    }
+    None
+}
+
+/// Sends `data` and waits until the peer has all of it (`tcp_send_step`).
+pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
+    let mut sending = tcp_send_start(socket, data.len())?;
     loop {
-        if overall.expired() {
-            return Err("the server takes the data too slowly");
+        let seen = arrivals();
+        if let Some(result) = tcp_send_step(socket, data, &mut sending) {
+            return result;
         }
-        let (acked, window, mss) = with_conn(socket, |net, at| {
-            let c = &net.conns[at];
-            ((c.una.wrapping_sub(base) as usize).min(sent), c.window as usize, c.mss)
-        })?;
-        if acked == data.len() {
-            return Ok(());
-        }
-        // fill the window (at least one byte, even if the peer announced none: a window probe)
-        let limit = window.min(MAX_IN_FLIGHT).max(1);
-        while sent < data.len() && sent - acked < limit {
-            let n = mss.min(data.len() - sent).min(limit - (sent - acked));
-            let chunk = &data[sent..sent + n];
-            with_conn(socket, |net, at| {
-                net.conns[at].seq = base.wrapping_add(sent as u32);
-                net.tcp_segment(at, 0x18, chunk, &[]); // push, ack
-                net.conns[at].seq = base.wrapping_add((sent + n) as u32);
-            })?;
-            sent += n;
-        }
-        // wait for progress
-        let end = cpu::Deadline::after_ms(500);
-        let progress = loop {
-            let seen = arrivals();
-            let state = with_conn(socket, |net, _| {
-                net.poll();
-                net.conns.iter().find(|c| c.id == socket.0).map(|c| (c.state, c.una))
-            })?;
-            match state {
-                Some((2, una)) if (una.wrapping_sub(base) as usize).min(sent) > acked => break true,
-                Some((2, _)) => {}
-                _ => return Err("connection lost"),
-            }
-            if end.expired() {
-                break false;
-            }
-            pause(seen);
-        };
-        if progress {
-            tries = 0;
-        } else {
-            tries += 1;
-            if tries > 6 {
-                return Err("the server does not acknowledge");
-            }
-            sent = acked; // send again from the oldest unacknowledged byte
-        }
+        pause(seen);
     }
 }
 
