@@ -130,6 +130,7 @@ jobs:
           cp "$RUNNER_TEMP/deb/mm/usr/lib/shim/mmx64.efi.signed" "$s/EFI/BOOT/mmx64.efi"
           cp "$RUNNER_TEMP/out/BOOTX64.EFI" "$s/EFI/BOOT/grubx64.efi"
           cp "$RUNNER_TEMP/out/derpos.cer" "$s/derpos.cer"
+          cp NOTICE "$s/NOTICE.txt" # the licence notices of what DerpOS holds (dash, musl)
           cat > "$s/README.txt" <<'TXT'
           DerpOS with Secure Boot on, firmware keys unchanged (shim + MOK).
           Copy this folder to a FAT32 USB stick and start it from the one-time boot menu.
@@ -155,7 +156,7 @@ jobs:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           cp "$BUNDLE" "$RUNNER_TEMP/out/DerpOS-secureboot.intoto.jsonl"
-          gh release upload "$TAG" "$RUNNER_TEMP/out/DerpOS-secureboot.intoto.jsonl" "$RUNNER_TEMP/out/derpos.cer" "$RUNNER_TEMP/out/DerpOS-secureboot-usb.zip" --clobber
+          gh release upload "$TAG" "$RUNNER_TEMP/out/DerpOS-secureboot.intoto.jsonl" "$RUNNER_TEMP/out/derpos.cer" "$RUNNER_TEMP/out/DerpOS-secureboot-usb.zip" NOTICE --clobber
           body=$(gh release view "$TAG" --json body --jq .body | awk '/<!-- derpos:secureboot:start -->/{s=1} !s{print} /<!-- derpos:secureboot:end -->/{s=0}')
           note=$(printf '%s\n' '<!-- derpos:secureboot:start -->' \
             '**Secure Boot:** `BOOTX64.EFI` is unsigned. For a PC with Secure Boot on and its factory keys use `DerpOS-secureboot-usb.zip`: Debian'"'"'s Microsoft-signed shim starts DerpOS signed with the DerpOS key; enroll `derpos.cer` once in MokManager. See docs/secureboot.md, option A.' \

@@ -29,8 +29,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
     // the process outlives this call: `run` waits for all its threads
     let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
     cpu::sti();
+    // of the caller, before an `execve` may change the mode of the frame
+    let narrow = frame.cs == cpu::USER32_CODE;
     // a traced thread stops at the entry; the tracer may change the call or skip it
-    if frame.cs != cpu::USER32_CODE && !process.windows && own.traced.load(Ordering::Acquire) != 0 {
+    if !narrow && !process.windows && own.traced.load(Ordering::Acquire) != 0 {
         if super::trace::syscall_enter(process, frame, false) {
             cpu::cli();
             return killed_for(Some(process), frame, After::default());
@@ -327,5 +329,5 @@ pub fn syscall(frame: &mut Frame) -> bool {
     }
     after.quiet = quiet.then_some(number);
     // a 32 bit program's call: `syscall32` delivers once its registers are back
-    frame.cs != cpu::USER32_CODE && killed_for(Some(process), frame, after)
+    !narrow && killed_for(Some(process), frame, after)
 }

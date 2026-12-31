@@ -102,8 +102,31 @@ fn build_time() {
     println!("cargo:rustc-env=DERP_BUILD_UNIX={seconds}");
 }
 
+/// The `/bin/sh` of Linux programs: dash, built by `derptool dash` (userland/dash/build.sh) or named by `DERP_SH`.
+/// A kernel built without it has no shell of its own, which the build says.
+fn shell() {
+    println!("cargo:rerun-if-env-changed=DERP_SH");
+    let built = "../.scratch/dash/out";
+    // watched as a folder that exists: a missing path would run this script again on every build
+    let _ = std::fs::create_dir_all(built);
+    let from = std::env::var("DERP_SH").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| format!("{built}/sh"));
+    println!("cargo:rerun-if-changed={built}");
+    if std::path::Path::new(&from).exists() {
+        println!("cargo:rerun-if-changed={from}");
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join("binsh.elf");
+    let program = std::fs::read(&from).unwrap_or_default();
+    if program.is_empty() {
+        println!("cargo:warning=no /bin/sh for Linux programs: run `derptool dash` (or set DERP_SH)");
+        assert!(std::env::var_os("DERP_SH_REQUIRED").is_none(), "{from} is missing");
+    }
+    println!("cargo:rerun-if-env-changed=DERP_SH_REQUIRED");
+    std::fs::write(out, program).expect("cannot write /bin/sh");
+}
+
 fn main() {
     build_time();
+    shell();
     let x64 = ("x86_64-pc-windows-msvc", None);
     let sysroot = std::env::var("DERP_I686_WIN_SYSROOT").ok().filter(|p| !p.is_empty());
     println!("cargo:rerun-if-env-changed=DERP_I686_WIN_SYSROOT");

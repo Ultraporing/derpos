@@ -53,6 +53,15 @@ pub(super) fn register(process: usize, tid: u32, object: u64, control: &Arc<Cont
     threads.push((process, tid, object, Arc::downgrade(control)));
 }
 
+/// The thread of `control` has the id `tid` now; whoever had it is gone.
+pub(super) fn rename(tid: u32, control: &Arc<Control>) {
+    let mut threads = THREADS.lock();
+    threads.retain(|t| t.1 != tid);
+    for t in threads.iter_mut().filter(|t| core::ptr::eq(t.3.as_ptr(), Arc::as_ptr(control))) {
+        t.1 = tid;
+    }
+}
+
 fn find(matches: impl Fn(usize, u32, u64) -> bool) -> Option<Arc<Control>> {
     let found = THREADS.lock().iter().find(|t| matches(t.0, t.1, t.2)).map(|t| t.3.clone());
     found.and_then(|control| control.upgrade())

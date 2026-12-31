@@ -53,30 +53,47 @@ pub(super) fn wide(control: &Control, stop: &Stop, compat: bool) -> Result<[u8; 
     words[20] = cpu::USER_DATA;
     (words[21], words[22]) = if compat { (0, 0) } else { (stop.fs, stop.gs) };
     if compat {
-        (words[23], words[24], words[26]) = (cpu::USER_DATA, cpu::USER_DATA, cpu::TLS_ENTRY as u64 * 8 + 3);
+        (words[23], words[24]) = (cpu::USER_DATA, cpu::USER_DATA);
+        (words[25], words[26]) = (stop.selectors[0].into(), stop.selectors[1].into());
     }
     let mut out = [0u8; WIDE];
     out.as_chunks_mut::<8>().0.iter_mut().zip(words).for_each(|(to, w)| *to = w.to_le_bytes());
     Ok(out)
 }
 
-pub(super) fn narrow(control: &Control, stop: &Stop) -> Result<[u8; NARROW], i64> {
+/// The i386 layout, which a 32 bit tracer also gets of a 64 bit program (`compat` false): the low halves.
+pub(super) fn narrow(control: &Control, stop: &Stop, compat: bool) -> Result<[u8; NARROW], i64> {
     let frame = frame_of(control)?;
     let data = cpu::USER_DATA as u32;
     let mut words = [0u32; 17];
     for (word, at) in words.iter_mut().zip(GENERAL32) {
         *word = frame.saved[at] as u32;
     }
-    words[7..11].copy_from_slice(&[data, data, 0, cpu::TLS_ENTRY as u32 * 8 + 3]);
+    if compat {
+        words[7..11].copy_from_slice(&[data, data, stop.selectors[0].into(), stop.selectors[1].into()]);
+    }
     words[11] = stop.orig_rax as u32;
     words[12] = frame.rip as u32;
-    words[13] = 0x23;
+    words[13] = if compat { 0x23 } else { cpu::USER_CODE as u32 };
     words[14] = frame.rflags as u32 & !(1 << 8);
     words[15] = frame.rsp as u32;
     words[16] = data;
     let mut out = [0u8; NARROW];
     out.as_chunks_mut::<4>().0.iter_mut().zip(words).for_each(|(to, w)| *to = w.to_le_bytes());
     Ok(out)
+}
+
+/// Where each register of the i386 layout is in the 64 bit one.
+const NARROW_IN_WIDE: [usize; 17] = [5, 11, 12, 13, 14, 4, 10, 23, 24, 25, 26, 15, 16, 17, 18, 19, 20];
+
+/// `PTRACE_POKEUSER` of a 32 bit tracer into a 64 bit program: register `index` of the i386 layout becomes `value`.
+pub(super) fn set_low(control: &Control, stop: &mut Stop, index: usize, value: u32) -> Result<(), i64> {
+    let mut all = wide(control, stop, false)?;
+    let at = NARROW_IN_WIDE.get(index).ok_or(EIO)? * 8;
+    // orig_eax is signed: -1 stays -1
+    let value = if index == 11 { value as i32 as i64 as u64 } else { value.into() };
+    all[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    set_wide(control, stop, false, &all)
 }
 
 fn flags(frame: &Frame, asked: u64) -> u64 {
@@ -146,7 +163,7 @@ fn shown() -> u64 {
 /// The bytes of a register set; None if the processor has none.
 pub(super) fn read(control: &Control, stop: &Stop, set: Set, compat: bool) -> Result<Vec<u8>, i64> {
     match set {
-        Set::General if compat => Ok(narrow(control, stop)?.to_vec()),
+        Set::General if compat => Ok(narrow(control, stop, true)?.to_vec()),
         Set::General => Ok(wide(control, stop, false)?.to_vec()),
         Set::Float if compat => Ok(fsave::from_fxsave(&state_of(control)?.legacy())[..108].to_vec()),
         Set::Float | Set::Extended => Ok(state_of(control)?.legacy().to_vec()),

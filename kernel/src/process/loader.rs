@@ -5,6 +5,9 @@ use super::syscalls::random_bytes;
 use super::*;
 use crate::cpu::flags;
 
+/// `execve` answers this one as a missing file.
+pub(super) const NO_INTERPRETER: &str = "the program's interpreter (dynamic linker) was not found";
+
 impl Process {
     /// Loads the segments of a position independent ELF64 program and returns
     /// its entry point. The file is untrusted.
@@ -128,9 +131,7 @@ impl Process {
         // a dynamically linked program: the interpreter (ld.so) relocates it and loads its libraries
         let base = IMAGE + INTERPRETER; // also for a program that lies low itself
         let name_only = name.rsplit('/').next().unwrap_or(&name);
-        let file = fetch(&name)
-            .or_else(|| fetch(name_only))
-            .ok_or("the program's interpreter (dynamic linker) was not found")?;
+        let file = fetch(&name).or_else(|| fetch(name_only)).ok_or(NO_INTERPRETER)?;
         self.aux[4] = base;
         self.map_interpreter(&file, base)
     }

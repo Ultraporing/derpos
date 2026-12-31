@@ -20,7 +20,7 @@ struct Event {
 
 /// musl's `sigset_t`.
 #[repr(C)]
-struct Signals([u32; 32]);
+pub(super) struct Signals(pub(super) [u32; 32]);
 
 unsafe extern "C" {
     fn epoll_create1(flags: c_int) -> c_int;

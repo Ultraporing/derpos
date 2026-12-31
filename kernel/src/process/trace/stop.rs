@@ -66,8 +66,9 @@ impl Process {
             if state.detached {
                 return 0;
             }
-            let compat = record.compat;
+            let compat = record.compat();
             state.stop = Some(Stop {
+                selectors: task::segments32().1,
                 status: report.status,
                 info: report.info,
                 orig_rax: report.orig_rax,
@@ -111,8 +112,11 @@ impl Process {
         };
         self.own.unlock();
         if let Some(stop) = stop.filter(|_| resumed.is_some()) {
-            task::set_fs_base(stop.fs);
-            task::set_gs_base(stop.gs);
+            // a 32 bit program's bases are its segments': writing them would take its thread storage away
+            if !record.compat() {
+                task::set_fs_base(stop.fs);
+                task::set_gs_base(stop.gs);
+            }
             task::set_blocked_signals(stop.blocked & !UNCATCHABLE);
         }
         task::apply_forced(frame);
@@ -193,7 +197,7 @@ impl Process {
                 let state = record.state.lock();
                 (state.chosen, state.detached)
             };
-            let none = if record.compat { chosen as u32 == u32::MAX } else { chosen == u64::MAX };
+            let none = if record.compat() { chosen as u32 == u32::MAX } else { chosen == u64::MAX };
             if frame.rip != ip || frame.saved[14] != result || !gone && none {
                 (after.restart, after.quiet) = (None, None);
             } else if !gone {
@@ -248,7 +252,7 @@ impl Process {
         let report = Report { status, info: trap_info(SIGTRAP, code), orig_rax, call: 0, message: 0, signal: false };
         let next = self.trace_stop(record, frame, report);
         if next != 0 && next <= 64 {
-            self.own.targets.send(record.tid, next);
+            self.own.targets.send(record.tid(), next);
         }
     }
 
@@ -259,7 +263,7 @@ impl Process {
             Report { status: event_status(event, SIGTRAP), info, orig_rax: nr, call: 0, message, signal: false };
         let next = self.trace_stop(record, frame, report);
         if next != 0 && next <= 64 {
-            self.own.targets.send(record.tid, next);
+            self.own.targets.send(record.tid(), next);
         }
     }
 
@@ -272,10 +276,14 @@ impl Process {
         };
         if let Some((event, message)) = event {
             let number = call.unwrap_or(u64::MAX);
+            // the call has not returned yet at its event: the result register shows -ENOSYS, as on Linux
+            let result = frame.saved[14];
+            frame.saved[14] = if record.compat() { -38i64 as u32 as u64 } else { -38i64 as u64 };
             self.trace_event(&record, frame, event, message, number);
             if event == EVENT_VFORK && record.state.lock().options & TRACE_VFORK_DONE != 0 {
                 self.trace_event(&record, frame, EVENT_VFORK_DONE, message, number);
             }
+            frame.saved[14] = result;
         }
         let Some(number) = call else { return };
         let (mode, options) = {
@@ -290,7 +298,7 @@ impl Process {
                     Report { status: stopped_with(signal), info, orig_rax: number, call: 2, message: 0, signal: false };
                 let next = self.trace_stop(&record, frame, report);
                 if next != 0 && next <= 64 {
-                    self.own.targets.send(record.tid, next);
+                    self.own.targets.send(record.tid(), next);
                 }
             }
             Mode::Step | Mode::EmulateStep => {
@@ -322,7 +330,7 @@ impl Process {
                 Report { status, info: trap_info(signal, 0), orig_rax: u64::MAX, call: 0, message: 0, signal: false };
             let next = self.trace_stop(&record, frame, report);
             if next != 0 && next <= 64 && !job::stops(next) {
-                self.own.targets.send(record.tid, next);
+                self.own.targets.send(record.tid(), next);
             }
             return Some(false);
         }
@@ -355,7 +363,7 @@ impl Process {
             return None;
         }
         if next != 0 && next <= 64 && !job::stops(next) {
-            self.own.targets.send(record.tid, next);
+            self.own.targets.send(record.tid(), next);
         }
         Some(false)
     }
@@ -392,7 +400,7 @@ pub fn syscall_enter(p: &mut Process, frame: &mut Frame, compat: bool) -> bool {
     let report = Report { status, info, orig_rax: number, call: 1, message: 0, signal: false };
     let next = p.trace_stop(&record, frame, report);
     if next != 0 && next <= 64 {
-        p.own.targets.send(record.tid, next);
+        p.own.targets.send(record.tid(), next);
     }
     if p.dying() {
         return true;
@@ -432,7 +440,7 @@ pub fn birth(p: &Process, first: &mut Frame, frame: &Frame) -> Option<Born> {
         (state.tracer, state.options, state.seized, state.in_call)
     };
     // the call's number in the thread's ABI: clone has the flags, fork and vfork none
-    let (vfork, flags) = match (record.compat, call.unwrap_or(frame.saved[14])) {
+    let (vfork, flags) = match (record.compat(), call.unwrap_or(frame.saved[14])) {
         (false, 56) => (false, frame.saved[9]),
         (true, 120) => (false, frame.saved[13]),
         (false, 58) | (true, 190) => (true, 17),
@@ -459,24 +467,8 @@ pub fn adopt(p: &Process, born: Option<Born>, tid: u32, pid: u32, own: Arc<Own>)
     let message = if born.event == EVENT_CLONE { u64::from(tid) } else { u64::from(pid) };
     let mut state = State::new(born.tracer, born.options, born.seized);
     state.start = Some(born.start);
-    enter(&p.shared, Tracee { tid, pid, own, compat: p.compat_root != 0, state: Lock::new(state) });
+    enter(&p.shared, Tracee::new(tid, pid, own, p.compat_root != 0, state));
     if let Some(record) = mine(p) {
         record.state.lock().event = Some((born.event, message));
-    }
-}
-
-/// `execve` replaced the program of a traced thread: an event, or (for one that was not seized) a SIGTRAP. Its
-/// breakpoints belonged to the old program.
-pub fn note_exec(p: &Process) {
-    let Some(record) = mine(p) else { return };
-    if let Some(control) = task::control(None) {
-        task::set_control_watches(&control, Default::default());
-    }
-    let mut state = record.state.lock();
-    if state.options & TRACE_EXEC != 0 {
-        state.event = Some((EVENT_EXEC, u64::from(record.tid)));
-    } else if !state.seized {
-        drop(state);
-        p.own.targets.send(record.tid, SIGTRAP);
     }
 }

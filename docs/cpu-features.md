@@ -77,6 +77,11 @@ Who may be traced follows Linux with Yama's `ptrace_scope` 1: a descendant, a pr
 `PR_SET_PTRACER`), and only within the programs of one `run`. Never a Windows program, one that is not dumpable, or
 kernel memory and addresses; registers a tracer sets are filtered like those of a signal frame.
 
+`execve` goes from 64 to 32 bit and back, traced or not: the exec stop and `PTRACE_GET_SYSCALL_INFO` show the new
+program's registers and architecture, and `orig_rax` its number of `execve`. A thread that is not the first one goes on
+under the process id, and `PTRACE_GETEVENTMSG` tells its old one. x32 programs are not run (`ENOEXEC`, as on a Linux
+built without x32).
+
 Without `ptrace` requests: `/proc/<pid>/mem` and `process_vm_readv`/`writev` with the permission of attaching (or as
 the tracer; `process_vm_*` keep to the rights of
 the pages, `mem` and `ptrace` do not), `/proc/<pid>/maps`, `auxv`, `status` (with `TracerPid`), `task/<tid>/` and `exe`. Job control: the stop
@@ -84,7 +89,8 @@ signals stop a program until `SIGCONT`, `wait4`/`waitid` tell of both (`WUNTRACE
 stops and `PTRACE_LISTEN`. A call that a stop or a tracer interrupted goes on where no handler ran.
 
 Tried with the real tools: gdb 18 (static) runs, breaks, steps, watches and follows threads; strace 7.2 (Alpine) with
-`-f` traces 64 bit programs. gdb needs `set startup-with-shell off` (there is no `/bin/sh`). One difference in favour
+`-f` traces 64 bit programs. gdb starts programs through `/bin/sh`, which DerpOS has
+([linux-programs.md](linux-programs.md#binsh)). One difference in favour
 of the program: a tracer that ends before its `PTRACE_ATTACH` took effect leaves it running, where Linux leaves it
 stopped.
 
@@ -110,8 +116,7 @@ without CPUID faulting and CET.
 
 - `perf_event_open`: no samples of hardware events (`EOPNOTSUPP` with a sample period), no kernel samples or kernel
   call chains, no `mmap`/`comm`/`task` records, user registers or stack dumps.
-- `ptrace`: `PEEKSIGINFO` and `GET_THREAD_AREA` are not there. `execve` cannot change between 64 and 32 bit, so a
-  64 bit debugger or tracer cannot start a 32 bit program.
+- `ptrace`: `PEEKSIGINFO` and `GET_THREAD_AREA` are not there.
 - Job control: no process groups, sessions or `^Z` from the terminal.
 - RDPMC faults in Windows programs, as on Windows.
 

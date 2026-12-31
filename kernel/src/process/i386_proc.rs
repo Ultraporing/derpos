@@ -11,6 +11,7 @@ use crate::cpu::{TLS_ENTRY, UserDesc};
 
 const CLONE_VM: u64 = 0x100;
 const CLONE_THREAD: u64 = 0x1_0000;
+const CLONE_VFORK: u64 = 0x4000;
 const CLONE_SETTLS: u64 = 0x8_0000;
 const CLONE_PARENT_SETTID: u64 = 0x10_0000;
 const CLONE_CHILD_CLEARTID: u64 = 0x20_0000;
@@ -87,7 +88,8 @@ impl Process {
     /// the thread storage descriptor (a `user_desc`) and the child tid.
     fn clone32(&mut self, frame: &Frame, a: [u64; 6]) -> i64 {
         let (flags, stack, parent_tid, tls, child_tid) = (a[0], a[1], a[2], a[3], a[4]);
-        if flags & CLONE_VM == 0 {
+        // as for a 64 bit program: CLONE_VFORK without CLONE_THREAD (posix_spawn) is a fork, the child has a copy
+        if flags & CLONE_VM == 0 || flags & (CLONE_VFORK | CLONE_THREAD) == CLONE_VFORK {
             return self.fork(frame, stack);
         }
         if flags & (CLONE_VM | CLONE_THREAD) != CLONE_VM | CLONE_THREAD {

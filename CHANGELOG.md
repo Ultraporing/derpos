@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- Linux programs run with `run` have a `/bin/sh` (#94): the kernel holds dash, so `system()`, `popen()`,
+  `#!/bin/sh` scripts and gdb's start through the shell work on every volume (building it: `derptool dash`). A 32 bit
+  `posix_spawn` works. Fixed: `/proc/<pid>/cmdline` of 32 bit programs, `execve` with unreadable argument arrays
+  (`EFAULT`), a 32 bit tracer's `PTRACE_POKEUSER` on a 64 bit program, and attaching during an `execve`.
+- Linux programs can `execve` from 64 to 32 bit and back (#94), under `ptrace` too, with the exec stop as Linux shows
+  it. `execve` from a second thread gives the program the process id, an `execve` whose interpreter is missing fails
+  with `ENOENT`, and the event stops of a tracee show `-ENOSYS` as the call's result.
 - A disk that takes longer than 10 s is no longer given up: AHCI and NVMe wait 30 s, a cache flush on AHCI 60 s.
 - Debuggers and profilers (#94): Linux programs have `ptrace` (64 and 32 bit: attach, system call stops, registers
   with XSAVE state and debug registers, single steps, breakpoints, memory, forks and threads), the `perf_event_open`

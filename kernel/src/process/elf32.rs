@@ -80,9 +80,7 @@ impl Process {
         if let Some(name) = program.interpreter {
             // the dynamic linker relocates the program and loads its libraries
             let name_only = name.rsplit('/').next().unwrap_or(&name);
-            let linker = fetch(&name)
-                .or_else(|| fetch(name_only))
-                .ok_or("the program's interpreter (dynamic linker) was not found")?;
+            let linker = fetch(&name).or_else(|| fetch(name_only)).ok_or(super::loader::NO_INTERPRETER)?;
             if linker.get(..6) != Some(b"\x7fELF\x01\x01")
                 || number(&linker, 16, 2)? != 3
                 || number(&linker, 18, 2)? != 3
@@ -161,6 +159,8 @@ impl Process {
         let mut words = alloc::vec![0u32];
         // half the stack is the most the strings and their pointers may take; what is beyond that is left out
         let floor = STACK_TOP32 - STACK_SIZE / 2;
+        // for /proc/<pid>/cmdline: each ended by NUL
+        self.command = arguments.iter().take(STRINGS).flat_map(|a| a.bytes().take(STRING).chain([0])).collect();
         let arguments = arguments.iter().take(STRINGS).map(|a| a.as_bytes());
         let mut strings = |list: &mut dyn Iterator<Item = &[u8]>, words: &mut Vec<u32>| -> Result<(), &'static str> {
             for string in list {

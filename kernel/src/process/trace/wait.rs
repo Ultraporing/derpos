@@ -29,14 +29,14 @@ impl Process {
                 if !keep {
                     forget(&self.shared, &record);
                 }
-                return Some((record.tid, status));
+                return Some((record.tid(), status));
             }
             if let Some(stop) = state.stop
                 && !state.reported
                 && state.resume.is_none()
             {
                 state.reported = !keep;
-                return Some((record.tid, stop.status));
+                return Some((record.tid(), stop.status));
             }
         }
         None

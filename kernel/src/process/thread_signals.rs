@@ -79,6 +79,14 @@ impl Targets {
         true
     }
 
+    /// The running thread `old` goes by `new` from now on (`execve`); the thread that had that id has ended.
+    pub fn rename(&self, old: u32, new: u32) {
+        let mut list = self.list.lock();
+        list.retain(|t| t.tid != new);
+        list.iter_mut().filter(|t| t.tid == old).for_each(|t| t.tid = new);
+        self.union(&list);
+    }
+
     /// Does a thread other than `tid` still run (or has not yet left its page tables)?
     pub fn others_running(&self, tid: u32) -> bool {
         self.list.lock().iter().any(|t| t.tid != tid && !t.handle.finished())
