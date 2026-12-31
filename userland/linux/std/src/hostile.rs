@@ -26,10 +26,10 @@ fn heap() {
 
 /// Every open file is held in the kernel: they count against the program's memory.
 fn files() {
-    std::fs::write("/tmp/held", vec![7u8; MIB]).expect("/tmp/held");
+    std::fs::write("held.bin", vec![7u8; MIB]).expect("held.bin");
     let mut held = Vec::new();
     let error = loop {
-        match File::open("/tmp/held") {
+        match File::open("held.bin") {
             Ok(file) if held.len() < 1000 => held.push(file),
             Ok(_) => break None,
             Err(error) => break error.raw_os_error(),
@@ -41,10 +41,10 @@ fn files() {
 
 /// A mapping far longer than its file: only the file is read.
 fn mapping() {
-    let mut file = File::create("/tmp/short").expect("/tmp/short");
+    let mut file = File::create("short.bin").expect("short.bin");
     file.write_all(b"short").expect("write");
     drop(file);
-    let file = File::open("/tmp/short").expect("/tmp/short");
+    let file = File::open("short.bin").expect("short.bin");
     let map = |length: usize| unsafe { mmap(std::ptr::null_mut(), length, 1, 2, file.as_raw_fd(), 0) };
     let long = map(32 * MIB);
     let right = long as isize > 0 && unsafe { *long == b's' && *long.add(32 * MIB - 1) == 0 };

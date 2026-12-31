@@ -34,7 +34,7 @@ pub fn g_limits(r: &mut R) {
         "limits: more memory per program can be granted and taken back",
         value(&small[2], "may now have ") == 100 && value(&small[3], "may now have ") == memory,
     );
-    let steps = steps!["mount d0p1", "limits program 64", "run musl.elf hostile", "limits program default"];
+    let steps = steps!["mount d0p1 -w", "limits program 64", "run musl.elf hostile", "limits program default"];
     let hostile = r.boot(r.u(), steps);
     r.check(
         "limits: a program that asks for too much gets errors: brk, mappings, threads and open files",
