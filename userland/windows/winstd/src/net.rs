@@ -338,7 +338,27 @@ unsafe fn wakes() -> bool {
             && receiving.join().is_ok_and(|n| n == -1)
             && selecting.join().is_ok_and(|n| n == -1);
         closesocket(client);
-        ended
+        ended && send_ends()
+    }
+}
+
+/// A blocking `send` that waits for room fails when the socket is closed, and nothing reaches the next socket.
+unsafe fn send_ends() -> bool {
+    unsafe {
+        let (server, address) = raw_listener();
+        let client = socket(2, 1, 6);
+        connect(client, address.as_ptr(), 16);
+        let peer = accept(server, std::ptr::null_mut(), std::ptr::null_mut());
+        let sending = std::thread::spawn(move || {
+            let data = vec![7u8; 1 << 22];
+            send(client, data.as_ptr(), data.len() as i32, 0)
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        closesocket(client);
+        let failed = sending.join().is_ok_and(|n| n == -1);
+        closesocket(peer);
+        closesocket(server);
+        failed
     }
 }
 

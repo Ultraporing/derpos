@@ -59,7 +59,8 @@ impl Wsa {
         self.waiting.iter().any(|w| w.0 == tid && w.2)
     }
 
-    fn cancel(&mut self, descriptor: u64) {
+    /// The socket is closed: whoever waits for it gives up.
+    pub(super) fn cancel(&mut self, descriptor: u64) {
         self.waiting.iter_mut().filter(|w| w.1 == descriptor).for_each(|w| w.2 = true);
     }
 }
@@ -137,6 +138,11 @@ impl Process {
         // a thread waits in one call at a time
         self.winx.wsa.waiting.retain(|w| w.0 != tid);
         result
+    }
+
+    /// Fails after a wait if the socket was closed during it.
+    fn still_open(&self) -> Result<(), u32> {
+        if self.winx.wsa.cancelled(task::current_tid()) { Err(WSAEINTR) } else { Ok(()) }
     }
 
     fn started(&self) -> Result<(), u32> {

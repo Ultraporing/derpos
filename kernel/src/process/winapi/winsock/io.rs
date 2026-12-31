@@ -120,6 +120,8 @@ impl Process {
                 let data = p.gather_buffers(buffers, done)?;
                 let piece = data.len();
                 let sent = p.send_inet(descriptor, data, to.as_deref(), 0);
+                // the number may be another object's by now: nothing more goes to it
+                p.still_open()?;
                 if sent == -11 {
                     p.winx.wsa.ready.would_block(descriptor);
                 }
@@ -225,7 +227,16 @@ impl Process {
             return Err(WSAEFAULT);
         }
         self.winx.wsa.ready.accepted(listener);
-        let descriptor = self.blocking(&[listener], |p| p.accept_inet(listener));
+        let descriptor = self.blocking(&[listener], |p| {
+            let descriptor = p.accept_inet(listener);
+            // a connection that came for a listener closed meanwhile is dropped
+            p.still_open().inspect_err(|_| {
+                if descriptor >= 0 {
+                    p.drop_socket(descriptor as u64);
+                }
+            })?;
+            Ok::<_, u32>(descriptor)
+        })?;
         let new = self.hand_out(descriptor, true)?;
         let descriptor = descriptor as u64;
         // the new socket has the listener's event selection
@@ -243,7 +254,11 @@ impl Process {
     fn connect_socket(&mut self, socket: u64, address: u64, length: u64) -> Result<u64, u32> {
         let descriptor = self.socket_of(socket)?;
         let raw = self.address_at(address, length)?;
-        match self.blocking(&[descriptor], |p| p.connect_inet(descriptor, &raw)) {
+        let result = self.blocking(&[descriptor], |p| {
+            let result = p.connect_inet(descriptor, &raw);
+            p.still_open().map(|()| result)
+        })?;
+        match result {
             0 => Ok(0),
             // every connection the program may have is taken
             -11 if self.inet_stage(descriptor) == Stage::Idle => Err(WSAENOBUFS),
