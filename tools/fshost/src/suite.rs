@@ -4,21 +4,24 @@
 use crate::{crafted, hostile, ops, powercut, sparse, walk};
 use std::path::Path;
 
-/// (name of the check, driver, fixture); `xfs-1k` and `xfs-2k` have directory blocks of several filesystem blocks.
-const POWER_CUT: [(&str, &str, &str); 6] = [
+/// (name of the check, driver, fixture); `xfs-1k` and `xfs-2k` have directory blocks of several filesystem blocks,
+/// `xfs-parent` is as `mkfs.xfs` 7 makes it (parent pointers, metadata directory).
+const POWER_CUT: [(&str, &str, &str); 7] = [
     ("btrfs", "btrfs", "fshost/btrfs"),
     ("xfs", "xfs", "fshost/xfs"),
     ("xfs-1k", "xfs", "fshost/xfs-1k"),
     ("xfs-2k", "xfs", "fshost/xfs-2k"),
     ("xfs-split", "xfs", "fshost/xfs-split"),
     ("hfsplus", "hfsplus", "fshost/hfsplus"),
+    ("xfs-parent", "xfs", "fshost/xfs-parent"),
 ];
-const HOSTILE: [(&str, &str, &str); 5] = [
+const HOSTILE: [(&str, &str, &str); 6] = [
     ("btrfs", "btrfs", "fshost/btrfs"),
     ("xfs", "xfs", "fshost/xfs"),
     ("xfs-1k", "xfs", "fshost/xfs-1k"),
     ("hfsplus", "hfsplus", "fshost/hfsplus"),
     ("apfs", "apfs", "apfs/case-insensitive"),
+    ("xfs-parent", "xfs", "fshost/xfs-parent"),
 ];
 const ROUNDS: u64 = 600;
 
@@ -37,7 +40,11 @@ fn report(name: String, failures: &[String]) -> bool {
 pub fn run() -> Result<bool, String> {
     let mut ok = true;
     for (name, fs, image) in POWER_CUT {
-        let changes = if name == "xfs-split" { ops::split_folder() } else { ops::script(24) };
+        let changes = match name {
+            "xfs-split" => ops::split_folder(),
+            "xfs-parent" => ops::parents(),
+            _ => ops::script(24),
+        };
         let settings = powercut::Settings { ops: changes, per_change: 24, keep: None };
         let found = powercut::run(fs, walk::driver(fs), &fixture(image)?, &settings)?;
         ok &= report(format!("fs robustness: {name} survives power cuts"), &found.failures);

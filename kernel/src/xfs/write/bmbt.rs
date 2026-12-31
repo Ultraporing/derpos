@@ -28,7 +28,11 @@ impl Txn<'_> {
         let roots = fork.len().saturating_sub(4) / 16;
         let leaves = if list.len() * 16 <= fork.len() { 0 } else { list.len().div_ceil(per_leaf) };
         if leaves > roots {
-            return Err("XFS: the free space is too fragmented for this file or folder");
+            // attributes in the inode leave the root of the tree less room, down to three leaves
+            return Err(match inode.attr_fork().is_empty() {
+                true => "XFS: the free space is too fragmented for this file or folder",
+                false => "XFS: the file or folder has too many extents for the room its names and attributes leave",
+            });
         }
         let mut blocks: Vec<u64> = old.iter().copied().take(leaves).collect();
         let mut near = (inode.number >> self.fs.inop_blk_log) >> self.fs.ag_blk_log << self.fs.ag_blk_log;

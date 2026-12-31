@@ -36,7 +36,7 @@ const INCOMPAT_SPINODES: u32 = 0x2;
 const INCOMPAT_META_UUID: u32 = 0x4;
 const INCOMPAT_BIGTIME: u32 = 0x8;
 const INCOMPAT_NREXT64: u32 = 0x20;
-// exchange-range, parent pointers and the metadata directory change nothing that reading looks at
+// exchange-range (0x40), parent pointers (0x80) and the metadata directory (0x100) change nothing reading looks at
 const SUPPORTED_INCOMPAT: u32 =
     INCOMPAT_FTYPE | INCOMPAT_SPINODES | INCOMPAT_META_UUID | INCOMPAT_BIGTIME | INCOMPAT_NREXT64 | 0x1C0;
 

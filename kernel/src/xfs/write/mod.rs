@@ -17,6 +17,7 @@ mod ialloc;
 pub mod inode;
 mod logrec;
 pub mod names;
+mod parent;
 mod refcount;
 
 use super::{Xfs, be16, be32, be64};
@@ -25,6 +26,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 pub const INCOMPAT_EXCHRANGE: u32 = 0x40;
+const INCOMPAT_PARENT: u32 = 0x80;
+const INCOMPAT_METADIR: u32 = 0x100;
 /// The biggest change one transaction takes, as a part of the log.
 const LOG_SHARE: u64 = 4;
 /// The directory block size that is written: the one mkfs.xfs chooses for blocks of up to 4 KiB. With smaller
@@ -45,6 +48,8 @@ pub struct Geometry {
     pub rmapbt: bool,
     pub reflink: bool,
     pub inobtcount: bool,
+    /// Every name of a file is also an attribute of it (parent.rs).
+    pub parent: bool,
     /// Alignment of inode chunks in blocks.
     pub inode_align: u32,
     pub log_start: u64,
@@ -226,7 +231,9 @@ pub fn geometry(sb: &[u8]) -> Result<Geometry> {
         | super::INCOMPAT_META_UUID
         | super::INCOMPAT_BIGTIME
         | super::INCOMPAT_NREXT64
-        | INCOMPAT_EXCHRANGE;
+        | INCOMPAT_EXCHRANGE
+        | INCOMPAT_PARENT
+        | INCOMPAT_METADIR;
     let (block, inode, sector) = (be32(sb, 4)?, be16(sb, 104)?, be16(sb, 102)? as usize);
     let log_sector = (be16(sb, 194)? as usize).max(512);
     // ascii-ci names, quotas, a realtime device, an unfinished mkfs, other directory and block sizes
@@ -238,6 +245,7 @@ pub fn geometry(sb: &[u8]) -> Result<Geometry> {
         || be16(sb, 176)? != 0
         || be64(sb, 16)? != 0
         || sb[126] != 0
+        || incompat & INCOMPAT_METADIR != 0 && (be32(sb, 272)? != 0 || be64(sb, 24)? != 0)
         || !matches!(block, 1024 | 2048 | 4096)
         || sb[192] > 2
         || (block as u64) << sb[192] != DIR_BLOCK
@@ -270,6 +278,7 @@ pub fn geometry(sb: &[u8]) -> Result<Geometry> {
         rmapbt: ro_compat & 2 != 0,
         reflink: ro_compat & 4 != 0,
         inobtcount: ro_compat & 8 != 0,
+        parent: incompat & INCOMPAT_PARENT != 0,
         inode_align: align,
         log_start: be64(sb, 48)?,
         log_blocks: be32(sb, 96)?,

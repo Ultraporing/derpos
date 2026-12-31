@@ -13,6 +13,7 @@ use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
 use crate::gui::theme;
 use crate::gui::trace;
 use crate::gui::viewer::Viewer;
+use crate::i18n::{Phrase, T};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -59,9 +60,19 @@ pub(super) enum Pending {
 }
 
 struct Item {
-    label: String,
+    label: Phrase,
     act: Act,
     enabled: bool,
+}
+
+impl Item {
+    fn new(label: Phrase, act: Act) -> Item {
+        Item { label, act, enabled: true }
+    }
+
+    fn greyed(label: Phrase) -> Item {
+        Item { label, act: Act::Cancel, enabled: false }
+    }
 }
 
 pub(super) struct Menu {
@@ -84,17 +95,25 @@ impl Menu {
 
 /// How an entry is run, if it can be: programs and DerpScript run, the other script types only get a message.
 fn runnable(e: &DirEntry) -> bool {
-    matches!(e.kind, Kind::File) && script_kind(&e.name).is_some()
+    matches!(e.kind, Kind::File) && (starts(&e.name) || script_type(&e.name).is_some())
 }
 
-pub(super) fn script_kind(name: &str) -> Option<&'static str> {
-    let name = name.to_ascii_lowercase();
-    match name.rsplit_once('.').map_or("", |(_, x)| x) {
-        "exe" | "elf" | "ds" | "bat" | "cmd" => Some(""),
-        "sh" => Some("shell script"),
-        "ps1" => Some("PowerShell script"),
+/// Does DerpOS run a file of this name?
+pub(super) fn starts(name: &str) -> bool {
+    matches!(extension(name).as_str(), "exe" | "elf" | "ds" | "bat" | "cmd")
+}
+
+/// A script of a type DerpOS does not run yet: what the message calls it.
+fn script_type(name: &str) -> Option<T> {
+    match extension(name).as_str() {
+        "sh" => Some(T::ShellScript),
+        "ps1" => Some(T::PowerShellScript),
         _ => None,
     }
+}
+
+fn extension(name: &str) -> String {
+    name.rsplit_once('.').map_or_else(String::new, |(_, x)| x.to_ascii_lowercase())
 }
 
 impl Browser {
@@ -137,13 +156,13 @@ impl Browser {
             None => (String::from("empty"), self.empty_items()),
         };
         if !self.writable {
-            items.push(Item { label: String::from("Remount read-write..."), act: Act::Remount, enabled: true });
+            items.push(Item::new(Phrase::new(T::RemountWritable), Act::Remount));
         }
         if let Some(name) = self.mounted_name.clone().filter(|n| self.place_encrypted(n) == Some(true)) {
-            items.push(Item { label: format!("Lock {name}"), act: Act::Lock, enabled: true });
+            items.push(Item::new(Phrase::with(T::LockName, &[&name]), Act::Lock));
         }
         if trace::on() {
-            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            let list: Vec<&str> = items.iter().map(|i| i.label.english.as_str()).collect();
             let what =
                 target.as_ref().map_or("", |e| if matches!(e.kind, Kind::Directory) { "folder" } else { "file" });
             trace::line(&format!("gui: context menu {what} {kind}: {}", list.join(", ")).replace("  ", " "));
@@ -165,19 +184,19 @@ impl Browser {
         let Some(super::places::Hit::Place(n)) = hit else { return };
         let Some(place) = self.places.list.get(n) else { return };
         let name = place.name.clone();
-        let item = |label: &str, act| Item { label: String::from(label), act, enabled: true };
+        let item = |label, act| Item::new(Phrase::new(label), act);
         let mut items = match place.encrypted {
-            Some(false) => alloc::vec![item("Unlock...", Act::UnlockPlace)],
+            Some(false) => alloc::vec![item(T::UnlockItem, Act::UnlockPlace)],
             Some(true) if self.mounted_name.as_deref() == Some(name.as_str()) => {
-                alloc::vec![item("Lock", Act::LockPlace)]
+                alloc::vec![item(T::Lock, Act::LockPlace)]
             }
-            Some(true) => alloc::vec![item("Mount", Act::MountPlace), item("Lock", Act::LockPlace)],
+            Some(true) => alloc::vec![item(T::Mount, Act::MountPlace), item(T::Lock, Act::LockPlace)],
             None => Vec::new(),
         };
-        items.push(item("Set alias...", Act::AliasPlace));
-        items.push(item("Properties", Act::PlaceProperties));
+        items.push(item(T::SetAlias, Act::AliasPlace));
+        items.push(item(T::Properties, Act::PlaceProperties));
         if trace::on() {
-            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            let list: Vec<&str> = items.iter().map(|i| i.label.english.as_str()).collect();
             trace::line(&format!("gui: place menu {name}: {}", list.join(", ")));
         }
         self.open_items(x, y, screen, items, Some(name));
@@ -194,14 +213,14 @@ impl Browser {
             .enumerate()
             .map(|(k, p)| {
                 let mark = if current.as_deref() == Some(p.as_str()) { "* " } else { "  " };
-                Item { label: format!("{mark}Use {p}"), act: Act::UseUser(k as u8), enabled: true }
+                Item::new(Phrase::with(T::UseUser, &[mark, p]), Act::UseUser(k as u8))
             })
             .collect();
         if items.is_empty() {
-            items.push(Item { label: String::from("no user folders found"), act: Act::Cancel, enabled: false });
+            items.push(Item::greyed(Phrase::new(T::NoUsers)));
         }
         if trace::on() {
-            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            let list: Vec<&str> = items.iter().map(|i| i.label.english.as_str()).collect();
             trace::line(&format!("gui: system menu {}: {}", system.name, list.join(", ")).replace("  ", " "));
         }
         let name = system.name.clone();
@@ -216,45 +235,45 @@ impl Browser {
     }
 
     fn open_items(&mut self, x: i32, y: i32, screen: (i32, i32), items: Vec<Item>, target: Option<String>) {
-        let w = items.iter().map(|i| i.label.chars().count() as i32 * 8 + 24).max().unwrap_or(0).max(120);
+        let w = items.iter().map(|i| i.label.shown.chars().count() as i32 * 8 + 24).max().unwrap_or(0).max(120);
         let h = items.len() as i32 * ITEM + 4;
         self.menu = Some(Menu { x: x.min(screen.0 - w).max(0), y: y.min(screen.1 - h).max(0), w, items, target });
     }
 
     /// A change needs a writable volume: the label says so when it is not.
-    fn change(&self, label: &str, act: Act) -> Item {
+    fn change(&self, label: T, act: Act) -> Item {
         if self.writable {
-            Item { label: String::from(label), act, enabled: true }
+            Item::new(Phrase::new(label), act)
         } else {
-            Item { label: format!("{label} (read-only)"), act, enabled: false }
+            Item { label: Phrase::of(T::ReadOnlyItem, &[Phrase::new(label)]), act, enabled: false }
         }
     }
 
     fn file_items(&self, e: &DirEntry) -> Vec<Item> {
-        let plain = |label: &str, act| Item { label: String::from(label), act, enabled: true };
+        let plain = |label, act| Item::new(Phrase::new(label), act);
         let mut items = Vec::new();
         match e.kind {
-            Kind::Directory => items.push(plain("Open", Act::Open)),
+            Kind::Directory => items.push(plain(T::Open, Act::Open)),
             Kind::Symlink(_) => {}
             Kind::File if runnable(e) => {
-                items.push(plain("Run", Act::Run));
+                items.push(plain(T::Run, Act::Run));
                 for (k, user) in self.run_as_users().into_iter().enumerate() {
-                    items.push(Item { label: format!("Run as {user}"), act: Act::RunAs(k as u8), enabled: true });
+                    items.push(Item::new(Phrase::with(T::RunAs, &[&user]), Act::RunAs(k as u8)));
                 }
             }
-            Kind::File => items.push(plain("Open", Act::Open)),
+            Kind::File => items.push(plain(T::Open, Act::Open)),
         }
-        if matches!(e.kind, Kind::File) && type_name(e) != "Image" {
-            items.push(plain("Edit", Act::Edit));
+        if matches!(e.kind, Kind::File) && type_name(e) != T::TypeImage {
+            items.push(plain(T::Edit, Act::Edit));
         }
-        items.push(self.change("Rename", Act::Rename));
-        items.push(self.change("Delete", Act::Delete));
-        items.push(plain("Properties", Act::Properties));
+        items.push(self.change(T::Rename, Act::Rename));
+        items.push(self.change(T::Delete, Act::Delete));
+        items.push(plain(T::Properties, Act::Properties));
         items
     }
 
     fn empty_items(&self) -> Vec<Item> {
-        alloc::vec![self.change("New file", Act::NewFile), self.change("New folder", Act::NewFolder)]
+        alloc::vec![self.change(T::NewFile, Act::NewFile), self.change(T::NewFolder, Act::NewFolder)]
     }
 
     /// A left click while the menu is open: runs the entry hit. A click beside the menu closes it; a click on a
@@ -270,12 +289,7 @@ impl Browser {
         }
         let (act, target, at) = (menu.items[n].act, menu.target.clone(), (menu.x, menu.y));
         self.menu = None;
-        let confirm = |label: String, act| {
-            alloc::vec![
-                Item { label, act, enabled: true },
-                Item { label: String::from("Cancel"), act: Act::Cancel, enabled: true },
-            ]
-        };
+        let confirm = |label, act| alloc::vec![Item::new(label, act), Item::new(Phrase::new(T::Cancel), Act::Cancel)];
         match act {
             Act::Delete => {
                 let name = target.clone().unwrap_or_default();
@@ -285,13 +299,19 @@ impl Browser {
                     return None;
                 }
                 trace::line("gui: context menu confirm: delete");
-                self.open_items(at.0, at.1, screen, confirm(format!("Yes, delete {name}"), Act::DeleteYes), target);
+                self.open_items(
+                    at.0,
+                    at.1,
+                    screen,
+                    confirm(Phrase::with(T::YesDelete, &[&name]), Act::DeleteYes),
+                    target,
+                );
                 None
             }
             Act::Remount => {
                 trace::line("gui: context menu confirm: remount");
                 let name = self.mounted_name.clone().unwrap_or_default();
-                let label = format!("Yes, allow writes to {name}");
+                let label = Phrase::with(T::YesRemount, &[&name]);
                 self.open_items(at.0, at.1, screen, confirm(label, Act::RemountYes), target);
                 None
             }
@@ -328,10 +348,10 @@ impl Browser {
                 let result = files.remove_all(&path);
                 self.refresh(files);
                 self.status = match result {
-                    Ok(()) => String::from("deleted"),
-                    Err(e) => format!("error: {e}"),
+                    Ok(()) => Phrase::new(T::Deleted),
+                    Err(e) => Phrase::with(T::ErrorOf, &[e]),
                 };
-                trace::line(&format!("gui: context deleted {path}: {}", self.status));
+                trace::line(&format!("gui: context deleted {path}: {}", self.status.english));
             }
             (Act::UseUser(k), ..) => {
                 let name = target.unwrap_or_default();
@@ -342,9 +362,9 @@ impl Browser {
                     trace::line(&format!("gui: system {name} runs programs as {user}"));
                 }
             }
-            (Act::Run | Act::RunAs(_), Some(e), Some(path)) => match script_kind(&e.name) {
-                Some("") => {
-                    self.status = format!("running {}", e.name);
+            (Act::Run | Act::RunAs(_), Some(e), Some(path)) => match script_type(&e.name) {
+                None if starts(&e.name) => {
+                    self.status = Phrase::with(T::Running, &[&e.name]);
                     if let Act::RunAs(k) = act {
                         self.launch_as = self.run_as_users().get(k as usize).cloned();
                         trace::line(&format!("gui: run as {}", self.launch_as.as_deref().unwrap_or("?")));
@@ -352,11 +372,8 @@ impl Browser {
                     self.launch = Some(path);
                 }
                 Some(kind) => {
-                    let text = format!(
-                        "{} is a {kind}. DerpOS cannot run that type yet. Use Edit to read or change it.",
-                        e.name
-                    );
-                    self.say("Cannot run", text);
+                    let parts = [Phrase::plain(e.name.clone()), Phrase::new(kind)];
+                    self.say(Phrase::new(T::CannotRun), Phrase::of(T::ScriptUnsupported, &parts));
                 }
                 None => {}
             },
@@ -367,7 +384,7 @@ impl Browser {
             }
             (Act::Open | Act::Edit, Some(e), Some(path)) => return self.open_file(files, &e, &path, act == Act::Open),
             (Act::Properties, Some(e), Some(path)) => self.properties(files, &e, &path),
-            _ => self.status = String::from("that entry is gone"),
+            _ => self.status = Phrase::new(T::EntryGone),
         }
         None
     }
@@ -382,9 +399,9 @@ impl Browser {
         trace::line(&format!("gui: context menu confirm: boot file {path}"));
         self.pending = Some(pending);
         let items = alloc::vec![
-            Item { label: format!("Yes, change the boot file {name}"), act: Act::BootYes, enabled: true },
-            Item { label: String::from("(the system may not start any more)"), act: Act::Cancel, enabled: false },
-            Item { label: String::from("Cancel"), act: Act::Cancel, enabled: true },
+            Item::new(Phrase::with(T::YesBootFile, &[&name]), Act::BootYes),
+            Item::greyed(Phrase::new(T::BootWarning)),
+            Item::new(Phrase::new(T::Cancel), Act::Cancel),
         ];
         let (at, screen) = (self.last, self.screen);
         self.open_items(at.0, at.1, screen, items, None);
@@ -409,7 +426,7 @@ impl Browser {
             } else {
                 0x909090
             };
-            canvas.label(r.x + 8, r.y + 2, &item.label, r.w / 8 - 1, ink);
+            canvas.label(r.x + 8, r.y + 2, &item.label.shown, r.w / 8 - 1, ink);
         }
     }
 }

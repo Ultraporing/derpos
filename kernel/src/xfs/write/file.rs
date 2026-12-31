@@ -59,11 +59,13 @@ impl Txn<'_> {
         if !matches!(inode.format(), EXTENTS | BTREE) {
             return Err("XFS: this kind of file cannot be changed");
         }
+        // through the change so far: the tree may just have been rebuilt (parent.rs)
+        let read = |fsblock| self.read(self.fs.block_offset(fsblock)?, self.fs.block_size as usize);
         let mut tree = Vec::new();
         if inode.format() == BTREE {
-            self.fs.tree_blocks(&inode.view(), &mut tree)?;
+            self.fs.tree_blocks(&inode.view(), &read, &mut tree)?;
         }
-        let list = self.fs.extent_list(&inode.view())?;
+        let list = self.fs.extent_list_from(&inode.view(), &read)?;
         if inode.format() == BTREE {
             self.check_tree(inode, &tree, list.len() as u64)?;
         }

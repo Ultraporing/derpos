@@ -11,7 +11,7 @@ use crate::gui::caption::{self, Glyph};
 use crate::gui::draw::{BLACK, Canvas, Rect, WHITE, button_row, button_width};
 use crate::gui::theme;
 use crate::gui::trace;
-use crate::i18n::{T, tr};
+use crate::i18n::{Phrase, T, tr};
 use crate::session::secret::Secret;
 use alloc::boxed::Box;
 use alloc::format;
@@ -57,7 +57,7 @@ impl Browser {
     /// Asks for the passphrase of `volume`.
     pub(super) fn ask_unlock(&mut self, volume: &str) {
         if crate::session::require(crate::session::Right::Mount).is_err() {
-            return self.say("Login required", String::from("Log in before unlocking a volume."));
+            return self.say(Phrase::new(T::LoginRequired), Phrase::new(T::LoginToUnlock));
         }
         trace::line(&format!("gui: unlock {volume}: passphrase asked"));
         self.unlock = Some(Dialog { volume: String::from(volume), password: Secret::new(), message: String::new() });
@@ -117,7 +117,7 @@ impl Browser {
     pub(super) fn lock_place(&mut self, files: &mut Files, volume: &str) {
         match files.lock_volume(volume) {
             Ok(()) => trace::line(&format!("gui: explorer locked {volume}")),
-            Err(e) => self.say("Cannot lock", format!("{volume}: {e}")),
+            Err(e) => self.say(Phrase::new(T::CannotLock), Phrase::plain(format!("{volume}: {e}"))),
         }
         self.places.forget();
         self.scroll = 0;
@@ -131,9 +131,9 @@ impl Browser {
         canvas.fill(f, theme::palette().window);
         canvas.frame(f, 0x202020);
         canvas.fill(Rect::new(f.x + 2, f.y + 2, f.w - 4, 20), theme::palette().title_active);
-        canvas.label(f.x + 8, f.y + 4, &format!("Unlock {}", d.volume), COLUMNS, WHITE);
+        canvas.label(f.x + 8, f.y + 4, &Phrase::with(T::UnlockTitle, &[&d.volume]).shown, COLUMNS, WHITE);
         caption::button(canvas, close(f), Glyph::Close, crate::gui::theme::palette().close);
-        canvas.label(f.x + 12, f.y + 28, "Passphrase:", COLUMNS, BLACK);
+        canvas.label(f.x + 12, f.y + 28, tr(T::Passphrase), COLUMNS, BLACK);
         let field = Rect::new(f.x + 12, f.y + 46, f.w - 24, 20);
         canvas.fill(field, WHITE);
         canvas.frame(field, 0x2060C0);
