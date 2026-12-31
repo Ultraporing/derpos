@@ -137,6 +137,67 @@ impl VectorState {
         &bytes[..size + 4]
     }
 
+    /// Takes the image of `other`, which may have a smaller area: a copy for `GetThreadContext`.
+    pub fn copy_from(&mut self, other: &VectorState) {
+        let length = self.capacity().min(other.capacity());
+        self.bytes_mut().fill(0);
+        self.bytes_mut()[..length].copy_from_slice(&other.bytes()[..length]);
+    }
+
+    /// Which states the image holds; the others are initial, whatever its bytes say.
+    pub fn present(&self) -> u64 {
+        if cpu::xsave_mask() == 0 { 3 } else { self.word(HEADER) }
+    }
+
+    /// The x87 and XMM registers in FXSAVE's form.
+    pub fn legacy(&self) -> [u8; 512] {
+        let mut out: [u8; 512] = self.bytes()[..512].try_into().unwrap();
+        if self.present() & 1 == 0 {
+            out[..MXCSR].fill(0);
+            out[32..160].fill(0);
+            out[..2].copy_from_slice(&0x037Fu16.to_le_bytes());
+        }
+        if self.present() & 2 == 0 {
+            out[160..416].fill(0);
+        }
+        out
+    }
+
+    /// The registers of `from` (FXSAVE's form, the x87 registers and as many XMM ones as it has) and `mxcsr`, without
+    /// the bits that would fault.
+    pub fn set_legacy(&mut self, from: &[u8], mxcsr: u32) {
+        let length = from.len().min(416);
+        let mxcsr = mxcsr & mxcsr_mask();
+        let bytes = self.bytes_mut();
+        bytes[..MXCSR].copy_from_slice(&from[..MXCSR]);
+        bytes[32..length].copy_from_slice(&from[32..length]);
+        bytes[MXCSR..MXCSR + 4].copy_from_slice(&mxcsr.to_le_bytes());
+        if cpu::xsave_mask() != 0 {
+            bytes[HEADER] |= 3;
+        }
+    }
+
+    /// The registers of state component `number` (2 and up), if the image holds them.
+    pub fn component(&self, number: usize) -> Option<&[u8]> {
+        let (at, size) = features::component(number);
+        let there = self.present() >> number & 1 != 0 && at + size <= self.capacity();
+        there.then(|| &self.bytes()[at..at + size])
+    }
+
+    /// Sets the registers of a component, or makes it initial (`data` None); what the area has no room for stays out.
+    pub fn set_component(&mut self, number: usize, data: Option<&[u8]>) {
+        let (at, size) = features::component(number);
+        if cpu::xsave_mask() >> number & 1 == 0 || at + size > self.capacity() {
+            return;
+        }
+        let mut present = self.word(HEADER) & !(1 << number);
+        if let Some(data) = data.filter(|d| d.len() == size) {
+            self.bytes_mut()[at..at + size].copy_from_slice(data);
+            present |= 1 << number;
+        }
+        self.bytes_mut()[HEADER..HEADER + 8].copy_from_slice(&present.to_le_bytes());
+    }
+
     /// The FXSAVE part of the image; the x87 registers in it are taken by the next restore.
     pub fn legacy_mut(&mut self) -> &mut [u8] {
         if cpu::xsave_mask() != 0 {

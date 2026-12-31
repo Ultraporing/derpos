@@ -192,6 +192,8 @@ pub struct Control {
     guest_xcr0: u64,
     // nor DR0-DR3: `run_raw` keeps the guest's here
     guest_dr: [u64; 4],
+    // nor IA32_XFD and IA32_XFD_ERR (AMX): the guest's writes are kept here
+    guest_xfd: (u64, u64),
 }
 
 impl Deref for Control {
@@ -220,7 +222,14 @@ impl Control {
         let fpu_bytes = cpu::xsave_size().max(512).next_multiple_of(4096);
         let mut guest_fpu = Block::new(fpu_bytes)?;
         reset_fpu(&mut guest_fpu);
-        Ok(Control { hardware, host_fpu: Block::new(fpu_bytes)?, guest_fpu, guest_xcr0: 1, guest_dr: [0; 4] })
+        Ok(Control {
+            hardware,
+            host_fpu: Block::new(fpu_bytes)?,
+            guest_fpu,
+            guest_xcr0: 1,
+            guest_dr: [0; 4],
+            guest_xfd: (0, 0),
+        })
     }
 
     /// Back to the state `new` left it in (INIT of a processor), in the same memory.
@@ -228,7 +237,7 @@ impl Control {
         self.hardware.reset();
         self.guest_fpu.bytes().fill(0);
         reset_fpu(&mut self.guest_fpu);
-        (self.guest_xcr0, self.guest_dr) = (1, [0; 4]);
+        (self.guest_xcr0, self.guest_dr, self.guest_xfd) = (1, [0; 4], (0, 0));
     }
 
     /// Runs the guest until it leaves.
@@ -237,20 +246,42 @@ impl Control {
         cpu::cli(); // stay on this CPU
         // interrupts are off until the guest is left again, so no thread switch can see the guest's vector registers
         // or lose the host thread's
+        // with XFD off while states are loaded: the guest's area may hold tiles
+        let cpu_number = crate::task::this_cpu();
+        let host_xfd = cpu::features::xfd_now(cpu_number);
+        cpu::features::set_xfd(cpu_number, 0);
         vector_swap(self.host_fpu.virt(), self.guest_fpu.virt());
         debug_swap(&mut self.guest_dr);
         set_xcr0(self.guest_xcr0);
+        cpu::features::set_xfd(cpu_number, self.guest_xfd.0);
+        cpu::features::set_xfd_error(self.guest_xfd.1);
         let reason = self.hardware.enter(registers);
         if matches!(reason, Reason::MachineCheck) {
             panic!("machine check while a guest ran");
         }
+        // a first use of tiles in the guest left its mark for the guest's system to read
+        if let Some(error) = cpu::features::take_xfd_error() {
+            self.guest_xfd.1 = error;
+        }
+        cpu::features::set_xfd(cpu_number, 0);
         set_xcr0(cpu::xsave_mask());
         vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
         debug_swap(&mut self.guest_dr);
+        cpu::features::set_xfd(cpu_number, host_xfd);
         if enabled {
             cpu::sti();
         }
         reason
+    }
+
+    /// IA32_XFD and IA32_XFD_ERR of the guest.
+    pub fn xfd(&self) -> (u64, u64) {
+        self.guest_xfd
+    }
+
+    /// The caller checks that only tile data is named, and that the host has XFD.
+    pub fn set_xfd(&mut self, value: Option<u64>, error: Option<u64>) {
+        self.guest_xfd = (value.unwrap_or(self.guest_xfd.0), error.unwrap_or(self.guest_xfd.1));
     }
 
     pub fn xcr0(&self) -> u64 {

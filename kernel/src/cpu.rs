@@ -5,13 +5,15 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 mod entry;
+pub use entry::SYSCALL_MARK;
 pub mod features;
 pub mod flags;
 pub mod ldt;
+pub mod pmu;
 mod syscall;
 pub mod tlb;
 mod tls;
-use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE};
+use entry::{INT80_VECTOR, USER_CODE};
 pub use entry::{USER_DATA, USER32_CODE};
 pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
 pub use features::{xsave_mask, xsave_size};
@@ -81,6 +83,7 @@ pub fn wrmsr(msr: u32, value: u64) {
 }
 
 /// Registers of an interrupted task, as pushed by the CPU and the stubs.
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Frame {
     pub saved: [u64; 15], // r15 first, rax last
@@ -193,7 +196,19 @@ fn compat_code(cs: u64) -> bool {
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     // the CPU left EFLAGS.AC as the interrupted code had it, and a program sets it as it likes
     usercopy::shut();
-    let next = handle(pointer);
+    let mut next = handle(pointer);
+    // suspended while it was in the kernel: parked instead of going back
+    // SAFETY: the frame that is about to be resumed
+    if unsafe { (*next).cs } & 3 == 3 {
+        // registers set while it was in the kernel
+        crate::task::apply_forced(next);
+        if next == pointer && crate::task::must_park() {
+            next = crate::task::switch(pointer);
+            if unsafe { (*next).cs } & 3 == 3 {
+                crate::task::apply_forced(next);
+            }
+        }
+    }
     // A program chooses where its threads, handlers and callbacks start. `iretq` to an address that is none would
     // fault in the kernel: such a program faults in its own mode instead.
     // SAFETY: the frame that is about to be resumed
@@ -228,6 +243,10 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if vector == SYSCALL_MARK && from_user {
         let ended = crate::process::syscall(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
+    }
+    // a counter register that the processor refused: the writer is told (`pmu`)
+    if vector == 13 && !from_user && pmu::recover(unsafe { &mut *pointer }) {
+        return pointer;
     }
     // the kernel wrote to a page a program had made read only after the pointer was checked (another thread did it).
     // With SMAP only a write through `usercopy` (AC set): any other is a missed access and must not be let through.

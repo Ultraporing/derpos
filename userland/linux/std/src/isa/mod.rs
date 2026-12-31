@@ -3,6 +3,7 @@
 //! that a fault is a named failure and not the end of the test. Runs on Linux too.
 
 mod frames;
+pub mod perf;
 mod probes;
 mod state;
 
@@ -60,5 +61,6 @@ pub fn run() {
     let mut failed = probes::run();
     failed += state::run();
     failed += frames::run();
+    failed += perf::run();
     println!("isa: done, {failed} failed");
 }

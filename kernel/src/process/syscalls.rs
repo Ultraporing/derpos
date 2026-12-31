@@ -84,6 +84,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         292 => EINVAL, // dup3 with the same descriptor twice
         // fcntl: duplicate, and flags that mean nothing here
+        298 => process.perf_event_open([a, b, c, d, e]),
+        72 if matches!(b, 4 | 8 | 10 | 15) && process.perf_of(a).is_some() => {
+            process.perf_fcntl(a, b, c).unwrap_or(EINVAL)
+        }
         72 => match b {
             0 => process.duplicate_from(a, None, c),
             1030 => {

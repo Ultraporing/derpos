@@ -156,6 +156,9 @@ impl Process {
     /// ioctl on the terminal: termios and the number of bytes waiting. Only the standard input of a program
     /// that has not redirected it is a terminal.
     pub(super) fn ioctl(&mut self, descriptor: u64, request: u64, argument: u64) -> i64 {
+        if let Some(perf) = self.perf_of(descriptor) {
+            return self.perf_ioctl(&perf, request, argument);
+        }
         if let Some((which, _)) = self.device(descriptor) {
             return self.device_ioctl(which, request, argument);
         }

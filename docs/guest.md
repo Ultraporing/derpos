@@ -85,7 +85,7 @@ read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks w
 | --- | --- |
 | Memory | one zeroed block, mapped with 2 MiB nested (EPT) pages at guest address 0; at most 3 GiB |
 | Processors | 1 to 8 (`-p`), 64-bit; the first starts by the 64-bit Linux boot protocol (`vm/guest/boot.rs`) or at the reset vector, the others by INIT and start-up messages (`vm/guest/vcpu.rs`) |
-| CPUID | an allow list: no AMD-V or VT-x, x2APIC, AVX-512, AMX, protection keys, WAITPKG, MONITOR, RDTSCP, performance counters, speculation controls; MTRR, MCE and MCA (no banks) only under firmware |
+| CPUID | an allow list ([cpu-features.md](cpu-features.md) names the extensions): no AMD-V or VT-x, x2APIC, MONITOR, RDTSCP, performance counters, speculation controls; MTRR, MCE and MCA (no banks) only under firmware |
 | MSRs | those swapped by VMLOAD/VMSAVE pass; EFER, PAT, the APIC base and, under firmware, the MTRRs are checked; the rest reads 0, writes are ignored |
 | ACPI | tables at 0xE0000 (RSDP, XSDT, FADT, MADT, a DSDT with the processors, the PCI interrupt routing and S5), PM timer (`vm/guest/acpi.rs`) |
 | Interrupts | two 8259A, a local APIC (xAPIC) per processor with inter-processor interrupts and NMI, and an I/O APIC (`vm/guest/pic.rs`, `apic.rs`, `lapics.rs`, `ioapic.rs`, `irq.rs`) |

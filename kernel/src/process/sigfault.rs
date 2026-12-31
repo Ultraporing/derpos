@@ -82,7 +82,8 @@ impl Process {
             0 | 6 | 7 | 16 | 19 => (frame.rip, 0),
             _ => (0, 0),
         };
-        let info = Info { signal, code, pid: 0, status: 0, address: at, fault: true, trap: [vector, error, cr2] };
+        let info =
+            Info { signal, code, pid: 0, status: 0, address: at, fault: true, trap: [vector, error, cr2], perf: None };
         // the return path takes the error word for the pointer to a flag after a thread switch: 0 means none
         frame.error = 0;
         self.raise(frame, &info, action, blocked)

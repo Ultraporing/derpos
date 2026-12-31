@@ -8,6 +8,10 @@
   reservations and page flips. The layer got a driver core, shmem objects, `vmap`, dma-buf and fences (Linux's own),
   MSI-X and Linux's id allocators; the modules are built in or come from a signed set. No `/dev/dri` for programs yet
   (docs/linux-drivers.md).
+- Threads and counters as on Windows and Linux (#94): `SuspendThread` stops running threads, `GetThreadContext` and
+  `SetThreadContext` handle every register including vector state, `InitializeContext` and `CopyContext`; Linux
+  `perf_event_open` with hardware breakpoints, software counters and performance counters with RDPMC (the counter
+  driver is untested: no emulator here has one); AMX in guests (untested) ([docs/cpu-features.md](docs/cpu-features.md)).
 - Linux drivers (#321, part): the driver layer has real sleeping kernel threads instead of one busy-waiting thread.
   `kthread`s, work queues, mutexes, completions, wait queues, rwsems, semaphores, SRCU, timers, hrtimers and threaded
   interrupts work, most of them Linux's own code; a driver that waits for its device no longer stops the network

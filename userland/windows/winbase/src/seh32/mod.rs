@@ -164,8 +164,10 @@ pub unsafe extern "C" fn KiUserExceptionDispatcher(_record: *mut Record, _contex
         "cld",
         "mov eax, [esp + 8]",
         "fxsave [eax + 0xCC]",
+        "fnsave [eax + 0x1C]", // FloatSave has them in FSAVE's form; it empties the unit, which gets them back
+        "fxrstor [eax + 0xCC]",
         "fnclex",
-        "or dword ptr [eax], 0x20", // the extended registers are there
+        "or dword ptr [eax], 0x28", // the floating point and the extended registers are there
         "jmp {next}",
         next = sym dispatch_fault,
     )

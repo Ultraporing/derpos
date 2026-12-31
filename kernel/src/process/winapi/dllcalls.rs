@@ -15,8 +15,10 @@ const THREAD_DETACH: u64 = 3;
 /// ERROR_DLL_INIT_FAILED, and the exit code of a program one of whose DLLs refuses to start.
 const INIT_FAILED: u32 = 1114;
 const INIT_FAILED_STATUS: i32 = 0xC000_0142_u32 as i32;
-/// Where a new thread's environment block keeps its function for the start stub.
-pub(super) const THREAD_FUNCTION: u64 = 0x1800;
+
+/// The start of a thread that has nothing to tell the DLLs: mov rax, rcx; mov rcx, rdx; jmp rax.
+pub(super) const PLAIN_START: &str = "$thread_start_plain";
+pub(super) const PLAIN_START_CODE: &[u8] = &[0x48, 0x89, 0xC8, 0x48, 0x89, 0xD1, 0xFF, 0xE0];
 
 /// A function to call for a module: a TLS callback, or its `DllMain`.
 #[derive(Clone, Copy)]
@@ -161,14 +163,15 @@ impl Process {
         self.native_stub("$start_dlls", &code)
     }
 
-    /// The first code of a new thread: the thread attach calls, then its function with its parameter.
+    /// The first code of a new thread (RtlUserThreadStart): with DLLs or TLS callbacks to tell, it does so; then it
+    /// calls the function in RCX with the parameter in RDX.
     pub(super) fn thread_start_stub(&mut self) -> Result<u64, &'static str> {
+        if self.winx.started.is_empty() {
+            return self.native_stub(PLAIN_START, PLAIN_START_CODE);
+        }
         let attach = self.stub_for("$thread_attach")?;
-        // push rcx; push gs:[THREAD_FUNCTION]; sub rsp, 40; mov rax, attach; call rax; add rsp, 40; pop rax; pop rcx;
-        // jmp rax
-        let mut code = Vec::from([0x51, 0x65, 0xFF, 0x34, 0x25]);
-        code.extend_from_slice(&(THREAD_FUNCTION as u32).to_le_bytes());
-        code.extend_from_slice(&[0x48, 0x83, 0xEC, 0x28, 0x48, 0xB8]);
+        // push rdx; push rcx; sub rsp, 40; mov rax, attach; call rax; add rsp, 40; pop rax; pop rcx; jmp rax
+        let mut code = Vec::from([0x52, 0x51, 0x48, 0x83, 0xEC, 0x28, 0x48, 0xB8]);
         code.extend_from_slice(&attach.to_le_bytes());
         code.extend_from_slice(&[0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0x58, 0x59, 0xFF, 0xE0]);
         self.native_stub("$thread_start", &code)

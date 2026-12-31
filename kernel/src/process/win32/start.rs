@@ -127,7 +127,7 @@ pub(super) struct Entries {
 
 /// Appends to the stubs what runs around the program: the start before `entry`, the ways a thread starts, a thread
 /// ends and the process ends, and what loads and frees DLLs.
-pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
+pub(super) fn code(stubs: &mut Vec<u8>) -> Entries {
     let mut c = Code(stubs);
     // the calls of the lists made under the loader lock, and those of window procedures
     let drive = c.drive(DROP_LOCKED_CALLS);
@@ -158,18 +158,19 @@ pub(super) fn code(stubs: &mut Vec<u8>, entry: u32) -> Entries {
     c.put(&[0x56, 0x6A, 0x00]);
     c.system(THREAD_END);
 
-    // a new thread: wait while suspended, the attach calls, its function, and the end with what that returns
+    // a new thread (RtlUserThreadStart: its function in EAX, the parameter in EBX): the attach calls, the function, and
+    // the end with what that returns
     let thread = c.here();
-    c.system(THREAD_GATE);
+    c.put(&[0x53, 0x50]); // push ebx; push eax
     c.listed(BEGIN_ATTACH, drive);
     c.put(&[0x58, 0xFF, 0xD0, 0x50, 0x6A, 0x00]); // pop eax; call eax; push eax; push 0
     c.jump(exit_thread);
 
+    // the first thread: the entry point in EAX, the process block in EBX
     let main = c.here();
-    c.system(THREAD_GATE);
+    c.put(&[0x50]); // push eax
     c.listed(BEGIN_START, drive);
-    c.number(&[0xB8], entry);
-    c.put(&[0xFF, 0xE0]); // jmp eax
+    c.put(&[0x58, 0xFF, 0xE0]); // pop eax; jmp eax
 
     // the stack is as the caller left it when the kernel reads the arguments
     for &(name, arguments) in LOADING {

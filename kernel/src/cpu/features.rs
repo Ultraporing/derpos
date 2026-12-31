@@ -125,6 +125,23 @@ pub fn set_xfd(cpu: usize, value: u64) {
     }
 }
 
+/// The value IA32_XFD of CPU `cpu` holds.
+pub fn xfd_now(cpu: usize) -> u64 {
+    XFD_NOW[cpu].load(Ordering::Relaxed)
+}
+
+/// IA32_XFD_ERR for a guest that runs next.
+pub fn set_xfd_error(value: u64) {
+    if dynamic_mask() != 0 {
+        wrmsr(IA32_XFD_ERR, value);
+    }
+}
+
+/// What a guest left in IA32_XFD_ERR, which is 0 afterwards; None without XFD.
+pub fn take_xfd_error() -> Option<u64> {
+    (dynamic_mask() != 0).then(|| take_xfd_fault())
+}
+
 /// Which component's first use raised the #NM just taken; clears the record.
 pub fn take_xfd_fault() -> u64 {
     if dynamic_mask() == 0 {
@@ -198,6 +215,7 @@ fn enable_state(boot: bool) {
 pub fn enable(cpu: usize) {
     let (basic, extended, amd) = (leaf(7, 0), leaf(0x8000_0001, 0), leaf(0x8000_0008, 0));
     enable_state(cpu == 0);
+    super::pmu::init(cpu);
     // RDPMC stays the kernel's (performance counters), whatever the firmware left
     update_cr4(0, CR4_PCE);
     if basic.ebx & 1 != 0 {
