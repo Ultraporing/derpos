@@ -1,5 +1,5 @@
 //! The part of `/sys` that libdrm and Mesa read to find a graphics device, while Linux's DRM driver runs the display
-//! (docs/linux-drivers.md): the virtio-gpu as a PCI function with its virtio device and its two DRM nodes, laid out as
+//! (docs/linux-drivers.md): the virtio-gpu as a PCI function with its two DRM nodes and its virtio device, laid out as
 //! Linux does it, with the symbolic links. Everything else of `/sys` is what the volume holds.
 
 use super::*;
@@ -87,8 +87,9 @@ impl Device {
             let names = NODES.map(|n| format!("226:{}", n.1));
             return Some(folder(&[(&names[0], b'l'), (&names[1], b'l')]));
         }
+        // the nodes lie under the PCI function, not under its virtio device, as Linux has it for virtio-gpu
         for (name, minor) in NODES {
-            let node = format!("{virtio}/drm/{name}");
+            let node = format!("{}/drm/{name}", self.path);
             if path.strip_prefix("/sys/dev/char/226:").is_some_and(|m| m.parse() == Ok(minor))
                 || path.strip_prefix(DRM_CLASS).and_then(|p| p.strip_prefix('/')) == Some(name)
             {
@@ -98,7 +99,7 @@ impl Device {
             return Some(match rest {
                 "" => folder(&[("dev", b'f'), ("device", b'l'), ("subsystem", b'l'), ("uevent", b'f')]),
                 "/dev" => file(format!("226:{minor}\n")),
-                "/device" => Node::Link(virtio),
+                "/device" => Node::Link(self.path.clone()),
                 "/subsystem" => Node::Link(String::from(DRM_CLASS)),
                 "/uevent" => file(format!("MAJOR=226\nMINOR={minor}\nDEVNAME=dri/{name}\nDEVTYPE=drm_minor\n")),
                 _ => return None,
@@ -106,18 +107,21 @@ impl Device {
         }
         if let Some(rest) = path.strip_prefix(&virtio) {
             return Some(match rest {
-                "" => folder(&[("drm", b'd'), ("subsystem", b'l'), ("uevent", b'f')]),
-                "/drm" => folder(&NODES.map(|n| (n.0, b'd'))),
+                "" => folder(&[("subsystem", b'l'), ("uevent", b'f')]),
                 "/subsystem" => Node::Link(String::from(VIRTIO_BUS)),
                 "/uevent" => file(String::from("DRIVER=virtio_gpu\nMODALIAS=virtio:d00000010v00001AF4\n")),
                 _ => return None,
             });
+        }
+        if path.strip_prefix(&self.path) == Some("/drm") {
+            return Some(folder(&NODES.map(|n| (n.0, b'd'))));
         }
         Some(match path.strip_prefix(&self.path)? {
             "" => folder(&[
                 ("class", b'f'),
                 ("config", b'f'),
                 ("device", b'f'),
+                ("drm", b'd'),
                 ("revision", b'f'),
                 ("subsystem", b'l'),
                 ("subsystem_device", b'f'),

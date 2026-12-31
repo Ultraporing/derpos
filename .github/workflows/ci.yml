@@ -221,6 +221,8 @@ jobs:
             'cmd:display linux' 'expect:display: virtio-gpu (Linux) 1280x800' 'cmd:mount d0p1' \
             'cmd:run MUSL.ELF dri' 'expect:dri: driver virtio_gpu' 'expect:dri: render node refuses modesetting true' \
             'expect:dri: fence ready true, merged true status 1' 'expect:dri: /dev/dri has 2 nodes' \
+            'cmd:run MUSL.ELF dri sysfs' 'expect:dri: sysfs node true true' 'expect:dri: sysfs bus pci' 'expect:dri: sysfs class drm' \
+            'expect:dri: sysfs PCI 0x1af4 0x1050 true' \
             'cmd:run MUSL.ELF dri card' 'expect:dri: mapped buffers hold true' 'expect:dri: mode set true' \
             'expect:dri: page flips with events true' 'expect:dri: dma-buf size true, same memory true, imported true' \
             'expect:dri: mapping shared with a child true' 'expect:dri: mapping outlives the file true' \
