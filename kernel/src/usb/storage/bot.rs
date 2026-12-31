@@ -89,18 +89,21 @@ impl Bulk {
     }
 }
 
-/// The bytes a command that passed counts as moved. A READ or WRITE whose data all went over the pipe is complete,
-/// whatever the residue says: some sticks report nonsense there (Linux has IGNORE_RESIDUE for them). Elsewhere a
-/// drive may pad its reply, and the residue says how much of it means something.
+/// The bytes a command that passed counts as moved. The residue says how much the drive did not take or how much of a
+/// reply means nothing (padding). Only a READ whose data all arrived is complete whatever it says: some sticks report
+/// nonsense there. For a WRITE the residue is all that tells what reached the medium. (One larger than the transfer is
+/// refused before.)
 fn moved_bytes(operation: Option<u8>, moved: usize, length: usize, residue: usize) -> usize {
-    let blocks = matches!(operation, Some(0x28 | 0x2A | 0x88 | 0x8A));
-    if blocks && moved == length { moved } else { moved.min(length.saturating_sub(residue)) }
+    let read = matches!(operation, Some(0x28 | 0x88));
+    if read && moved == length { moved } else { moved.min(length.saturating_sub(residue)) }
 }
 
 pub fn selftest() -> bool {
-    moved_bytes(Some(0x2A), 4096, 4096, 512) == 4096
+    moved_bytes(Some(0x28), 4096, 4096, 512) == 4096
         && moved_bytes(Some(0x28), 512, 4096, 0) == 512
-        && moved_bytes(Some(0x28), 4096, 4096, 4096) == 4096
+        && moved_bytes(Some(0x2A), 4096, 4096, 0) == 4096
+        && moved_bytes(Some(0x2A), 4096, 4096, 512) == 3584
+        && moved_bytes(Some(0x8A), 4096, 4096, 4096) == 0
         && moved_bytes(Some(0x25), 8, 8, 8) == 0
         && moved_bytes(Some(0x03), 18, 18, 10) == 8
 }

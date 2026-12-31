@@ -39,8 +39,8 @@ enum Verdict {
 
 fn verdict(sense: [u8; 3]) -> Verdict {
     match sense {
-        [1 | 5, ..] => Verdict::Done,    // RECOVERED ERROR, ILLEGAL REQUEST
-        [6, 0x28, _] => Verdict::Failed, // another medium
+        [1 | 5, ..] => Verdict::Done,           // RECOVERED ERROR, ILLEGAL REQUEST
+        [6, 0x28 | 0x29, _] => Verdict::Failed, // another medium, or a reset: the cache is gone
         [0 | 6 | 0xFF, ..] => Verdict::Again,
         [2, 0x04, 0x01 | 0x07 | 0x08] => Verdict::Wait,
         _ => Verdict::Failed,
@@ -145,7 +145,8 @@ pub fn selftest() -> bool {
         && loses_data([3, 0x0C, 0])
         && !loses_data([6, 0x29, 0])
         && verdict([5, 0x20, 0]) == Verdict::Done
-        && verdict([6, 0x29, 0]) == Verdict::Again
+        && verdict([6, 0x29, 0]) == Verdict::Failed
+        && verdict([6, 0x2A, 1]) == Verdict::Again
         && verdict([0, 0, 0]) == Verdict::Again
         && verdict([2, 0x04, 0x01]) == Verdict::Wait
         && verdict([6, 0x28, 0]) == Verdict::Failed
