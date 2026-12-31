@@ -75,6 +75,11 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
+            // a descriptor of a /sys folder keeps the path behind the links, for `openat` with ".."
+            let path = match sysfs::resolve(&path, true) {
+                Some((real, sysfs::Node::Folder(_))) => real,
+                _ => path,
+            };
             let listing = self.proc_folder(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
             let listing = listing.or_else(|| dri::listing(&path));
             let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };

@@ -262,6 +262,11 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
         "memfd: seals 0 2 true true",
         "memfd: mapping outlives the file true",
         "memfd: requeue moved 1, wrong value refused true, woken 1, waiter 0",
+        "memfd: inodes are numbers true",
+        "memfd: private part at an offset true",
+        "memfd: write of nothing 0, size 12288",
+        "memfd: long name refused true",
+        "memfd: futex across fork woken 1, child status 0",
     ];
     r.check("memfd with shared mappings and seals, futex requeue", has_all(&o[38], &memfd));
     r.check(

@@ -80,7 +80,7 @@ impl Process {
         }
         if let Some(file) = self.memfd_of(descriptor) {
             // its own inode: programs compare them
-            return Ok((0o100777, file.size(), Arc::as_ptr(&file) as u64));
+            return Ok((0o100777, file.size(), file.inode));
         }
         Ok(if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
             (0o020620u32, 0u64, inode) // a terminal

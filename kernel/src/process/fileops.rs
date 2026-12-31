@@ -89,7 +89,11 @@ impl Process {
 
     /// Makes `path` the current directory if it is one.
     fn enter(&mut self, path: String) -> i64 {
-        let path = normalize(&path);
+        // through a link of /sys into what it names, as Linux: ".." and `getcwd` go by that folder
+        let path = match sysfs::resolve(&path, true) {
+            Some((real, sysfs::Node::Folder(_))) => real,
+            _ => normalize(&path),
+        };
         if path != "/" {
             match self.lookup(&path) {
                 Ok((b'd', _)) => {}

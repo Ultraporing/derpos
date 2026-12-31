@@ -14,6 +14,10 @@ const CLOSE: i64 = 3;
 const LSEEK: i64 = 8;
 const MMAP: i64 = 9;
 const MUNMAP: i64 = 11;
+const FSTAT: i64 = 5;
+const FORK: i64 = 57;
+const WAIT4: i64 = 61;
+const EXIT_GROUP: i64 = 231;
 const FCNTL: i64 = 72;
 const FTRUNCATE: i64 = 77;
 const FUTEX: i64 = 202;
@@ -91,6 +95,65 @@ pub fn run() {
     call(MUNMAP, first as i64, 8192, 0);
     call(MUNMAP, second as i64, 4096, 0);
     requeue();
+    other();
+    forked();
+}
+
+fn create(name: &[u8]) -> i64 {
+    // SAFETY: a NUL ended name
+    unsafe { syscall(MEMFD_CREATE, name.as_ptr(), 0i64) }
+}
+
+/// Inode numbers, a private mapping of a part, a write of nothing, a name that is too long.
+fn other() {
+    let (one, two) = (create(b"one\0"), create(b"two\0"));
+    let inode = |fd: i64| {
+        let mut stat = [0u64; 18];
+        call(FSTAT, fd, stat.as_mut_ptr() as i64, 0);
+        stat[1]
+    };
+    println!("memfd: inodes are numbers {}", inode(one) != inode(two) && inode(one) < 1 << 48 && inode(one) != 0);
+    call(FTRUNCATE, one, 3 * 4096, 0);
+    call(LSEEK, one, 2 * 4096, 0);
+    call(WRITE, one, b"z".as_ptr() as i64, 1);
+    let part = map(one, 4096, PRIVATE, 2 * 4096);
+    // SAFETY: a mapping of one page
+    println!("memfd: private part at an offset {}", part.is_some_and(|p| unsafe { p.read_volatile() } == b'z'));
+    call(LSEEK, one, 100_000, 0);
+    let nothing = call(WRITE, one, b"z".as_ptr() as i64, 0);
+    println!("memfd: write of nothing {nothing}, size {}", call(LSEEK, one, 0, 2));
+    let mut long = [b'n'; 300];
+    long[299] = 0;
+    println!("memfd: long name refused {}", create(&long) == -1 && errno() == 22);
+    call(CLOSE, one, 0, 0);
+    call(CLOSE, two, 0, 0);
+}
+
+/// A futex without FUTEX_PRIVATE_FLAG in a memfd joins a program and its fork.
+fn forked() {
+    let fd = create(b"shared\0");
+    call(FTRUNCATE, fd, 4096, 0);
+    let Some(word) = map(fd, 4096, SHARED, 0) else { return println!("memfd: no shared page") };
+    let word = word as i64;
+    let child = call(FORK, 0, 0, 0);
+    if child == 0 {
+        let limit = [5i64, 0];
+        // SAFETY: the word is mapped; waits while it is 0, at most 5 seconds
+        let woken = unsafe { syscall(FUTEX, word, 0i64, 0i64, limit.as_ptr()) };
+        call(EXIT_GROUP, i64::from(woken != 0), 0, 0);
+    }
+    let mut woken = 0;
+    for _ in 0..500 {
+        woken = call(FUTEX, word, 1, 1);
+        if woken != 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut status = -1i32;
+    // SAFETY: wait4 writes the status
+    unsafe { syscall(WAIT4, child, &mut status as *mut i32, 0i64, 0i64) };
+    println!("memfd: futex across fork woken {woken}, child status {status}");
 }
 
 /// A thread waits on one word, is moved to a second one and woken there.

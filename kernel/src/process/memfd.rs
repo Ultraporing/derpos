@@ -32,8 +32,12 @@ struct Content {
     seals: u32,
 }
 
+/// Inode numbers of memfd files: a counter, above those of the DRM nodes (no address of the kernel).
+static INODE: AtomicU64 = AtomicU64::new(0x3E3F_0000_0000);
+
 pub(super) struct MemFd {
     content: Lock<Content>,
+    pub inode: u64,
     /// The account the pages count against (`Own::gpu`).
     account: Arc<AtomicU64>,
     /// Mappings that may write (`F_SEAL_WRITE` is refused while there are some).
@@ -155,6 +159,10 @@ impl MemFd {
     }
 
     pub(super) fn write_at(&self, at: u64, data: &[u8], limit: u64) -> i64 {
+        // nothing to write changes nothing, also past the end
+        if data.is_empty() {
+            return 0;
+        }
         let mut content = self.content.lock();
         if content.seals & (SEAL_WRITE | SEAL_FUTURE_WRITE) != 0 {
             return EPERM;
@@ -282,13 +290,24 @@ impl Process {
         if flags & !(MFD_CLOEXEC | MFD_ALLOW_SEALING) != 0 {
             return EINVAL;
         }
-        if self.path_text(name).is_none_or(|n| n.len() > 249) {
-            return EFAULT;
+        let mut length = 0;
+        loop {
+            let at = name.checked_add(length).and_then(|at| self.translate(at, false));
+            let Some(at) = at else { return EFAULT };
+            // SAFETY: a byte of the program's, just translated
+            if unsafe { *(at as *const u8) } == 0 {
+                break;
+            }
+            length += 1;
+            if length > 249 {
+                return EINVAL;
+            }
         }
         let seals = if flags & MFD_ALLOW_SEALING == 0 { SEAL_SEAL } else { 0 };
         let content = Content { seals, ..Content::default() };
         let account = self.own.gpu.clone();
-        let file = MemFd { content: Lock::new(content), account, writers: AtomicUsize::new(0) };
+        let inode = INODE.fetch_add(1, Ordering::Relaxed);
+        let file = MemFd { content: Lock::new(content), inode, account, writers: AtomicUsize::new(0) };
         let descriptor = self.add_special(fds::Special::Memory(Arc::new(file)));
         self.close_on_exec(descriptor, flags & MFD_CLOEXEC != 0)
     }

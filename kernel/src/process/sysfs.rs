@@ -157,6 +157,11 @@ impl Device {
 /// The node `path` names, with the links on the way followed (the last one only if `follow`). None: not part of this
 /// tree, or no graphics device. ".." steps out of what the link before it leads to, as Linux walks a path.
 pub(super) fn lookup(path: &str, follow: bool) -> Option<Node> {
+    resolve(path, follow).map(|found| found.1)
+}
+
+/// `lookup`, and the path without links, "." or ".." under which the node lies (what `getcwd` tells).
+pub(super) fn resolve(path: &str, follow: bool) -> Option<(String, Node)> {
     if path != "/sys" && !path.starts_with("/sys/") {
         return None;
     }
@@ -189,5 +194,6 @@ pub(super) fn lookup(path: &str, follow: bool) -> Option<Node> {
     if done.is_empty() {
         return None;
     }
-    device.node(&done)
+    let node = device.node(&done)?;
+    Some((done, node))
 }

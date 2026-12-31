@@ -87,6 +87,15 @@ fn sysfs() {
     // ".." leaves what the link leads to (the PCI function), not the node's folder
     let back = subsystem(format!("{base}/device/drm/renderD128/subsystem"));
     println!("dri: sysfs class {}", back.unwrap_or_default());
+    // ".." leaves the folder the link leads to: lexically there is no /sys/dev/char/card0
+    let beside = text(format!("{base}/../card0/dev"));
+    println!("dri: sysfs dot-dot {}", beside.trim());
+    let before = std::env::current_dir().unwrap_or_default();
+    let entered = std::env::set_current_dir("/sys/class/drm/card0").is_ok();
+    let here = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let relative = text(String::from("../renderD128/dev"));
+    let _ = std::env::set_current_dir(before);
+    println!("dri: sysfs chdir {entered} {} {}", here.ends_with("/drm/card0"), relative.trim());
     let function = real(format!("{base}/device"));
     let slot = function.rsplit('/').next().unwrap_or("");
     println!(

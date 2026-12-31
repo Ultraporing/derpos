@@ -7,6 +7,7 @@ export PATH=/usr/lib/llvm23/bin:/usr/sbin:/usr/bin:/sbin:/bin
 src=/src/mesa-$MESA
 build=/src/build-$MESA
 [ -f "$build/build.ninja" ] || meson setup "$build" "$src" --prefix=/usr --libdir=lib --buildtype=release \
+    --wrap-mode=nodownload \
     -Dplatforms= -Dgallium-drivers=llvmpipe,virgl -Dvulkan-drivers=swrast,virtio -Dllvm=enabled \
     -Dshared-llvm=disabled -Dopengl=true -Degl=enabled -Dgles1=disabled -Dgles2=enabled -Dgbm=enabled -Dglx=disabled \
     -Dglvnd=disabled -Dvideo-codecs= -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \
