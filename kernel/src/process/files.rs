@@ -12,6 +12,11 @@ impl Process {
 
     /// Hands a request to the thread in `run` and waits for the answer.
     pub(super) fn ask(&mut self, request: Request) -> Response {
+        self.ask_as(request, true)
+    }
+
+    /// `ask`, where `stand_in` false means the volume alone: what is about to be written or created.
+    fn ask_as(&mut self, request: Request, stand_in: bool) -> Response {
         // a Windows program is held to its folders (files/winscope.rs), and reads through the write overlay of its
         // installation (files/overlay.rs): both need to know which program asks
         let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.confined());
@@ -26,7 +31,7 @@ impl Process {
                     | Request::InOverlay(_)
             );
         // DerpOS's own /bin/sh stands in where there is none (binsh.rs)
-        let stands = (!self.confined()).then(|| binsh::stands(&request)).flatten();
+        let stands = (stand_in && !self.confined()).then(|| binsh::stands(&request)).flatten();
         let asked = stands.map(|what| (what, binsh::part(&request)));
         let request = match changed.is_some() || reads {
             true => Request::Guarded(self.own_program(), Box::new(request)),
@@ -151,6 +156,8 @@ impl Process {
             1 | 2 => true,
             _ => return EINVAL,
         };
+        // DerpOS's /bin/sh is only there to be read and run: a write or an exclusive creation meets the volume
+        let stand_in = !writing && flags & 0xC0 != 0xC0;
         // a write that would only fail when the file is stored is refused now
         if writing && self.confined() {
             match self.ask(Request::MayWrite(path.clone())) {
@@ -160,7 +167,10 @@ impl Process {
         }
         // a new file of a Linux program exists from the open on (it may remove it at once and go on using it)
         let mut created = false;
-        if writing && flags & 0x40 != 0 && !self.confined() && self.ask(Request::Stat(path.clone())) == Err("not found")
+        if writing
+            && flags & 0x40 != 0
+            && !self.confined()
+            && self.ask_as(Request::Stat(path.clone()), stand_in) == Err("not found")
         {
             if let Err(e) = self.ask(Request::Store(path.clone(), Vec::new())) {
                 return Self::errno(e);
@@ -169,8 +179,9 @@ impl Process {
         }
         // a file bigger than FILE_LIMIT that is not cut to zero stays on the volume
         if flags & 0x200 == 0 && self.proc_file(&path).is_none() {
-            if let Ok(size) =
-                self.ask(Request::Stat(path.clone())).map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
+            if let Ok(size) = self
+                .ask_as(Request::Stat(path.clone()), stand_in)
+                .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
             {
                 if size > FILE_LIMIT as u64 {
                     let at = if writing && flags & 0x400 != 0 { size as usize } else { 0 };
@@ -198,7 +209,7 @@ impl Process {
             let existing = if created || flags & 0x200 != 0 && flags & 0x80 == 0 {
                 Some(Vec::new())
             } else {
-                self.ask(Request::Load(path.clone())).ok()
+                self.ask_as(Request::Load(path.clone()), stand_in).ok()
             };
             match existing {
                 Some(_) if !created && flags & 0xC0 == 0xC0 => return EEXIST,
@@ -290,7 +301,7 @@ impl Process {
         }
         let entries = self.list(parent)?;
         // a volume without a /bin still has the folder of DerpOS's /bin/sh
-        if binsh::folder(path) && !entries.iter().any(|e| e.0.eq_ignore_ascii_case(name)) {
+        if !self.confined() && binsh::folder(path) && !entries.iter().any(|e| e.0.eq_ignore_ascii_case(name)) {
             return Ok((b'd', 0));
         }
         // exact match first; the Windows filesystems ignore case, so DerpOS does too if nothing else fits

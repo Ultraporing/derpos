@@ -402,6 +402,7 @@ pub const DEBUG: Group = Group {
         "execve: between 64 and 32 bit programs, also under ptrace",
         "execve: a 32 bit tracer follows its child into a 64 bit program",
         "shell: system, popen and #!/bin/sh find DerpOS's /bin/sh",
+        "shell: a volume's own /bin/sh can be made and goes first",
     ],
     run: g_debug,
 };

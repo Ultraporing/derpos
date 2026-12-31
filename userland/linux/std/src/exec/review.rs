@@ -69,6 +69,19 @@ fn traced_grandchild() {
     say("a replaced thread of a grandchild: no end before it", early == 0 && ends == [Some(44)]);
 }
 
+/// A thread attaches to its own process while another one execs: refused, and the `execve` goes on.
+fn attach_to_itself() {
+    let refused = (0..20).all(|_| {
+        child(|| {
+            let own = std::process::id() as c_int;
+            std::thread::spawn(move || while ptrace(ATTACH, own, 0, 0) == -1 {});
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            exec("./xlibc.elf", &["xlibc.elf", "exec", "ids", "0"])
+        }) == 1
+    });
+    say("attaching to itself during an execve is refused", refused);
+}
+
 /// Is the stopped tracee's mode the same in its registers, its address and `PTRACE_GET_SYSCALL_INFO`?
 fn consistent(pid: c_int) -> bool {
     let regs = trace::registers(pid);
@@ -155,4 +168,5 @@ pub fn run() {
     bad_arrays();
     traced_grandchild();
     attach_while_changing();
+    attach_to_itself();
 }

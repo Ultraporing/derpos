@@ -75,7 +75,8 @@ login, and `logout` ends the programs in the background.
 
 `system()`, `popen()`, `#!/bin/sh` scripts and a debugger that starts programs through `$SHELL` run `/bin/sh`.
 `linux <program>` has the one of the installed system. For `run <file>` the kernel itself holds one: **dash**
-(BSD licence, static), there as `/bin/sh` on every volume without one of its own; a `/bin/sh` on the volume goes first.
+(BSD licence, static), there as `/bin/sh` on every volume without one of its own; a `/bin/sh` on the volume goes first. It is only there to be read and run: an open for writing or an
+exclusive creation meets the volume, so a program can make its own.
 Programs can run, read and `stat` it, and `run /bin/sh -c <command>` works too. Nothing else comes with it: the shell's
 own commands work, programs such as `ls` or `chmod` have to be on the volume.
 

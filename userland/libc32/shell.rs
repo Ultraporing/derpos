@@ -50,3 +50,37 @@ pub unsafe fn run() -> c_int {
         0
     }
 }
+
+unsafe extern "C" {
+    fn mkdir(path: *const c_char, mode: u32) -> c_int;
+    fn rmdir(path: *const c_char) -> c_int;
+    fn unlink(path: *const c_char) -> c_int;
+    fn write(descriptor: c_int, buffer: *const u8, count: usize) -> isize;
+}
+
+/// `xlibc.elf exec ownsh`, on DerpOS only: a volume without `/bin/sh` gets one of its own, which the kernel's shell
+/// does not stand in the way of. It stops at once where there is a real one (Linux).
+pub unsafe fn own() -> c_int {
+    const WRONLY: c_int = 1;
+    const RDWR: c_int = 2;
+    const CREAT_EXCL: c_int = 0o300;
+    unsafe {
+        let made = mkdir(c"/bin".as_ptr(), 0o755) == 0;
+        let missing = made && open(c"/bin/sh".as_ptr(), WRONLY) == -1 && open(c"/bin/sh".as_ptr(), RDWR) == -1;
+        say(c"an open for writing finds the volume alone", missing);
+        if !missing {
+            return 1;
+        }
+        let file = open(c"/bin/sh".as_ptr(), WRONLY | CREAT_EXCL, 0o755u32);
+        let written = file >= 0 && write(file, b"x".as_ptr(), 1) == 1 && close(file) == 0;
+        say(c"an exclusive creation makes the volume's own", written);
+        let mut byte = [0u8; 4];
+        let file = open(c"/bin/sh".as_ptr(), 0);
+        let first = read(file, byte.as_mut_ptr(), byte.len()) == 1 && byte[0] == b'x';
+        close(file);
+        say(c"the volume's own goes first", first);
+        let gone = unlink(c"/bin/sh".as_ptr()) == 0 && rmdir(c"/bin".as_ptr()) == 0;
+        say(c"without it the kernel's is back", gone && access(c"/bin/sh".as_ptr(), 1) == 0);
+        0
+    }
+}

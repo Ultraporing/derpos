@@ -3,6 +3,7 @@
 use super::*;
 
 const EPERM: i64 = -1;
+const EINTR: i64 = -4;
 
 impl Process {
     /// The process and thread that `pid` names, among those of this run.
@@ -41,7 +42,11 @@ impl Process {
     }
 
     pub(super) fn trace_attach(&mut self, pid: i64, seize: bool, options: u64) -> i64 {
-        let Some((_, _, own)) = self.trace_target(pid) else { return ESRCH };
+        let Some((_, group, own)) = self.trace_target(pid) else { return ESRCH };
+        // before any wait: an own thread that attaches while another one is in `execve` would be waited for by it
+        if !self.may_trace(group, &own) {
+            return EPERM;
+        }
         // an `execve` changes thread ids and the mode: under the target's lock none is between its steps, and one
         // that waits for its other threads to end is waited for
         self.own.unlock();
@@ -49,12 +54,34 @@ impl Process {
         while own.execing.load(Ordering::Acquire) != 0 {
             own.unlock();
             task::wait(key(&own.execing), 1);
+            self.own.lock();
+            let killed = self.killed_waiting();
+            self.own.unlock();
+            if killed {
+                self.own.lock();
+                return EINTR;
+            }
             own.lock();
         }
         let result = self.attach_locked(pid, seize, options);
         own.unlock();
         self.own.lock();
         result
+    }
+
+    /// Is the caller about to end, so that a wait has to give up (Linux's killable wait)?
+    fn killed_waiting(&self) -> bool {
+        let mut ready = self.ready_signals();
+        let mut fatal = false;
+        while ready != 0 {
+            let signal = ready.trailing_zeros() as u64 + 1;
+            ready &= ready - 1;
+            // not the ones that stop, and not the ones ignored by default
+            fatal |= self.handlers[signal as usize].handler == 0
+                && !(19..=22).contains(&signal)
+                && !super::super::sigfault::ignored_by_default(signal);
+        }
+        fatal || self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) || self.replaced()
     }
 
     fn attach_locked(&mut self, pid: i64, seize: bool, options: u64) -> i64 {

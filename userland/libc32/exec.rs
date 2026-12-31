@@ -163,6 +163,8 @@ pub unsafe fn run(argc: c_int, argv: *const *const c_char) -> c_int {
             become_program(c"./musl.elf", &[c"last".as_ptr()])
         } else if is(c"shell") {
             crate::shell::run()
+        } else if is(c"ownsh") {
+            crate::shell::own()
         } else if is(c"trace") {
             trace()
         } else {

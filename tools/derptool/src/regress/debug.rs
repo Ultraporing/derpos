@@ -30,6 +30,7 @@ pub fn g_debug(r: &mut R) {
             "run xlibc.elf exec trace",
             "echo alive",
             "run xlibc.elf exec shell",
+            "run xlibc.elf exec ownsh",
         ],
     );
     let libc = ["process_vm", "short sleep", "syscall entry", "memory", "syscall exit", "single step", "end"];
@@ -45,7 +46,7 @@ pub fn g_debug(r: &mut R) {
             "perf: whole CPUs only with the paranoid level lowered",
             all_true(&o[5], "sample:", 28) && o[6].contains("alive"),
         ),
-        ("execve: between 64 and 32 bit programs, also under ptrace", all_true(&o[7], "exec:", 49)),
+        ("execve: between 64 and 32 bit programs, also under ptrace", all_true(&o[7], "exec:", 50)),
         (
             "execve: a 32 bit tracer follows its child into a 64 bit program",
             tracer32.iter().all(|line| o[8].contains(&format!("exec: 32 bit tracer: {line} true")))
@@ -55,12 +56,16 @@ pub fn g_debug(r: &mut R) {
             "shell: system, popen and #!/bin/sh find DerpOS's /bin/sh",
             o[10].lines().filter(|l| l.starts_with("shell:") && l.trim_end().ends_with(" true")).count() == 9,
         ),
+        (
+            "shell: a volume's own /bin/sh can be made and goes first",
+            o[11].lines().filter(|l| l.starts_with("shell:") && l.trim_end().ends_with(" true")).count() == 4,
+        ),
     ];
     for (name, ok) in results {
         r.check(name, ok);
     }
     if results.iter().any(|(_, ok)| !ok) {
         r.say(format!("debug: {:?} {:?} {:?} {:?} {:?} {:?}", o[1], o[2], o[3], o[5], o[7], o[8]));
-        r.say(format!("debug: {:?}", o[10]));
+        r.say(format!("debug: {:?} {:?}", o[10], o[11]));
     }
 }
