@@ -1,0 +1,305 @@
+//! `hello-winstd net <web port> <udp echo port>`: Windows' sockets (#312) through Rust's standard library, and what it
+//! does not use (select, WSAPoll, event objects, the old name lookup, hostile pointers) through `ws2_32`.
+//! `hello-winstd netserve <port>` answers one connection from the network.
+
+use std::ffi::c_char;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::time::Duration;
+
+#[repr(C)]
+struct FdSet {
+    count: u32,
+    sockets: [usize; 64],
+}
+
+#[repr(C)]
+struct PollFd {
+    socket: usize,
+    events: i16,
+    returned: i16,
+}
+
+#[repr(C)]
+struct HostEntry {
+    name: *const c_char,
+    aliases: *const usize,
+    family: i16,
+    length: i16,
+    addresses: *const *const [u8; 4],
+}
+
+#[link(name = "ws2_32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn WSAStartup(version: u16, data: *mut [u8; 408]) -> i32;
+    fn WSAGetLastError() -> i32;
+    fn socket(family: i32, kind: i32, protocol: i32) -> usize;
+    fn closesocket(socket: usize) -> i32;
+    fn bind(socket: usize, address: *const u8, length: i32) -> i32;
+    fn listen(socket: usize, backlog: i32) -> i32;
+    fn accept(socket: usize, address: *mut u8, length: *mut i32) -> usize;
+    fn connect(socket: usize, address: *const u8, length: i32) -> i32;
+    fn getsockname(socket: usize, address: *mut u8, length: *mut i32) -> i32;
+    fn send(socket: usize, buffer: *const u8, length: i32, flags: i32) -> i32;
+    fn recv(socket: usize, buffer: *mut u8, length: i32, flags: i32) -> i32;
+    fn ioctlsocket(socket: usize, command: u32, argument: *mut u32) -> i32;
+    fn select(n: i32, read: *mut FdSet, write: *mut FdSet, except: *mut FdSet, timeout: *const [i32; 2]) -> i32;
+    fn WSAPoll(entries: *mut PollFd, count: u32, timeout: i32) -> i32;
+    fn WSACreateEvent() -> usize;
+    fn WSACloseEvent(event: usize) -> i32;
+    fn WSAEventSelect(socket: usize, event: usize, events: i32) -> i32;
+    fn WSAEnumNetworkEvents(socket: usize, event: usize, out: *mut [u32; 11]) -> i32;
+    fn WSAWaitForMultipleEvents(count: u32, events: *const usize, all: i32, ms: u32, alertable: i32) -> u32;
+    fn gethostbyname(name: *const c_char) -> *const HostEntry;
+    fn getaddrinfo(node: *const c_char, service: *const c_char, hints: *const u8, result: *mut usize) -> i32;
+}
+
+const FIONBIO: u32 = 0x8004_667E;
+const FIONREAD: u32 = 0x4004_667F;
+const FD_READ: i32 = 1;
+const FD_ACCEPT: i32 = 8;
+const FD_CONNECT: i32 = 0x10;
+const FD_CLOSE: i32 = 0x20;
+
+fn said(what: &str, ok: bool) {
+    println!("net {what} {}", if ok { "ok" } else { "failed" });
+}
+
+/// The web server of the host, and the UDP echo there.
+fn outside(web: u16, echo: u16) -> std::io::Result<()> {
+    let mut stream = TcpStream::connect(("10.0.2.2", web))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.write_all(b"GET /index.html HTTP/1.0\r\nHost: test\r\n\r\n")?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    said("tcp", answer.contains("DerpOS TCP test OK") && stream.peer_addr()?.port() == web);
+    let udp = UdpSocket::bind("0.0.0.0:0")?;
+    udp.set_read_timeout(Some(Duration::from_secs(5)))?;
+    udp.send_to(b"over udp", ("10.0.2.2", echo))?;
+    let mut buffer = [0u8; 64];
+    let (n, from) = udp.recv_from(&mut buffer)?;
+    said("udp", &buffer[..n] == b"over udp" && from.port() == echo);
+    Ok(())
+}
+
+/// A server and a client of this program, the server in a thread.
+fn loopback(here: &str) -> std::io::Result<bool> {
+    let listener = TcpListener::bind((here, 0))?;
+    let address = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut peer, _) = listener.accept()?;
+        let mut all = Vec::new();
+        peer.read_to_end(&mut all)?;
+        all.reverse();
+        peer.write_all(&all)
+    });
+    let mut client = TcpStream::connect(address)?;
+    let mut copy = client.try_clone()?;
+    client.set_nodelay(true)?;
+    client.write_all(b"olleh")?;
+    client.shutdown(Shutdown::Write)?;
+    let mut back = String::new();
+    copy.read_to_string(&mut back)?;
+    let joined = server.join().is_ok_and(|r| r.is_ok());
+    Ok(joined && back == "hello" && client.peer_addr()? == address)
+}
+
+fn modes() -> std::io::Result<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let empty = listener.accept().is_err_and(|e| e.kind() == ErrorKind::WouldBlock);
+    let udp = UdpSocket::bind("127.0.0.1:0")?;
+    udp.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let late = udp.recv(&mut [0; 8]).is_err_and(|e| e.kind() == ErrorKind::TimedOut);
+    let refused = TcpStream::connect("127.0.0.1:9").is_err_and(|e| e.kind() == ErrorKind::ConnectionRefused);
+    udp.connect(udp.local_addr()?)?;
+    udp.send(b"datagram")?;
+    let mut short = [0u8; 4];
+    let cut = udp.recv(&mut short).is_err_and(|e| e.raw_os_error() == Some(10040)) && &short == b"data";
+    Ok(empty && late && refused && cut)
+}
+
+fn names() -> bool {
+    let local = ("localhost", 80).to_socket_addrs().is_ok_and(|mut a| a.any(|a| a.ip().is_loopback()));
+    let own = ("derpos", 1).to_socket_addrs().is_ok_and(|mut a| a.next().is_some());
+    let none = ("no such name", 1).to_socket_addrs().is_err();
+    let old = unsafe {
+        let entry = gethostbyname(c"localhost".as_ptr());
+        !entry.is_null() && (*entry).family == 2 && (*entry).length == 4 && **(*entry).addresses == [127, 0, 0, 1]
+    };
+    local && own && none && old
+}
+
+/// A listener on 127.0.0.1 made with `ws2_32`, and its address.
+unsafe fn raw_listener() -> (usize, [u8; 16]) {
+    unsafe {
+        let server = socket(2, 1, 6);
+        let mut address = [0u8; 16];
+        (address[0], address[4], address[7]) = (2, 127, 1);
+        let mut length = 16;
+        bind(server, address.as_ptr(), 16);
+        listen(server, 4);
+        getsockname(server, address.as_mut_ptr(), &mut length);
+        (server, address)
+    }
+}
+
+fn set_of(socket: usize) -> FdSet {
+    let mut set = FdSet { count: 1, sockets: [0; 64] };
+    set.sockets[0] = socket;
+    set
+}
+
+unsafe fn selecting() -> bool {
+    unsafe {
+        let (server, address) = raw_listener();
+        let (now, soon) = ([0, 0], [2, 0]);
+        let null = std::ptr::null_mut();
+        let mut set = set_of(server);
+        let nothing = select(0, &mut set, null, null, &now) == 0 && set.count == 0;
+        let client = socket(2, 1, 6);
+        connect(client, address.as_ptr(), 16);
+        set = set_of(server);
+        let waiting = select(0, &mut set, null, null, &soon) == 1 && set.sockets[0] == server;
+        let peer = accept(server, std::ptr::null_mut(), std::ptr::null_mut());
+        let mut write = set_of(client);
+        let writable = select(0, null, &mut write, null, &soon) == 1;
+        let mut polled = [PollFd { socket: peer, events: 0x300, returned: 0 }];
+        let quiet = WSAPoll(polled.as_mut_ptr(), 1, 0) == 0;
+        send(client, b"abc".as_ptr(), 3, 0);
+        let came = WSAPoll(polled.as_mut_ptr(), 1, 2000) == 1 && polled[0].returned & 0x100 != 0;
+        let mut count = 0;
+        let counted = ioctlsocket(peer, FIONREAD, &mut count) == 0 && count == 3;
+        let mut on = 1;
+        ioctlsocket(peer, FIONBIO, &mut on);
+        let mut buffer = [0u8; 8];
+        let read = recv(peer, buffer.as_mut_ptr(), 8, 0) == 3;
+        let blocked = recv(peer, buffer.as_mut_ptr(), 8, 0) == -1 && WSAGetLastError() == 10035;
+        for socket in [client, peer, server] {
+            closesocket(socket);
+        }
+        nothing && waiting && writable && quiet && came && counted && read && blocked
+    }
+}
+
+/// Waits for the event and takes what happened.
+unsafe fn happened(socket: usize, event: usize) -> u32 {
+    unsafe {
+        let mut out = [0u32; 11];
+        if WSAWaitForMultipleEvents(1, &event, 0, 2000, 0) != 0 {
+            return 0;
+        }
+        WSAEnumNetworkEvents(socket, event, &mut out);
+        out[0]
+    }
+}
+
+unsafe fn events() -> bool {
+    unsafe {
+        let (server, address) = raw_listener();
+        let (accepts, client_event) = (WSACreateEvent(), WSACreateEvent());
+        WSAEventSelect(server, accepts, FD_ACCEPT);
+        let quiet = WSAWaitForMultipleEvents(1, &accepts, 0, 0, 0) == 0x102;
+        let client = socket(2, 1, 6);
+        WSAEventSelect(client, client_event, FD_CONNECT | FD_READ | FD_CLOSE);
+        connect(client, address.as_ptr(), 16);
+        let accepted = happened(server, accepts) == FD_ACCEPT as u32;
+        let peer = accept(server, std::ptr::null_mut(), std::ptr::null_mut());
+        let connected = happened(client, client_event) == FD_CONNECT as u32;
+        send(peer, b"x".as_ptr(), 1, 0);
+        let readable = happened(client, client_event) == FD_READ as u32;
+        let mut byte = 0u8;
+        recv(client, &mut byte, 1, 0);
+        closesocket(peer);
+        let closed = happened(client, client_event) & FD_CLOSE as u32 != 0;
+        for socket in [client, server] {
+            closesocket(socket);
+        }
+        let freed = WSACloseEvent(accepts) != 0 && WSACloseEvent(client_event) != 0;
+        quiet && accepted && connected && readable && closed && freed
+    }
+}
+
+/// Pointers, lengths and handles that are not the program's get an error, and the program goes on.
+unsafe fn hostile() -> bool {
+    unsafe {
+        let bad = 0x10 as *mut u8;
+        let kernel = 0xFFFF_8000_0000_0000usize as *mut u8;
+        let s = socket(2, 1, 6);
+        let mut result = 0;
+        let mut length = 16;
+        let mut set = set_of(s);
+        set.count = u32::MAX;
+        let null = std::ptr::null_mut();
+        let pointers = bind(s, bad, 16) == -1
+            && bind(s, kernel, 16) == -1
+            && connect(s, bad, 16) == -1
+            && getsockname(s, bad, &mut length) == -1
+            && getsockname(s, kernel, kernel.cast()) == -1
+            && getaddrinfo(bad.cast(), std::ptr::null(), std::ptr::null(), &mut result) != 0
+            && WSAPoll(bad.cast(), 1, 0) == -1
+            && select(0, bad.cast(), null, null, std::ptr::null()) == -1
+            && select(0, &mut set, null, null, std::ptr::null()) == -1;
+        let lengths = bind(s, b"\x02\0".as_ptr(), -1) == -1
+            && bind(s, b"\x02\0".as_ptr(), 1 << 30) == -1
+            && send(s, bad, -5, 0) == -1
+            && WSAPoll(bad.cast(), u32::MAX, 0) == -1;
+        let (udp, mut here) = (socket(2, 2, 17), [0u8; 16]);
+        (here[0], here[4], here[7]) = (2, 127, 1);
+        bind(udp, here.as_ptr(), 16);
+        let buffers = send(udp, bad, 16, 0) == -1 && recv(udp, kernel, 16, 0) == -1;
+        let handles = send(0x105, b"x".as_ptr(), 1, 0) == -1
+            && WSAGetLastError() == 10038
+            && send(1, b"x".as_ptr(), 1, 0) == -1
+            && closesocket(usize::MAX) == -1
+            && WSAEventSelect(s, 0x1234, 1) == -1;
+        // as many sockets as a program may have, then no more
+        let many: Vec<usize> = (0..64).map(|_| socket(2, 2, 17)).take_while(|&s| s != usize::MAX).collect();
+        let limited = many.len() < 16 && WSAGetLastError() == 10024;
+        for socket in many.into_iter().chain([s, udp]) {
+            closesocket(socket);
+        }
+        pointers && lengths && buffers && handles && limited
+    }
+}
+
+pub fn run(web: &str, echo: &str) {
+    // the standard library starts Winsock for itself, the direct calls need their own start
+    unsafe { WSAStartup(0x0202, &mut [0; 408]) };
+    if let Err(e) = outside(web.parse().unwrap_or(0), echo.parse().unwrap_or(0)) {
+        println!("net outside: {e}");
+    }
+    for (what, here) in [("loop4", "127.0.0.1"), ("loop6", "::1")] {
+        match loopback(here) {
+            Ok(ok) => said(what, ok),
+            Err(e) => println!("net {what}: {e}"),
+        }
+    }
+    match modes() {
+        Ok(ok) => said("modes", ok),
+        Err(e) => println!("net modes: {e}"),
+    }
+    said("names", names());
+    said("select", unsafe { selecting() });
+    said("events", unsafe { events() });
+    said("hostile", unsafe { hostile() });
+}
+
+/// One connection from the network: `ping` is answered with `pong`.
+pub fn serve(port: &str) {
+    let answer = || -> std::io::Result<()> {
+        let listener = TcpListener::bind(("0.0.0.0", port.parse().unwrap_or(0)))?;
+        println!("net listening");
+        let (mut peer, from) = listener.accept()?;
+        let mut line = [0u8; 5];
+        peer.read_exact(&mut line)?;
+        if &line == b"ping\n" {
+            peer.write_all(b"pong\n")?;
+        }
+        println!("net served {}", from.ip());
+        Ok(())
+    };
+    if let Err(e) = answer() {
+        println!("net serve failed: {:?}", e.raw_os_error());
+    }
+}

@@ -83,6 +83,7 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run znersc.exe",
         "mount d0p1",
         "run xlibc.elf timers",
+        "run z32net.exe",
     ]
 }
 
@@ -241,6 +242,11 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "32 bit program: environment, also across execv, alarm and setitimer",
         timers.iter().all(|w| o[77].contains(w)),
+    );
+    let winsock = ["c32net: start ok", "c32net: names ok", "c32net: sockets ok"];
+    r.check(
+        "32 bit Windows program: Winsock's 32 bit structures, imports by number, sockets over loopback",
+        !crate::c32::available() || winsock.iter().all(|w| o[78].contains(w)),
     );
     let maps = ["libc: room ok", "libc: hint ok", "libc: noreplace ok", "libc: bad hints ok", "exit code 7"];
     r.check("32 bit program: mmap follows address hints", maps.iter().all(|w| o[45].contains(w)));
