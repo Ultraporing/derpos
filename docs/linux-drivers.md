@@ -236,3 +236,56 @@ finds its PHY by name (`emul/mdio.c`). Both are only run against a made-up PHY i
 Left out: `r8152` and with it `r8153_ecm` (RTL815x adapters have a CDC ECM configuration, which DerpOS's own driver
 takes, so Linux's driver would get none of them); the old 10/100 chips `pegasus`, `rtl8150`, `ch9200` and the
 host-to-host cables (they build, but every driver in the image is code with all rights of the kernel).
+
+## GPU drivers (DRM, #321): stage 0, measured
+
+`derptool lxbuild gpu` builds Linux 6.18.67's DRM core, its helpers, `virtio-gpu` and the virtio core as modules and
+writes `.scratch/lxbuild/extra/gpu.lacks`: each symbol neither `emul.ko` nor these modules provide, the Linux file that
+exports it and who imports it. All of them build unchanged (`drm.ko` 590 KB, `virtio-gpu.ko` 82 KB) and have none of
+the sections the loader refuses. Nothing has been loaded yet.
+
+**205 symbols are missing.** Imports missing per module (they overlap): `drm` 139 of 244, `virtio-gpu` 52 of 217,
+`drm_shmem_helper` 23 of 48, `drm_kms_helper` 17 of 199, `virtio` 11 of 18, `virtio_ring` 4, `virtio_pci` 4,
+`virtio_pci_modern_dev` 2, `virtio_dma_buf` 1.
+
+| Group | Symbols | Way to get them |
+|---|---|---|
+| dma-buf, fences, reservations, sync files | 47 | compile `drivers/dma-buf/` into the layer |
+| Memory: shmem, `vmap`, mapping to programs, slab caches, page attributes | 33 | own code |
+| Threads, `ww_mutex`, kthread workers, SRCU, completions, work queues | 27 | see below |
+| Library: rbtree, scatterlist, idr, sorting, strings | 26 | compile `lib/` files into the layer |
+| Driver core: devices, classes, buses, devres, components | 24 | own code, small |
+| Files: `fd`s, anonymous inodes, character devices | 17 | own code with stage 2; refusing stubs first |
+| DMA mapping of scatter lists, PCI, VGA arbiter | 13 | own code |
+| Rest: user copies, FPU, video options, HDMI info frames, I2C, uevents, panic | 18 | mostly stubs |
+
+The count is a lower bound of the work: `mutex_lock`, wait queues, `__wake_up`, `synchronize_rcu`, `flush_work` and
+others resolve today, but do nothing or busy-wait (one thread, `emul/work.c`, `emul/batch1.c`, `emul/batch2.c`), which
+DRM's commit and fence waits cannot live with.
+
+### Work list: real sleeping threads
+
+Linux stays built for one processor without preemption. `lx::CODE` then is that processor: its holder runs until it
+sleeps, so spinlocks, atomics and RCU readers may stay empty.
+
+1. DerpOS side (`dk_*`): create and join a thread; sleep on a key with a time limit and wake it, releasing `lx::CODE`
+   meanwhile (`task::prepare_wait`/`wake`, lost wake-ups excluded).
+2. A `task_struct` per thread; `current_task` and `__preempt_count` are switched with `lx::CODE`. Own `schedule`,
+   `schedule_timeout`, `wake_up_process`, `msleep` (short `udelay`s stay busy). Calls from DerpOS get a task too.
+3. Compile Linux's `kernel/sched/{wait,swait,completion}.c`, `kernel/locking/{mutex,rwsem}.c` (`ww_mutex` is in `mutex.c`) and
+   `kernel/rcu/srcutiny.c` on top of these and delete the empty versions.
+4. Work queues as worker threads with real `flush_work` and `cancel_work_sync`, kthread workers, a timer thread; the
+   fixed tables (32 works, 32 timers, 16 interrupts) become lists.
+5. Interrupts: one thread per interrupt, woken by the DerpOS handler; `synchronize_irq` waits for it. virtio-pci uses
+   MSI-X or the pin interrupt, never MSI: offer MSI-X (two vectors are enough) or keep asking the handler on each run.
+6. `call_rcu` runs its callbacks from a worker, after the caller has slept.
+7. Before DRM loads: the GPU options move into `kernel/lx/config` (`emul.ko` must see the same structures); the loader
+   resolves a module against the modules it depends on, not only `emul.ko`; the 16 MiB page arena (order 6 at most)
+   grows; `vmap` needs its own window in the identity tables.
+8. Test: the existing network and USB checks, and a `lxmod` self test where two threads pass a mutex, a completion and
+   delayed work, with a time limit.
+
+### Scope (owner's decision)
+
+All acceleration drivers come from Linux: AMD, Intel and NVIDIA (nouveau). Device firmware is not shipped with them;
+it is downloaded on request, after the user was shown its licence and accepted it (#321, #323).

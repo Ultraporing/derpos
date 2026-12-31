@@ -104,10 +104,17 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (w.place.x, w.place.y) = (near(x) + border, near(y) + top + bar);
                 }
             });
+            super::windowextra::add_bars(id, a[3]);
             let (name, class, style) = (a[2], a[1], a[3] as u32);
             let create = p.put_create(CreateStruct { parameter, height, width, style, name, class });
             // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
             let mut messages = alloc::vec![(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])];
+            // the size limits matter where the user can size the window
+            if style & place::THICK_FRAME != 0
+                && let Some(info) = p.ask_limits(id)
+            {
+                messages.push((wndproc, [hwnd, super::windowextra::WM_GETMINMAXINFO, 0, info]));
+            }
             if a[3] & WS_VISIBLE != 0 {
                 messages.extend(super::winpos::first_show(id, hwnd));
             }
@@ -119,6 +126,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         | "SetActiveWindow"
         | "SetCapture"
         | "ReleaseCapture" => Done::Return(1),
+        "IsWindow" | "IsWindowVisible" if control_of(p, a[0]).is_some() => {
+            let hidden = crate::gui::native_common::control(a[0], |c| c.common.hidden);
+            Done::Return(hidden.is_some_and(|hidden| name == "IsWindow" || !hidden) as u64)
+        }
         "IsWindow" | "IsWindowVisible" => {
             Done::Return(window_of(p, a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64)
         }
@@ -146,6 +157,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             // PM_REMOVE
             let remove = name == "GetMessageW" || p.stack_argument(rsp, 0) & 1 != 0;
             let tid = task::current_tid();
+            p.read_limits();
             loop {
                 let asked = a[1] == 0 || threads_only;
                 let posted = asked.then(|| p.winx.thread_messages.get(tid, range, remove)).flatten();
@@ -178,6 +190,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 if (0x100..=0x109).contains(&message) {
                     p.winx.key_mods = mods;
                 }
+                // a control's WM_NOTIFY points to a structure written for this moment
+                let notify = found.as_ref().and_then(|f| f.1.notify);
+                let lparam = notify.map_or(lparam, |n| {
+                    crate::gui::native_tabs::taken(&n);
+                    p.put_notify(&n)
+                });
                 let time = (cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32;
                 if !p.put_message(a[0], &Message { hwnd, message, wparam, lparam }, time) {
                     return Done::Return(u64::MAX);

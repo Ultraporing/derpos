@@ -169,7 +169,10 @@ fn read_steps(part: &str) -> Vec<Step> {
         "sum hard.txt",
         "cat HELLO.TXT",
         "write new.txt x",
-        format!("mount {part} -w")
+        format!("mount {part} -w"),
+        // the link's target, not the link: 10 bytes, not the 16 of its text
+        format!("mount {part}"),
+        "stat link"
     ]
 }
 
@@ -204,6 +207,7 @@ fn read_checks(r: &mut R, label: &str, o: &Outs, folds: bool) {
         o[12].contains("deep down") && o[13].contains("16 bytes, sum 1308"),
     );
     r.check(&format!("apfs {label}: case of names as on the volume"), o[14].contains("Hello from APFS") == folds);
+    r.check(&format!("apfs {label}: stat follows a link at the end of a path"), o[18].contains("file, 10 bytes"));
     r.check(
         &format!("apfs {label}: nothing is written"),
         o[15].contains("read-only") && o[16].contains("only be read"),

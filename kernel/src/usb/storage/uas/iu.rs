@@ -2,7 +2,8 @@
 
 pub enum Iu {
     /// The command is complete.
-    Sense { tag: u16, status: u8, sense: [u8; 3] },
+    /// `deferred`: the sense data is about an earlier command.
+    Sense { tag: u16, status: u8, sense: [u8; 3], deferred: bool },
     /// The answer to a task management function (or to a command the device could not take).
     Response { tag: u16, code: u8 },
     /// High speed only: the device wants the data of this command now.
@@ -18,7 +19,9 @@ pub fn parse(data: &[u8]) -> Option<Iu> {
             let status = *data.get(6)?;
             let claimed = u16::from_be_bytes([*data.get(14)?, *data.get(15)?]) as usize;
             let sense = data.get(16..)?;
-            Some(Iu::Sense { tag, status, sense: sense_of(&sense[..claimed.min(sense.len())]) })
+            let sense = &sense[..claimed.min(sense.len())];
+            let deferred = matches!(sense.first().map(|code| code & 0x7F), Some(0x71 | 0x73));
+            Some(Iu::Sense { tag, status, sense: sense_of(sense), deferred })
         }
         4 => Some(Iu::Response { tag, code: *data.get(7)? }),
         6 => Some(Iu::Ready { tag, read: true }),
@@ -60,7 +63,7 @@ pub fn selftest() -> bool {
     let mut sense = [0u8; 34];
     (sense[0], sense[3], sense[6], sense[15]) = (3, 7, 2, 18);
     (sense[16], sense[18], sense[28], sense[29]) = (0x70, 5, 0x24, 1);
-    let full = matches!(parse(&sense), Some(Iu::Sense { tag: 7, status: 2, sense: [5, 0x24, 1] }));
+    let full = matches!(parse(&sense), Some(Iu::Sense { tag: 7, status: 2, sense: [5, 0x24, 1], deferred: false }));
     let cut = (0..16).all(|n| parse(&sense[..n]).is_none());
     sense[14] = 0xFF; // a sense length far past the data
     let lying = matches!(parse(&sense[..19]), Some(Iu::Sense { sense: [5, 0, 0], .. }));

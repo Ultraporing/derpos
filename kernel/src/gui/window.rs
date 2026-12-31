@@ -21,6 +21,24 @@ impl Window {
         Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, SIZE, SIZE)
     }
 
+    /// The smallest and the largest frame of a program window that set limits (`WM_GETMINMAXINFO`).
+    pub fn limits(&self) -> Option<((i32, i32), (i32, i32))> {
+        let App::Native(id) = self.app else { return None };
+        let [min_w, min_h, max_w, max_h] = native::peek(id, |w| w.ext.limits).flatten()?;
+        let (wide, high) = (4, TITLE + 4 + Window::menu_height(self.app));
+        Some(((min_w + wide, min_h + high), (max_w + wide, max_h + high)))
+    }
+
+    /// The frame cut to the largest size the program allows; with `left` or `top` that side moves.
+    pub fn cut(&self, mut frame: Rect, left: bool, top: bool) -> Rect {
+        let Some((_, max)) = self.limits() else { return frame };
+        let (over_w, over_h) = ((frame.w - max.0).max(0), (frame.h - max.1).max(0));
+        (frame.w, frame.h) = (frame.w - over_w, frame.h - over_h);
+        frame.x += if left { over_w } else { 0 };
+        frame.y += if top { over_h } else { 0 };
+        frame
+    }
+
     /// Tells a program window that the user gave it a new size.
     pub fn resized(&self) {
         if let App::Native(id) = self.app {
@@ -57,7 +75,9 @@ impl Window {
 
     /// The marked corner that resizes the window (`resize.rs` has the other edges).
     pub fn grip(&self) -> Option<Rect> {
-        (self.sizable() && self.restore.is_none())
+        // not over the scroll bars of a program's window: their arrows lie in that corner (the edges still size it)
+        let bars = matches!(self.app, App::Native(id) if native::peek(id, |w| w.ext.bars.iter().any(Option::is_some)) == Some(true));
+        (self.sizable() && self.restore.is_none() && !bars)
             .then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
     }
 
@@ -103,7 +123,7 @@ impl Desktop<'_> {
             Some(frame) => window.frame = frame,
             None => {
                 window.restore = Some(window.frame);
-                window.frame = screen;
+                window.frame = window.cut(screen, false, false);
             }
         }
         window.resized();
