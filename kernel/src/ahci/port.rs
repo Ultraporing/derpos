@@ -35,6 +35,11 @@ pub const READ_DMA_EXT: u8 = 0x25;
 pub const WRITE_DMA_EXT: u8 = 0x35;
 const READ_FPDMA_QUEUED: u8 = 0x60;
 pub const FLUSH_CACHE_EXT: u8 = 0xEA;
+
+/// How long the drive may take, as Linux allows: a busy drive (or the host of a virtual one) stalls for longer
+/// than a few seconds, above all while it empties its write cache.
+const TIMEOUT_MS: u64 = 30_000;
+const FLUSH_TIMEOUT_MS: u64 = 60_000;
 pub const IDENTIFY: u8 = 0xEC;
 
 /// One command: `bytes` at the address `buffer` (0 bytes: no data).
@@ -123,7 +128,8 @@ impl Port {
         let msi = self.irq;
         let status = || msi.map_or(0, |(hba, n)| hba.pending[n].load(Ordering::Acquire));
         let key = msi.map_or(0, |(hba, _)| hba as *const Hba as usize);
-        irq::wait_for(key, 10_000, msi.is_some(), || {
+        let flush = commands.iter().any(|c| c.command == FLUSH_CACHE_EXT);
+        irq::wait_for(key, if flush { FLUSH_TIMEOUT_MS } else { TIMEOUT_MS }, msi.is_some(), || {
             (regs.read(CI) | regs.read(SACT)) & mask == 0 || (regs.read(IS) | status()) & ERRORS != 0
         });
         let left = (regs.read(CI) | regs.read(SACT)) & mask;

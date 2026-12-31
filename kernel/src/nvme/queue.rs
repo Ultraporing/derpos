@@ -12,7 +12,7 @@ pub const DEPTH: usize = 32;
 /// Commands in flight at once; one PRP list page each. Less than `DEPTH`, so a batch never fills a queue.
 pub const BATCH: usize = 8;
 /// A command waits this long for its completion before the controller is given up.
-const TIMEOUT_MS: u64 = 10_000;
+const TIMEOUT_MS: u64 = 30_000;
 
 pub struct Queue {
     submit: Dma,
