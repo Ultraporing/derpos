@@ -66,8 +66,15 @@ DerpOS drives USB through xHCI controllers (`kernel/src/usb/xhci/`): keyboards, 
   failed are tried once more). A device that fails twice in a row, or
   that does not come back that way, is disabled.
 
+- A READ whose data all arrived is complete whatever the status block's residue says; a WRITE with a residue and any
+  short transfer are errors. Sense data is used only if enough of it arrived. A write-back (SYNCHRONIZE CACHE) is repeated after an
+  attention (not one about a new medium or a reset) or while the drive gets ready; if it then fails, that is an error, except when the drive does not know the
+  command (ILLEGAL REQUEST: no cache). Deferred sense (data accepted earlier was not written) fails the next write or
+  write-back. A drive whose write-back fails is not ejected.
+
 ## Tests
 
+- Regress group `fs-usb`: FAT32 on a stick, and a stick whose cache cannot be written back reports an error.
 - Regress group `usb`: a keyboard and a stick behind a hub and a mouse behind a second hub are found, a held key
   repeats, a stick plugged in while running (`device_add`) appears and mounts, pulled out under its mounted volume
   (`device_del`) it is unmounted and listed as removed, another stick in the same port mounts.

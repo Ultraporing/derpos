@@ -17,10 +17,12 @@ impl Stick {
     /// the recovery after it).
     pub(super) fn absorb(&mut self) {
         if let Transport::Uas(u) = &mut self.transport {
-            if u.take_changed() {
+            let (changed, lost) = (u.take_changed(), u.take_lost());
+            if changed {
                 self.pending = true;
                 self.change();
             }
+            self.lost |= lost; // after `change`, which forgets what was about the old medium
         }
     }
 

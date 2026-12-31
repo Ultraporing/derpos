@@ -6,10 +6,15 @@ use crate::crypto::{inflate, lzo, zstd};
 
 /// The most btrfs puts into one compressed extent, packed or unpacked: larger values mean damage.
 const MAX_PACKED: u64 = 128 * 1024;
+/// A positional read looks up the extents of a piece of the file this long, not of all of it: a large fragmented file
+/// has more of them than one search takes (and than are worth keeping).
+const WINDOW: u64 = 4 << 20;
 
 /// Where a file's bytes are. Holes and preallocated extents are not listed: they read as zeros.
 pub(super) struct Layout {
     pub(super) size: u64,
+    /// The part of the file whose extents are listed.
+    known: (u64, u64),
     /// In file order.
     extents: Vec<Extent>,
     /// The compressed extent unpacked last, and what names it: small reads in a row need it once.
@@ -37,11 +42,30 @@ struct Packed {
     ram: u64,
 }
 
+impl Layout {
+    /// Can `length` bytes from `offset` on be read with this?
+    pub(super) fn covers(&self, offset: u64, length: usize) -> bool {
+        let end = offset.saturating_add(length as u64).min(self.size);
+        offset >= self.known.0 && end <= self.known.1
+    }
+}
+
 impl Btrfs {
-    /// The extents of a file of `size` bytes.
-    pub(super) fn layout(&mut self, node: Node, size: u64) -> Result<Layout> {
+    /// The layout for a positional read: of the windows that the range reaches into.
+    pub(super) fn layout_around(&mut self, node: Node, size: u64, offset: u64, length: usize) -> Result<Layout> {
+        let from = offset.min(size) / WINDOW * WINDOW;
+        let end = offset.saturating_add(length as u64).min(size);
+        self.layout(node, size, from, end.max(from.saturating_add(WINDOW)))
+    }
+
+    /// The extents of a file of `size` bytes that reach into `from..to`.
+    pub(super) fn layout(&mut self, node: Node, size: u64, from: u64, to: u64) -> Result<Layout> {
         let tree = self.tree(node.tree)?;
-        let items = self.search(tree, Key::new(node.ino, EXTENT_DATA, 0), Key::new(node.ino, EXTENT_DATA, u64::MAX))?;
+        let key = |offset| Key::new(node.ino, EXTENT_DATA, offset);
+        // the extent that starts at or before `from` may reach into the range
+        let before = self.last_before(tree, key(from.saturating_add(1)))?;
+        let first = before.filter(|k| k.object == node.ino && k.kind == EXTENT_DATA).map_or(from, |k| k.offset);
+        let items = self.search(tree, key(first), key(to.min(size).saturating_sub(1)))?;
         let mut extents = Vec::new();
         for (key, e) in items {
             if key.offset >= size {
@@ -85,7 +109,7 @@ impl Btrfs {
         if extents.windows(2).any(|w| w[0].start.saturating_add(w[0].length) > w[1].start) {
             return Err(BAD);
         }
-        Ok(Layout { size, extents, unpacked: None })
+        Ok(Layout { size, known: (from, to), extents, unpacked: None })
     }
 
     /// Fills `out` with the file's bytes from `offset` on; the range must lie within the file.
@@ -131,7 +155,7 @@ impl Btrfs {
     /// The first `max` bytes of a file.
     pub(super) fn content(&mut self, node: Node, max: u64) -> Result<Vec<u8>> {
         let size = self.inode(node)?.size.min(max);
-        let mut file = self.layout(node, size)?;
+        let mut file = self.layout(node, size, 0, size)?;
         let mut out = alloc::vec![0u8; size as usize];
         self.fill(&mut file, 0, &mut out)?;
         Ok(out)

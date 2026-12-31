@@ -56,6 +56,8 @@ pub struct Uas {
     probing: bool,
     /// A command reported that the medium may have changed (`take_changed`).
     changed: bool,
+    /// A command brought a deferred error: data reported as written was lost (`take_lost`).
+    lost: bool,
     io: Dma,
     buffers: Vec<Dma>,
 }
@@ -123,6 +125,7 @@ impl Uas {
             failures: 0,
             probing: true,
             changed: false,
+            lost: false,
             io,
             buffers,
         })
@@ -157,8 +160,13 @@ impl Uas {
         core::mem::take(&mut self.changed)
     }
 
-    pub(super) fn note(&mut self, status: u8, sense: [u8; 3]) {
+    pub(super) fn note(&mut self, status: u8, sense: [u8; 3], deferred: bool) {
         self.changed |= status == 2 && sense[..2] == [6, 0x28];
+        self.lost |= status == 2 && deferred && super::sense::loses_data(sense);
+    }
+
+    pub fn take_lost(&mut self) -> bool {
+        core::mem::take(&mut self.lost)
     }
 
     pub fn depth(&self) -> usize {
@@ -321,8 +329,8 @@ impl Uas {
     fn note_arrived(&mut self, count: usize) {
         for n in 0..count {
             let at = STATUS_AT + n * STATUS_LEN;
-            if let Some(iu::Iu::Sense { status, sense, .. }) = iu::parse(&self.io.bytes()[at..at + 64]) {
-                self.note(status, sense);
+            if let Some(iu::Iu::Sense { status, sense, deferred, .. }) = iu::parse(&self.io.bytes()[at..at + 64]) {
+                self.note(status, sense, deferred);
             }
         }
     }

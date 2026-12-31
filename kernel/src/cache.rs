@@ -377,6 +377,11 @@ impl BlockDevice for Ram {
     }
 }
 
+/// A disk of zeros in memory, for self tests elsewhere.
+pub fn ram(sectors: usize) -> Arc<dyn BlockDevice> {
+    Arc::new(Ram { data: Mutex::new(vec![0; sectors * 512]), reads: AtomicU64::new(0) })
+}
+
 /// A file read in 64 KiB pieces, with a look at the file system's own data before each: few commands, right data,
 /// also after a write into what was read ahead. Large reads here and there stay one command each.
 pub fn selftest() -> bool {

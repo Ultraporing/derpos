@@ -17,6 +17,7 @@ mod disk;
 mod hostile;
 mod kernel;
 mod ops;
+mod pieces;
 mod powercut;
 mod seal;
 mod sparse;

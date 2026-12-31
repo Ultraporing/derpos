@@ -81,7 +81,7 @@ impl Uas {
             let stream = n as u16 + 1;
             let got = self.status_length(c, device, stream)?;
             let at = STATUS_AT + n * STATUS_LEN;
-            let Some(iu::Iu::Sense { tag, status, sense }) = iu::parse(&self.io.bytes()[at..at + got]) else {
+            let Some(iu::Iu::Sense { tag, status, sense, .. }) = iu::parse(&self.io.bytes()[at..at + got]) else {
                 return Err("bad status unit");
             };
             if tag != stream {
@@ -147,8 +147,8 @@ impl Uas {
                     self.queue_data(c, device, job, 0)?;
                     (asked[n], moving) = (true, Some(n));
                 }
-                Some(iu::Iu::Sense { status, sense, .. }) => {
-                    self.note(status, sense);
+                Some(iu::Iu::Sense { status, sense, deferred, .. }) => {
+                    self.note(status, sense, deferred);
                     if moving == Some(n) {
                         moving = None;
                         if status == 0 || !c.pipe_busy(device, self.data_pipe(job), 0) {

@@ -30,6 +30,13 @@ pub struct Volume {
 }
 
 impl Volume {
+    /// A volume of `sectors` zeroed sectors in memory, for self tests.
+    pub fn in_memory(sectors: usize) -> Volume {
+        let device = crate::cache::ram(sectors);
+        let (start, disk, number, unique, gpt_name) = (0, 99, 1, [0; 16], None);
+        Volume { device, start, sectors: sectors as u64, disk, number, kind: "memory", unique, gpt_name }
+    }
+
     fn write_count(&self) -> &'static AtomicU64 {
         let mixed =
             (self.disk as u64).wrapping_mul(31).wrapping_add(self.start.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40);
