@@ -201,7 +201,7 @@ impl Process {
     /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
     pub(super) fn build_stack(&mut self, arguments: &[&str], env: &[Vec<u8>]) -> Result<u64, &'static str> {
         if self.compat_root != 0 {
-            return self.compat_stack(arguments);
+            return self.compat_stack(arguments, env);
         }
         self.map_stack()?;
         let mut top = STACK_TOP;

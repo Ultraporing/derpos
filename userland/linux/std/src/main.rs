@@ -8,6 +8,7 @@ mod faults;
 mod local;
 mod mm;
 mod net;
+mod ping;
 mod poll;
 mod sys;
 
@@ -74,6 +75,7 @@ fn main() {
         Some("distro") => distro::run(),
         Some("sockets") => net::sockets(args[2].parse().unwrap(), args[3].parse().unwrap()),
         Some("unixsock") => net::unix(),
+        Some("ping") => ping::run(),
         Some("loopback") => local::run(),
         Some("tmpstat") => local::tmpstat(),
         Some("lend") => local::lend(args[2].parse().unwrap()),
