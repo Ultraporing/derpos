@@ -11,12 +11,14 @@ mod dosgfx;
 #[cfg(feature = "linux-drivers")]
 mod drivers;
 mod edit;
+mod firmware;
 mod guest;
 mod record;
 mod streamtone;
 mod volume;
 #[cfg(feature = "linux-drivers")]
 pub use drivers::drivers;
+pub use firmware::firmware;
 mod cpuinfo;
 mod kbd;
 mod locale;

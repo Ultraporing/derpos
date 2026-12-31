@@ -39,6 +39,7 @@ mod dos;
 mod duress;
 mod exfat;
 mod ext4_journal;
+mod firmware;
 mod fs_fat;
 mod fs_image;
 mod fs_ntfs;

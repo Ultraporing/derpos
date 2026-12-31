@@ -131,9 +131,48 @@ pub fn submit(event: Event) {
     }
 }
 
+/// The code of a `Source::Serial` event that DerpOS made itself (`send_char`); a terminal's keys have 0.
+const FORWARDED: u16 = 1;
+
+/// Was this key pressed on a keyboard or sent over the serial line, not typed by DerpOS?
+pub fn from_the_user(key: &KeyEvent) -> bool {
+    key.source != Source::Serial || key.code != FORWARDED
+}
+
+/// Throws away what was typed ahead for `target`.
+pub fn flush(target: Target) {
+    for _ in 0..4096 {
+        if next_event(target).is_none() {
+            break;
+        }
+    }
+}
+
+/// `next_char` for the answer to a question that only the person at the machine may give.
+pub fn next_typed_by_user(target: Target) -> Option<char> {
+    while let Some(event) = next_event(target) {
+        if let Event::Key(key) = event
+            && from_the_user(&key)
+            && let Some(c) = key.typed()
+        {
+            return Some(c);
+        }
+    }
+    None
+}
+
+pub fn selftest() -> bool {
+    let key = |source, code| KeyEvent { source, code, key: 'y', pressed: true, repeat: false, mods: Mods::NONE };
+    from_the_user(&key(Source::Serial, 0))
+        && from_the_user(&key(Source::Ps2, 0x15))
+        && from_the_user(&key(Source::Usb, 0x1C))
+        && !from_the_user(&key(Source::Serial, FORWARDED))
+}
+
 /// Hands a character straight to a target (the desktop forwards a key that arrived before the focus changed).
 pub fn send_char(target: Target, c: char) {
-    let key = KeyEvent { source: Source::Serial, code: 0, key: c, pressed: true, repeat: false, mods: Mods::NONE };
+    let key =
+        KeyEvent { source: Source::Serial, code: FORWARDED, key: c, pressed: true, repeat: false, mods: Mods::NONE };
     if target::deliver(target, Event::Key(key)) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
     }

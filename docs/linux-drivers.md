@@ -46,13 +46,13 @@ name (USB) or with no `pci:` name is loaded as before.
 | `e1000e` | PCI Express and many Intel onboard chips | DHCP, ping, 100 downloads |
 | `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
 | `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
-| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): link polled twice a second, the PHY negotiates by itself. No firmware files. |
+| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): link polled twice a second, the PHY negotiates by itself. Firmware: optional, `firmware get r8169`. |
 | `pcnet32` | AMD PCnet (also QEMU's `pcnet`) | DHCP, ping |
 | `e100` | Intel 8255x fast ethernet | DHCP, ping |
 | `ne2k-pci` (with the 8390 core of Linux) | NE2000 compatible | DHCP, ping |
 | `tulip` | DEC 21x4x and compatibles (I/O ports) | DHCP, ping |
 | `vmxnet3` | VMware virtual NIC (page pools) | DHCP, ping |
-| `tg3` | Broadcom BCM57xx gigabit | **not at all**: loads and registers, QEMU has no such card. No firmware files. |
+| `tg3` | Broadcom BCM57xx gigabit | **not at all**: loads and registers, QEMU has no such card. Firmware: `firmware get tg3` (some chips). |
 | `alx`, `atl1c`, `atl1e`, `atl1`, `atl2` | Atheros / Qualcomm Atheros, Killer | **not at all** (as above) |
 | `atlantic` | Aquantia / Marvell AQtion (2.5 to 10 Gbit/s) | **not at all** (as above) |
 | `sky2`, `skge` | Marvell Yukon | **not at all** (as above) |
@@ -147,6 +147,42 @@ Without a key in the image nothing is loaded from disk.
 
 CI builds a kernel with only e1000 inside and a key of that run, boots it with an e1000e card from a stick with the
 signed set (five of the modules: the test stick holds 14 files with short names; the network works), and with the serial changed after signing (nothing loaded, DerpOS's own e1000e driver takes the card).
+
+## Device firmware (#323)
+
+Many devices need firmware that is not free. DerpOS ships none of it; the user can download what the machine wants.
+
+    firmware                        # what the present hardware wants, and whether it is installed
+    firmware list                   # every group that is known
+    firmware get r8169              # shows the licence; after a typed "yes" the files are loaded
+    mount d1p2 /linux
+    firmware get r8169 /linux/lib/firmware    # from an installed Linux (plain or .zst) where the files match
+    firmware licence r8169          # the accepted licence again
+    firmware remove r8169
+
+- **Source.** The official linux-firmware repository on git.kernel.org over HTTPS, at the release tag in the manifest
+  (now 20261224). The shell variable `FIRMWARE_URL` (`https://[name@]host[:port]/folder`) names a mirror instead.
+  Redirects are not followed. The request holds the file name and `User-Agent: DerpOS`, nothing about the machine,
+  and nothing is sent unless `firmware get` is typed.
+- **Manifest.** `kernel/firmware/<group>.txt`, built into the kernel (so covered by its signature): device patterns,
+  licence files, the licence text of `WHENCE`, and size and SHA-256 of every file. A file that differs is not written,
+  and one that was changed on the disk is not used. Groups: `r8169`, `tg3`, `amdgpu`, `i915`, `xe`, `nouveau`
+  (and `derptest`, two small files the tests serve for QEMU's `edu` device).
+- **Licence.** The licence files are fetched and shown before anything else. Only "yes" typed at the text console
+  accepts: not in a script, pipe, mux pane or desktop terminal; what was typed before the question is thrown away,
+  and keys of `autorun.txt` or ones DerpOS types itself do not count. Ctrl+C stops `firmware get`. The acceptance (release and hashes of the licence files) is kept
+  in `/firmware/<group>.accepted`, closed to programs (who also cannot make, move or
+  remove `/firmware`); a new release or licence asks again.
+- **Storage.** `/firmware/` of the system volume DSystem, else of the boot partition; licence files in
+  `/firmware/LICENSES/`. Before anything is asked, the volume has to hold what is missing and 8 MiB besides.
+  `firmware` calls files "present, not verified": it looks at names and sizes; the hash is checked when a file is
+  loaded or used.
+- **Drivers.** `request_firmware` (and `_direct`, `firmware_request_nowarn`) gets an installed file of an accepted
+  group, checked again, else `-ENOENT`. So far no driver of the image needs one to work (`r8169` runs without), and
+  no driver of real hardware has been tried with downloaded firmware.
+
+A new release: check out the tag of linux-firmware and run
+`derptool firmware-manifest <tree> <tag> kernel/firmware`.
 
 ## Planned: finding, fetching and updating drivers
 

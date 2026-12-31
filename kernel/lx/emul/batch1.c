@@ -394,12 +394,5 @@ void devlink_unregister(struct devlink *devlink)
 {
 }
 
-int derp_request_firmware(const void **fw, const char *name, struct device *device) __asm__("request_firmware");
-int derp_request_firmware(const void **fw, const char *name, struct device *device)
-{
-	*fw = NULL;
-	return -ENOENT;
-}
-
 unsigned long long elfcorehdr_addr = ELFCORE_ADDR_MAX;
 struct net init_net;

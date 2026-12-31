@@ -276,6 +276,7 @@ impl Files {
             return Err(TOO_DEEP);
         }
         if !self.is_folder(to) {
+            self.keep_folder(to)?;
             self.fs_on(to)?.mkdir(&to.path)?;
         }
         for entry in real(self.list_spot(from)?) {

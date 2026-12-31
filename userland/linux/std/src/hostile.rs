@@ -75,6 +75,20 @@ fn threads() {
     println!("hostile: threads {}", if refused && again { "are refused" } else { "FAILED" });
 }
 
+/// `hello-std firmware`: the folder of the firmware and its acceptance records are the user's, not a program's.
+pub fn firmware_folder() {
+    let _ = std::fs::create_dir("evil");
+    let _ = std::fs::write("evil/r8169.accepted", "forged");
+    let made = std::fs::create_dir("/firmware").is_ok() || std::fs::write("/firmware", "x").is_ok();
+    let moved = std::fs::rename("evil", "/firmware").is_ok() || std::fs::rename("evil", "/FIRMWARE").is_ok();
+    // and with a folder that is there: it cannot be moved out of the way or removed
+    let _ = std::fs::create_dir("held");
+    let taken = std::fs::rename("/held", "/firmware").is_ok() || std::fs::remove_dir("/firmware").is_ok();
+    let record = std::fs::write("/firmware/r8169.accepted", "forged").is_ok();
+    let refused = !made && !moved && !taken && !record && std::path::Path::new("evil").is_dir();
+    println!("hostile: firmware folder {}", if refused { "is closed" } else { "FAILED" });
+}
+
 pub fn run() {
     heap();
     mapping();

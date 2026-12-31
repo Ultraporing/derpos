@@ -250,6 +250,7 @@ temporary file (`snapshot=on`).
 | `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com`, `.exe` or batch file `.bat`/`.cmd`, whose programs run by kind) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V or VT-x, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
+| `firmware [list \| get <name> [folder] \| licence <name> \| remove <name>]` | device firmware on request from linux-firmware, after you accept its licence (`docs/linux-drivers.md`) |
 | `int3`, `crash` | test exception handling |
 | `user add\|list\|del`, `passwd`, `login <name>`, `logout`, `whoami` | optional DerpOS login, off until the first account exists |
 | `duress`, `duress set`, `duress off` | opt-in duress PIN and password (off by default): typed at any credential prompt they wipe DerpOS's accounts, settings and unlocked keys, never user disks ([docs/security.md](docs/security.md)) |

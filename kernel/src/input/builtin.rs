@@ -28,7 +28,7 @@ fn emergency(event: &Event) -> Action {
 fn stop_script(event: &Event) -> Action {
     let Event::Key(key) = event else { return Action::Pass };
     let vt = key_target(key).console_number().unwrap_or_else(crate::console::shown);
-    if key.typed() == Some('\x03') && crate::script::running_on(vt) {
+    if key.typed() == Some('\x03') && (crate::script::running_on(vt) || crate::script::watched(vt)) {
         crate::script::request_interrupt_on(vt);
         return Action::Consume;
     }

@@ -77,6 +77,7 @@ pub const GROUPS: &[Group] = &[
     devices::NTP,
     devices::NET_CARDS,
     devices::NET_VIRTIO,
+    devices::FIRMWARE,
     desktop::GUI_BGTERM,
     desktop::GUI_KEYS,
     desktop::GUI_SECOND,
