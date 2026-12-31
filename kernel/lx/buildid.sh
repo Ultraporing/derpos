@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Linux driver for PCI devices that DerpOS has no module for yet, from the unchanged Linux source.
 #   sh buildid.sh <work directory> <output directory> <vendor:device>...      (hex, e.g. 8086:10d3)
+#   sh buildid.sh <work directory> <output directory> gpu                     (the DRM drivers, see build_gpu)
 # Finds the folder of drivers/ whose device table lists the ID, switches its CONFIG symbols on (with the simple
 # `depends on` it names), builds it and lists what the module imports that the emulation layer does not provide.
 . "$(dirname "$0")/prepare.sh"
@@ -67,8 +68,48 @@ build_folder() {
     done
 }
 
+# The GPU drivers (#321): DRM core, its helpers, virtio-gpu and Linux's virtio core. gpu.lacks names, for every
+# symbol neither the emulation layer nor these modules provide, the Linux file that exports it and who imports it.
+build_gpu() {
+    for sym in VIRTIO_MENU VIRTIO_PCI DRM DRM_VIRTIO_GPU DRM_VIRTIO_GPU_KMS; do
+        case $sym in VIRTIO_MENU | DRM_VIRTIO_GPU_KMS) echo "CONFIG_$sym=y" ;; *) echo "CONFIG_$sym=m" ;; esac
+    done >>.config
+    make -s LLVM=1 olddefconfig
+    grep -E '^CONFIG_(SMP|MMU|VIRTIO[A-Z_]*|DRM[A-Z_]*|DMA_SHARED_BUFFER|SYNC_FILE)=' .config | tr '\n' ' '
+    echo
+    make -s LLVM=1 -j"$jobs" modules_prepare
+    for dir in drivers/virtio drivers/gpu/drm; do
+        make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 ||
+            { grep -m20 -E 'error' "$work/make.log"; echo "the build of $dir failed"; return 1; }
+    done
+    for module in $(find drivers/virtio drivers/gpu/drm -name '*.ko'); do
+        name=$(basename "$module")
+        cp "$module" "$out/$name"
+        llvm-strip --strip-debug "$out/$name"
+        llvm-nm -u "$out/$name" | awk '{print $2}' | sort -u >"$out/${name%.ko}.undefined"
+        llvm-nm --defined-only --extern-only "$out/$name" | awk '{print $3}'
+    done | sort -u >"$work/gpu.defined"
+    sort -u "$work/gpu.defined" "$emul_symbols" >"$work/gpu.have"
+    # symbol, exporting file
+    find arch/x86 block crypto drivers fs init ipc kernel lib mm net -name '*.[ch]' |
+        xargs grep -HE '^EXPORT_(SYMBOL|TRACEPOINT)[A-Z_]*\(' |
+        sed -E 's/^([^:]+):EXPORT_[A-Z_]*\([[:space:]]*([A-Za-z0-9_]+).*/\2 \1/' | sort -k1,1 -u >"$work/exports"
+    for f in "$out"/*.undefined; do
+        comm -23 "$f" "$work/gpu.have" | sed "s/$/ $(basename "${f%.undefined}")/"
+    done | sort >"$work/gpu.users"
+    awk 'FILENAME == ARGV[1] {file[$1] = $2; next}
+        {n[$1]++; who[$1] = who[$1] " " $2}
+        END {for (s in n) print s, (s in file ? file[s] : "?"), n[s], who[s]}' "$work/exports" "$work/gpu.users" |
+        sort -k2,2 -k1,1 >"$out/gpu.lacks"
+    for f in "$out"/*.undefined; do
+        echo "$(basename "${f%.undefined}"): $(wc -l <"$f") imports, $(comm -23 "$f" "$work/gpu.have" | wc -l) missing"
+    done | tee "$out/gpu.summary"
+    echo "missing in total: $(wc -l <"$out/gpu.lacks")"
+}
+
 for id in "$@"; do
     case $id in
+        gpu) echo "== gpu"; build_gpu || exit 1; continue ;;
         dir:*)  # a whole folder: every driver its Makefile builds
             dir=${id#dir:}; echo "== $dir"
             syms=$(grep -h -o 'obj-\$(CONFIG_[A-Z0-9_]*)' "$dir/Makefile" | sed 's/.*CONFIG_//; s/)//' | sort -u)
