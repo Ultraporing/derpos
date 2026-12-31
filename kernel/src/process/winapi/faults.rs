@@ -5,6 +5,7 @@
 //! program's own writable memory before a byte is written, the frame starts zeroed (no kernel data in it), and a frame that
 //! does not fit ends the program as before.
 
+use super::extended::{Extended, debug_registers};
 use super::*;
 use crate::cpu::Frame;
 
@@ -18,14 +19,17 @@ const INSTRUCTION: usize = 15;
 
 const RECORD: usize = 0x98;
 const CONTEXT: usize = 0x4D0;
+/// The CONTEXT_EX behind it (three offset and length pairs) and room to 16 bytes.
+const CONTEXT_EX: usize = 0x20;
 /// The frame, from the return address of the call into the dispatcher: return address, 32 bytes of shadow space,
 /// the CONTEXT, the EXCEPTION_RECORD and what the fault reported (vector, error code, rip, address).
-const FRAME: usize = 8 + 32 + CONTEXT + RECORD + 32;
+const FRAME: usize = 8 + 32 + CONTEXT + CONTEXT_EX + RECORD + 32;
 const AT_CONTEXT: usize = 40;
-const AT_RECORD: usize = AT_CONTEXT + CONTEXT;
+const AT_RECORD: usize = AT_CONTEXT + CONTEXT + CONTEXT_EX;
 const AT_DETAILS: usize = AT_RECORD + RECORD;
 
-const CONTEXT_INTEGRAL: u32 = 0x10_0007; // control, integer and segment registers
+/// Control, integer and segment registers, and the debug registers.
+const CONTEXT_FLAGS: u32 = 0x10_0017;
 
 const ACCESS_VIOLATION: u32 = 0xC000_0005;
 const STACK_OVERFLOW: u32 = 0xC000_00FD;
@@ -132,17 +136,24 @@ impl Process {
         let Some(dispatcher) = self.dispatcher() else { return false };
         let stack = self.stack_of(frame.rsp);
         let Some(kind) = self.classify(frame, address, stack, 0) else { return false };
-        let Some(base) = frame.rsp.checked_sub(FRAME as u64 - 8).map(|top| top & !15) else { return false };
+        let extended = Extended::of_thread();
+        // the extended state lies above the rest, its header on a 64 byte boundary
+        let Some(state_at) = frame.rsp.checked_sub(extended.length()).map(|a| a & !63) else { return false };
+        let Some(base) = state_at.checked_sub(FRAME as u64 - 8).map(|top| top & !15) else { return false };
         let start = base - 8;
         if let Some(low) = stack.filter(|_| kind.code == STACK_OVERFLOW) {
             self.set_present(low + PAGE, low + RESERVE, true);
         }
-        if !self.accessible(start, FRAME as u64, true) {
+        let end = state_at + extended.length();
+        if !self.accessible(start, end - start, true) {
             return false;
         }
         let mut bytes = [0u8; FRAME];
         fill(&mut bytes, frame, &kind, address);
+        extended.fill(&mut bytes, AT_CONTEXT, CONTEXT, state_at.wrapping_sub(start + (AT_CONTEXT + CONTEXT) as u64));
+        debug_registers(&mut bytes, AT_CONTEXT + 0x48, 8);
         usercopy::write_slice(start, &bytes[..FRAME]);
+        extended.write(state_at);
         frame.rip = dispatcher;
         frame.rsp = start;
         // the return path takes this word for the pointer to a flag after a thread switch: 0 means none
@@ -161,7 +172,7 @@ fn put(bytes: &mut [u8], at: usize, value: u64, size: usize) {
 /// The registers of the fault in a CONTEXT (Windows' layout), the record and the details behind it.
 fn fill(bytes: &mut [u8; FRAME], frame: &Frame, kind: &Kind, address: u64) {
     let context = AT_CONTEXT;
-    put(bytes, context + 0x30, CONTEXT_INTEGRAL as u64, 4);
+    put(bytes, context + 0x30, CONTEXT_FLAGS as u64, 4);
     put(bytes, context + 0x38, frame.cs, 2);
     put(bytes, context + 0x3A, frame.ss(), 2); // ds, es and gs, as Windows has them; fs is 0 here
     put(bytes, context + 0x3C, frame.ss(), 2);

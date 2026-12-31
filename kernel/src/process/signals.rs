@@ -4,8 +4,8 @@
 use super::sigfault::SIGCHLD;
 use super::*;
 
-/// The flags of a program that it owns: CF, PF, AF, ZF, SF, DF, OF. Never IF, IOPL, TF, NT, AC or VM.
-pub(super) const USER_FLAGS: u64 = 0xCD5;
+/// The flags of a program that it owns: CF, PF, AF, ZF, SF, DF, OF, AC. Never IF, IOPL, TF, NT or VM.
+pub(super) const USER_FLAGS: u64 = 0x4_0CD5;
 /// Cleared when a handler starts: direction, single step and resume flags.
 pub(super) const HANDLER_CLEARS: u64 = 0x400 | 0x100 | 0x1_0000;
 

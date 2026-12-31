@@ -55,6 +55,18 @@ fn adjust(msr: u32, wanted: u32, later: u32) -> Option<u32> {
     ((wanted | later) & !allowed == 0).then_some((wanted | required) & allowed)
 }
 
+/// TPAUSE, UMONITOR and UMWAIT of a guest (#UD without this secondary control), where the CPU has both.
+fn user_wait_control() -> u32 {
+    let has = __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ecx >> 5 & 1 != 0;
+    if has { (cpu::rdmsr(PROCBASED_2) >> 32) as u32 & 1 << 26 } else { 0 }
+}
+
+/// Whether guests of this machine may use WAITPKG.
+pub fn user_wait() -> bool {
+    // the capability MSR is there with VT-x and secondary controls
+    __cpuid(1).ecx >> 5 & 1 != 0 && cpu::rdmsr(PROCBASED) >> 63 != 0 && user_wait_control() != 0
+}
+
 /// L1TF: a guest can read what lies in the first level cache through page table entries that are not present. Affected
 /// are CPUs that do not say RDCL_NO; the flush command comes with their microcode (CPUID.7.EDX bit 28).
 fn needs_l1d_flush() -> bool {
@@ -79,7 +91,7 @@ fn read_controls() -> Option<Controls> {
     if cpu::rdmsr(PROCBASED) >> 63 == 0 {
         return None;
     }
-    let secondary = adjust(PROCBASED_2, SECONDARY, 0)?;
+    let secondary = adjust(PROCBASED_2, SECONDARY, 0)? | user_wait_control();
     // 4-level walk, write-back tables, 2 MiB pages, INVEPT and one of its two useful types
     let ept = cpu::rdmsr(EPT_VPID);
     let needed = 1 << 6 | 1 << 14 | 1 << 16 | 1 << 20;

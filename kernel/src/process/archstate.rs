@@ -87,11 +87,7 @@ impl Process {
         if !features::protection_keys() || !self.key_allocated(key) {
             return EINVAL;
         }
-        let result = self.protect(address, length, protection);
-        if result != 0 {
-            return result;
-        }
-        if self.set_keys(address, length, key) { 0 } else { ENOMEM }
+        self.protect_keyed(address, length, protection, Some(key))
     }
 }
 

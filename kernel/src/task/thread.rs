@@ -1,5 +1,6 @@
 //! A thread: its saved registers, state and place in the scheduler's lists.
 
+use super::debug::DebugRegs;
 use super::vector::VectorState;
 use super::{GUARD, STACK_SIZE, mlfq};
 use crate::cpu::Frame;
@@ -78,6 +79,7 @@ impl Thread {
 /// What a user mode thread has in addition.
 pub(super) struct User {
     pub fpu: VectorState,
+    pub debug: Arc<DebugRegs>,
     pub root: u64,        // page tables
     pub compat_root: u64, // a 32 bit program's own view of them (0: a 64 bit program)
     pub fs_base: u64,

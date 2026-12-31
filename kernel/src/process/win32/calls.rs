@@ -24,6 +24,8 @@ const HANDLES: &[&str] = &[
     "GetExitCodeThread",
     "ResumeThread",
     "SuspendThread",
+    "GetThreadContext",
+    "SetThreadContext",
     "SetThreadPriority",
     "GetThreadPriority",
     "GetExitCodeProcess",

@@ -1,4 +1,4 @@
-//! `vmtest`: a few real mode instructions in a guest, checked from outside.
+//! `vmtest`: a few real mode instructions in a guest, checked from outside, and the protection keys of a guest.
 
 use super::{Exit, Machine};
 use crate::println;
@@ -10,9 +10,17 @@ const CODE: [u8; 22] = [
     0xE6, 0xE9, 0xF4,
 ];
 const START: usize = 0x1000;
+/// CPUID 7 (does the guest have protection keys?), and if so: CR4.OSXSAVE and PKE, XSETBV with all that CPUID 0xD
+/// offers, WRPKRU and RDPKRU. It writes to 0xE9 the PKU bit and then PKRU's low byte.
+const KEYS: [u8; 75] = [
+    0x66, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x66, 0x31, 0xC9, 0x0F, 0xA2, 0x88, 0xC8, 0x24, 0x08, 0xE6, 0xE9, 0x74, 0x37,
+    0x0F, 0x20, 0xE0, 0x66, 0x0D, 0x00, 0x00, 0x44, 0x00, 0x0F, 0x22, 0xE0, 0x66, 0xB8, 0x0D, 0x00, 0x00, 0x00, 0x66,
+    0x31, 0xC9, 0x0F, 0xA2, 0x66, 0x31, 0xC9, 0x66, 0x31, 0xD2, 0x0F, 0x01, 0xD1, 0x66, 0xB8, 0x50, 0x55, 0x55, 0x55,
+    0x66, 0x31, 0xC9, 0x66, 0x31, 0xD2, 0x0F, 0x01, 0xEF, 0x66, 0x31, 0xC9, 0x0F, 0x01, 0xEE, 0xE6, 0xE9, 0xF4,
+];
 
 pub fn vmtest() {
-    match run() {
+    match run().and_then(|()| keys()) {
         Ok(()) => println!("vmtest: OK"),
         Err(e) => println!("vmtest: {e}"),
     }
@@ -43,6 +51,23 @@ fn run() -> Result<(), &'static str> {
                 println!("exit code {code:#x}");
                 return Err("unexpected exit");
             }
+        }
+    }
+    Err("the guest did not finish")
+}
+
+fn keys() -> Result<(), &'static str> {
+    let mut machine = Machine::new(64 << 10)?;
+    machine.memory.ram()[START..START + KEYS.len()].copy_from_slice(&KEYS);
+    machine.set_entry(START as u16);
+    let expected: &[u8] = if crate::cpu::features::protection_keys() { &[8, 0x50] } else { &[0] };
+    let mut written = alloc::vec::Vec::new();
+    for _ in 0..10_000 {
+        match machine.run() {
+            Exit::Out { port: 0xE9, value, bytes: 1 } if written.len() < 4 => written.push(value as u8),
+            Exit::Interrupted | Exit::Iret => {}
+            Exit::Halt => return if written == expected { Ok(()) } else { Err("wrong protection keys") },
+            _ => return Err("unexpected exit with protection keys"),
         }
     }
     Err("the guest did not finish")

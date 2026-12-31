@@ -42,6 +42,8 @@ impl Process {
         loop {
             let suspended = self.word(handle, COUNT).load(Ordering::Acquire);
             if suspended == 0 {
+                // what `SetThreadContext` gave the thread while it waited
+                task::reload_watches();
                 return Some(handle);
             }
             if self.futex_wait_until(handle + COUNT, suspended as u64, None) == EINTR || self.interrupted() {

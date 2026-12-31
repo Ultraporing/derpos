@@ -1,5 +1,6 @@
 // A 32 bit console program built by Microsoft's compiler with its static C runtime (cl /MT), for the regression test
 // (tools/derptool/src/c32.rs). The C runtime's start-up and the functions below show what such a program needs.
+#include <intrin.h>
 #include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +49,70 @@ static int threads(void) {
     return total == 400 && codes == 18 && mine == 3;
 }
 
+// The registers beyond the general ones: the upper halves of YMM survive an exception whose handler clears them and
+// are what the handler writes into the CONTEXT, and debug registers stop the program.
+static volatile LONG hits, calls, watched, write_into_context;
+
+static LONG CALLBACK on_exception(EXCEPTION_POINTERS *pointers) {
+    CONTEXT *context = pointers->ContextRecord;
+    DWORD code = pointers->ExceptionRecord->ExceptionCode, length = 0;
+    if (code == EXCEPTION_ACCESS_VIOLATION) {
+        __asm vzeroupper
+        __asm pcmpeqd xmm6, xmm6
+        if (write_into_context) {
+            DWORD *upper = (DWORD *)LocateXStateFeature(context, XSTATE_AVX, &length);
+            if (upper && length == 128)
+                upper[6 * 4] = 0x5555;
+        }
+        context->Eip += 2; // mov eax, [ecx]
+    } else if (code == EXCEPTION_SINGLE_STEP) {
+        hits++;
+        context->EFlags |= 0x10000; // RF
+    } else {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static int upper_half(LONG write) {
+    unsigned input[8] = {1, 2, 3, 4, 5, 6, 7, 8}, output[8] = {0};
+    write_into_context = write;
+    __asm {
+        vmovdqu ymm6, input
+        xor ecx, ecx
+        mov eax, [ecx]
+        vmovdqu output, ymm6
+        vzeroupper
+    }
+    return output[0] == 1 && output[4] == (write ? 0x5555u : 5u) && output[5] == 6;
+}
+
+static __declspec(noinline) void counted(void) {
+    calls++;
+}
+
+static int registers(void) {
+    int leaf[4], ok = 1;
+    CONTEXT context = {0};
+    void *handler = AddVectoredExceptionHandler(1, on_exception);
+    __cpuid(leaf, 1);
+    if (leaf[2] >> 28 & 1 && leaf[2] >> 27 & 1)
+        ok = upper_half(0) && upper_half(1);
+    context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    context.Dr0 = (DWORD)&watched;
+    context.Dr1 = (DWORD)counted;
+    context.Dr7 = 1 | 1 << 2 | 0xD << 16; // slot 0: writes of 4 bytes, slot 1: execution
+    ok &= SetThreadContext(GetCurrentThread(), &context) != 0;
+    watched = 1;
+    counted();
+    ok &= hits == 2 && calls == 1 && GetThreadContext(GetCurrentThread(), &context) && context.Dr1 == (DWORD)counted;
+    context.Dr7 = 0;
+    ok &= SetThreadContext(GetCurrentThread(), &context) != 0;
+    watched = 2;
+    RemoveVectoredExceptionHandler(handler);
+    return ok && hits == 2;
+}
+
 int main(int argc, char **argv) {
     atexit(at_exit);
     printf("c32: hello %d %.3f %lld %s\n", 42, 2.5, 1234567890123LL, argc > 1 ? argv[1] : "-");
@@ -80,5 +145,6 @@ int main(int argc, char **argv) {
     printf("c32: file %ld %s", length, text);
     printf("c32: gone %d\n", fopen("C32.TXT", "r") == NULL);
     printf("c32: threads %s\n", threads() ? "ok" : "BROKEN");
+    printf("c32: registers %s\n", registers() ? "ok" : "BROKEN");
     return 7;
 }

@@ -2,6 +2,7 @@
 //! the state behind them kept across task switches, signals and fork. Each instruction runs in a child of its own, so
 //! that a fault is a named failure and not the end of the test. Runs on Linux too.
 
+mod frames;
 mod probes;
 mod state;
 
@@ -58,5 +59,6 @@ pub fn syscall(number: u64, a: [u64; 4]) -> i64 {
 pub fn run() {
     let mut failed = probes::run();
     failed += state::run();
+    failed += frames::run();
     println!("isa: done, {failed} failed");
 }

@@ -18,7 +18,7 @@ unsafe extern "C" {
     fn raise(number: i32) -> i32;
 }
 
-fn report(name: &str, ok: bool) -> u32 {
+pub fn report(name: &str, ok: bool) -> u32 {
     println!("isa: {name} {ok}");
     u32::from(!ok)
 }
@@ -224,6 +224,10 @@ fn tiles() -> u32 {
     // SAFETY: the child only uses its own registers and leaves
     let child = unsafe { fork() };
     if child == 0 {
+        // neither tile data nor a configuration
+        if configured() {
+            unsafe { super::_exit(1) }
+        }
         configure();
         load_tile(9);
         let ok = tile_is(9);

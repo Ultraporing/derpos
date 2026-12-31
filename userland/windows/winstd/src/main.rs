@@ -6,6 +6,7 @@ mod badptr;
 mod chainforged;
 mod common;
 mod completion;
+mod context;
 mod crt;
 mod cxx;
 mod dllmain;

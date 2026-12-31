@@ -24,7 +24,10 @@ pub fn current_tid() -> u32 {
 
 /// Where the running thread wants a 0 written when it ends (0: nowhere).
 pub fn set_clear_tid(address: u64) {
-    with_user(|u| u.clear_tid = address);
+    with_user(|u| {
+        u.clear_tid = address;
+        super::debug::register(u.process, address, &u.debug);
+    });
 }
 
 pub fn clear_tid() -> u64 {
@@ -122,9 +125,9 @@ pub(super) fn heritage(process: usize, inherit: bool) -> ([u16; 4], Arc<AtomicU6
 }
 
 /// An area for the registers of the running thread, sized as its own.
-pub fn vector_state() -> VectorState {
+pub fn vector_state() -> Option<VectorState> {
     let full = with_user(|u| u.fpu.is_full()).unwrap_or(false);
-    VectorState::with_room(full).expect("out of memory")
+    VectorState::sized(full, permitted_state())
 }
 
 /// The XCR0 components the running program may use: all but the optional ones it did not ask for.

@@ -3,6 +3,7 @@
 //! it, and idle CPUs steal from the busiest queue (`switch`). The target is built without SSE, so a thread's state
 //! is just the register frame the interrupt stub pushes.
 
+mod debug;
 mod identity;
 mod mlfq;
 mod rq;
@@ -12,11 +13,12 @@ mod switch;
 mod thread;
 mod user;
 mod vector;
+pub use vector::VectorState;
 mod wait;
 
 pub use spawn::{
-    Handle, exit_user, reserve_tid, spawn, spawn_frame, spawn_thread, spawn_thread32, spawn_user, spawn_user16,
-    spawn_user32, spawn_win32,
+    Handle, exit_user, reserve_tid, spawn, spawn_thread, spawn_thread32, spawn_user, spawn_user16, spawn_user32,
+    spawn_win32, spawn_win64,
 };
 pub use stats::{Kind, ThreadInfo, cpu_ticks, steals, thread_list, threads};
 pub use switch::{charge, switch};
@@ -32,11 +34,12 @@ use crate::cpu;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+pub use debug::{Watches, reload_watches, set_watches, take_status as take_debug_status, watches};
 pub use identity::IdentityMap;
 use rq::{HINTS, IDLE, RQ, count, set_count};
 use spawn::{ALL, Ptr};
 use thread::{State, Thread, first_frame};
-pub use vector::{forget_x87_pointers, reset_control};
+pub use vector::{forget_x87_pointers, init_registers};
 
 const STACK_SIZE: usize = 512 * 1024;
 const GUARD: usize = 4096;

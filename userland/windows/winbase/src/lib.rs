@@ -11,6 +11,7 @@ mod dialog;
 mod msgbox;
 mod resources;
 mod user32;
+mod xstate;
 
 #[cfg(target_arch = "x86_64")]
 mod cmem;

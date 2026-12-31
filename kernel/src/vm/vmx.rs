@@ -29,6 +29,11 @@ const BY_NMI: u32 = 1 << 3;
 const PASSED: [u32; 10] =
     [0x174, 0x175, 0x176, 0xC000_0081, 0xC000_0082, 0xC000_0083, 0xC000_0084, 0xC000_0100, 0xC000_0101, 0xC000_0102];
 
+/// Whether guests under VT-x may use TPAUSE, UMONITOR and UMWAIT.
+pub fn user_wait() -> bool {
+    caps::user_wait()
+}
+
 pub fn available() -> Result<(), &'static str> {
     caps::controls().map(|_| ())
 }

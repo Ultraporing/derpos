@@ -35,10 +35,17 @@ pub fn g_cpu_isa(r: &mut R) {
         let mut extra = r.u();
         extra.extend(sv!["-cpu", model, "-smp", cpus]);
         let o = r.boot(extra, steps!["mount d0p1", "run musl.elf isa", "run WINSTD.EXE isa", "echo alive"]);
-        let linux = o[1].contains("isa: done, 0 failed") && o[1].contains("isa: rdpmc refused true");
-        let windows = ["features told true", "xstate features true", "optional features true"]
-            .iter()
-            .all(|line| o[2].contains(&format!("isa: {line}")));
+        let linux = o[1].contains("isa: done, 0 failed")
+            && o[1].contains("isa: rdpmc refused true")
+            && ["signal handler starts with initial registers", "signal frame holds the permitted state"]
+                .iter()
+                .all(|line| o[1].contains(&format!("isa: {line} true")));
+        let context = ["extended state in exceptions", "debug registers", "breakpoint behind mov ss"];
+        let context = context.iter().chain(&["segments and alignment flag"]);
+        let windows = context.clone().all(|line| o[2].contains(&format!("isa: {line} true")))
+            && ["features told true", "xstate features true", "optional features true"]
+                .iter()
+                .all(|line| o[2].contains(&format!("isa: {line}")));
         let state = if model == "max" {
             ["gs base per thread true", "gs base after fork true", "pkey_mprotect true", "pkru per thread true"]
                 .iter()
@@ -74,8 +81,11 @@ fn bochs_isa(r: &mut R) {
         Ok(mut bochs) => bochs.cmd("mount d0p1") + &bochs.cmd("run musl.elf isa"),
         Err(e) => e,
     };
+    // QEMU's emulator does not check alignment, Bochs does
+    let aligned = out.contains("alignment check true");
     // Bochs 3.1 raises #GP for MOVDIRI, which needs nothing of the system
-    let ok = out.contains(" avx512f ") && out.contains(" waitpkg ") && out.contains("gs base per thread true");
+    let ok =
+        aligned && out.contains(" avx512f ") && out.contains(" waitpkg ") && out.contains("gs base per thread true");
     let rest = out.lines().filter(|l| l.contains(" FAIL ")).all(|l| l.contains("movdiri"));
     r.check(name, ok && rest);
     if !(ok && rest) {

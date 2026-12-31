@@ -6,8 +6,10 @@ use super::fields::*;
 /// Bit 16 of the access rights: the register holds nothing.
 pub const UNUSABLE: u32 = 1 << 16;
 pub const CR0_NE: u64 = 1 << 5;
-/// CR4 bits that are the host's: VMXE (on for every guest), SMXE, PKE, CET, PKS. A guest that sets one gets #GP.
-pub const CR4_HIDDEN: u64 = 1 << 13 | 1 << 14 | 1 << 22 | 1 << 23 | 1 << 24;
+/// CR4 bits that are the host's: VMXE (on for every guest), SMXE, CET, PKS. A guest that sets one gets #GP. PKE is
+/// the guest's where the host has protection keys: PKRU is swapped with the other registers.
+pub const CR4_HIDDEN: u64 = 1 << 13 | 1 << 14 | 1 << 23 | 1 << 24;
+pub const CR4_PKE: u64 = 1 << 22;
 pub const CR4_VMXE: u64 = 1 << 13;
 
 #[derive(Clone, Copy, Default)]

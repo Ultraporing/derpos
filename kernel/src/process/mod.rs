@@ -23,6 +23,7 @@ mod family;
 mod fds;
 mod fileops;
 mod files;
+mod fsave;
 mod i386;
 mod i386_calls;
 mod i386_proc;

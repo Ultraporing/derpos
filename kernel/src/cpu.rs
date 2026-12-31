@@ -242,6 +242,10 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
             return pointer;
         }
     }
+    // a program's hardware breakpoint or single step (the stub deals with those of kernel mode)
+    if vector == 1 && from_user {
+        crate::task::take_debug_status();
+    }
     // the first use of state that the thread has no room for yet (XFD)
     if vector == 7 && from_user && crate::task::grant_dynamic_state() {
         return pointer;
@@ -483,7 +487,7 @@ fn harden() {
     unsafe {
         let (cr0, cr4): (u64, u64);
         asm!("mov {}, cr0", out(reg) cr0);
-        asm!("mov cr0, {}", in(reg) cr0 | 1 << 16 | 1 << 5);
+        asm!("mov cr0, {}", in(reg) cr0 | 1 << 18 | 1 << 16 | 1 << 5); // AM: programs may check alignment
         asm!("mov {}, cr4", out(reg) cr4);
         asm!("mov cr4, {}", in(reg) cr4 | cr4_bits);
     }

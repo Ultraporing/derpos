@@ -54,4 +54,5 @@ pub fn run() {
         let kept = workers.into_iter().all(|w| w.join().unwrap_or(false));
         println!("isa: fs base per thread {kept}");
     }
+    crate::context::run();
 }

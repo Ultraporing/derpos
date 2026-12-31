@@ -70,6 +70,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
             }
         }
     }
+    super::debug::load(cpu, n.user.as_deref().map(|u| &*u.debug));
     match &n.user {
         Some(user) => {
             features::set_xfd(cpu, user.fpu.xfd());

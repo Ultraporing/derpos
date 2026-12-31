@@ -58,6 +58,9 @@ const IN_PROGRAM: &[&str] = &[
 /// Structured exception handling, of KERNEL32 and NTDLL, which runs in the program too.
 pub(super) const EXCEPTIONS: &[&str] = &[
     "RaiseException",
+    "GetXStateFeaturesMask",
+    "SetXStateFeaturesMask",
+    "LocateXStateFeature",
     "RtlRaiseException",
     "RtlUnwind",
     "SetUnhandledExceptionFilter",

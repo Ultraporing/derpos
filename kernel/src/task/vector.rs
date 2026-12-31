@@ -30,8 +30,13 @@ unsafe impl Send for VectorState {}
 impl VectorState {
     /// The state a thread starts with; None without memory.
     pub fn with_room(full: bool) -> Option<VectorState> {
+        VectorState::sized(full, 0)
+    }
+
+    /// A state whose area also has room for the components of `room`, for the image of a signal frame.
+    pub fn sized(full: bool, room: u64) -> Option<VectorState> {
         let full = full || features::dynamic_mask() == 0;
-        let mask = cpu::xsave_mask() & if full { !0 } else { !features::dynamic_mask() };
+        let mask = cpu::xsave_mask() & if full { !0 } else { !features::dynamic_mask() | room };
         let size = if mask == 0 { 512 } else { features::size_of_mask(mask) };
         // room for the trailing magic of a signal frame
         let layout = Layout::from_size_align(size + 8, 64).ok()?;
@@ -113,23 +118,39 @@ impl VectorState {
         u64::from_le_bytes(self.bytes()[at..at + 8].try_into().unwrap())
     }
 
-    /// The image for a signal frame, as Linux lays it out: up to the last component in use, with its size noted in the
-    /// bytes left to software. A frame grows by the tiles only while a thread uses them.
-    pub fn signal_image(&mut self) -> &[u8] {
+    /// The image for a signal frame, as Linux lays it out: every component the process may use (`permitted`), with
+    /// their size and mask noted in the bytes left to software. `before` is what an i386 frame has in front of it,
+    /// which counts to the extended size.
+    pub fn signal_image(&mut self, permitted: u64, before: usize) -> &[u8] {
         if cpu::xsave_mask() == 0 {
             return &self.bytes()[..512];
         }
-        let used = self.word(HEADER) & cpu::xsave_mask();
-        let size = features::size_of_mask(used).min(self.capacity());
-        let mask = cpu::xsave_mask();
+        let mask = permitted & cpu::xsave_mask();
+        let size = features::size_of_mask(mask).min(self.capacity());
         let bytes = self.bytes_mut();
         bytes[SOFTWARE..512].fill(0);
         bytes[SOFTWARE..SOFTWARE + 4].copy_from_slice(&MAGIC1.to_le_bytes());
-        bytes[SOFTWARE + 4..SOFTWARE + 8].copy_from_slice(&(size as u32 + 4).to_le_bytes());
+        bytes[SOFTWARE + 4..SOFTWARE + 8].copy_from_slice(&((size + 4 + before) as u32).to_le_bytes());
         bytes[SOFTWARE + 8..SOFTWARE + 16].copy_from_slice(&mask.to_le_bytes());
         bytes[SOFTWARE + 16..SOFTWARE + 20].copy_from_slice(&(size as u32).to_le_bytes());
         bytes[size..size + 4].copy_from_slice(&MAGIC2.to_le_bytes());
         &bytes[..size + 4]
+    }
+
+    /// The FXSAVE part of the image; the x87 registers in it are taken by the next restore.
+    pub fn legacy_mut(&mut self) -> &mut [u8] {
+        if cpu::xsave_mask() != 0 {
+            self.bytes_mut()[HEADER] |= 1;
+        }
+        &mut self.bytes_mut()[..512]
+    }
+
+    /// Drops the states of `components` from the image: the next restore makes them initial.
+    pub fn forget(&mut self, components: u64) {
+        if cpu::xsave_mask() != 0 {
+            let present = self.word(HEADER) & !components;
+            self.bytes_mut()[HEADER..HEADER + 8].copy_from_slice(&present.to_le_bytes());
+        }
     }
 
     /// Takes the image of a signal frame, which the program may have changed: `read(offset, into)` copies from it
@@ -207,18 +228,32 @@ pub unsafe fn forget_x87_pointers(scratch: *const u8) {
     unsafe { core::arch::asm!("fnclex", "emms", "fild dword ptr [{}]", in(reg) scratch, options(nostack, readonly)) }
 }
 
-/// The state as at the start of a program, for a signal handler: the flags of the fault it handles must not raise it
-/// again, its protection keys are the initial ones and no tiles are in use.
-pub fn reset_control() {
-    let mxcsr: u32 = 0x1F80;
-    // SAFETY: only the thread's own floating point control changes
-    unsafe { core::arch::asm!("fninit", "ldmxcsr [{}]", in(reg) &mxcsr) }
+/// Every vector, x87 and tile register as at the start of a program, as Linux gives them to a signal handler (the
+/// frame holds what the interrupted code had). The protection keys become the initial ones.
+pub fn init_registers() {
+    #[repr(C, align(64))]
+    struct Initial([u8; 576]);
+    // x87 control word and MXCSR with all exceptions masked; the header (XSTATE_BV 0) asks for the initial state
+    static INITIAL: Initial = {
+        let mut bytes = [0u8; 576];
+        (bytes[0], bytes[1]) = (0x7F, 0x03);
+        (bytes[MXCSR], bytes[MXCSR + 1]) = (0x80, 0x1F);
+        Initial(bytes)
+    };
+    let image = INITIAL.0.as_ptr();
+    let mask = cpu::xsave_mask() & !features::PKRU;
+    // SAFETY: an aligned image of the thread's own registers; XRSTOR with a clear XSTATE_BV reads MXCSR alone and
+    // does not fault for a component that XFD guards
+    unsafe {
+        if mask != 0 {
+            core::arch::asm!("xrstor64 [{}]", in(reg) image, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
+        } else {
+            forget_x87_pointers(image);
+            core::arch::asm!("fxrstor64 [{}]", in(reg) image);
+        }
+    }
     if features::protection_keys() {
         features::wrpkru(features::INITIAL_PKRU);
-    }
-    if cpu::xsave_mask() & features::TILE_CONFIG != 0 {
-        // SAFETY: TILERELEASE with the tile components in XCR0: the thread's own registers become initial
-        unsafe { core::arch::asm!(".byte 0xC4, 0xE2, 0x78, 0x49, 0xC0") }
     }
 }
 

@@ -3,6 +3,7 @@
 //! flags and FS and GS (through `tls::load`, which drops every selector but the program's own). CS, SS, DS and ES are
 //! the kernel's choice, and of the FPU image only what `fxrstor` accepts.
 
+use super::fsave;
 use super::sigfault::restartable32;
 use super::signals::{After, HANDLER_CLEARS, Info, USER_FLAGS, killed_for};
 use super::*;
@@ -49,11 +50,14 @@ impl Process {
         let wants_info = action.flags & SA_SIGINFO != 0;
         let size = if wants_info { RT_FRAME } else { FRAME };
         let top = self.handler_stack(frame.rsp, action.flags);
-        let mut vectors = task::vector_state();
+        let Some(mut vectors) = task::vector_state() else { return false };
         vectors.save();
-        let image = vectors.signal_image();
-        let area = image.len() as u64;
-        let Some(fpu) = top.checked_sub(area).map(|a| a & !63) else { return false };
+        let image = vectors.signal_image(task::permitted_state(), fsave::SIZE);
+        // as Linux: the FSAVE form of the x87 registers, then the FXSAVE or XSAVE image on a 64 byte boundary
+        let legacy = fsave::from_fxsave(image);
+        let area = (fsave::SIZE + image.len()) as u64;
+        let below = top.checked_sub(image.len() as u64).map(|a| a & !63);
+        let Some(fpu) = below.and_then(|a| a.checked_sub(fsave::SIZE as u64)) else { return false };
         // as Linux: the stack is 16 byte aligned where the handler's first argument lies
         let Some(start) = fpu.checked_sub(size as u64).and_then(|a| ((a + 4) & !15).checked_sub(4)) else {
             return false;
@@ -99,10 +103,13 @@ impl Process {
         for (i, word) in context.iter().enumerate() {
             put32(&mut bytes, context_at + i * 4, *word);
         }
-        if self.put(BASE + fpu, image) != 0 || self.put(BASE + start, &bytes[..size]) != 0 {
+        if self.put(BASE + fpu, &legacy) != 0
+            || self.put(BASE + fpu + fsave::SIZE as u64, image) != 0
+            || self.put(BASE + start, &bytes[..size]) != 0
+        {
             return false;
         }
-        crate::task::reset_control();
+        crate::task::init_registers();
         frame.rip = action.handler;
         frame.rsp = start;
         frame.rflags &= !HANDLER_CLEARS;
@@ -126,7 +133,7 @@ impl Process {
             self.take::<4>(behind).map(|high| (u32::from_le_bytes(high) as u64) << 32 | context[20] as u64)
         };
         let Some(mask) = mask else { return false };
-        if context[19] != 0 && !self.load_vectors(BASE + context[19] as u64) {
+        if context[19] != 0 && !self.load_vectors32(BASE + context[19] as u64) {
             return false;
         }
         for (word, register) in REGISTERS {

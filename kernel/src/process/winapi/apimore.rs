@@ -122,4 +122,7 @@ pub(super) const MORE_API: &[&str] = &[
     "GetEnabledXStateFeatures",
     "GetThreadEnabledXStateFeatures",
     "EnableProcessOptionalXStateFeatures",
+    "GetThreadContext",
+    "SetThreadContext",
+    "DerpSetDebugRegisters",
 ];
