@@ -8,7 +8,7 @@ use crate::files::Files;
 use crate::gui::draw::{BLACK, Canvas, Rect, WHITE, button_row, button_width};
 use crate::gui::theme;
 use crate::gui::trace;
-use crate::i18n::{T, tr};
+use crate::i18n::{Phrase, T, tr};
 use crate::settings::volumes::MAX_NAME;
 use alloc::format;
 use alloc::string::String;
@@ -100,8 +100,8 @@ impl Browser {
         let saved =
             files.mounted_name().is_none() || !files.is_boot_mounted() && crate::settings::boot_partition().is_some();
         self.status = match saved.then(crate::settings::save_boot_volume) {
-            Some(Ok(_)) => String::from("alias saved"),
-            _ => String::from("alias set; Settings > Save keeps it after a restart"),
+            Some(Ok(_)) => Phrase::new(T::AliasSaved),
+            _ => Phrase::new(T::AliasNotSaved),
         };
         self.places.forget();
         let status = core::mem::take(&mut self.status);
@@ -114,25 +114,27 @@ impl Browser {
         let Some(place) = self.places.list.iter().find(|p| p.name == id) else { return };
         let aliases = crate::files::names::aliases();
         let i = &place.ident;
-        let text = format!(
-            "Name: {}  Alias: {}  Label: {}  Id: {}  GUID: {}  File system: {}  Size: {} MiB  Partition type: {}{}",
-            place.title,
-            i.alias(&aliases).unwrap_or("none"),
-            i.label.as_deref().unwrap_or("none"),
-            i.id,
-            i.guid.as_deref().unwrap_or("none (not GPT)"),
-            place.fs,
-            place.mib,
-            place.kind,
-            if i.boot {
-                "  The system was started from this volume."
-            } else if i.system {
-                "  The system volume: settings, accounts and drivers are kept here."
-            } else {
-                ""
-            }
-        );
-        self.say(&format!("Properties of {}", place.title), text);
+        let or_none = |name: Option<&str>| name.map_or_else(|| Phrase::new(T::NoneText), Phrase::plain);
+        let note = if i.boot {
+            Phrase::new(T::BootVolume)
+        } else if i.system {
+            Phrase::new(T::SystemVolume)
+        } else {
+            Phrase::default()
+        };
+        let parts = [
+            Phrase::plain(place.title.clone()),
+            or_none(i.alias(&aliases)),
+            or_none(i.label.as_deref()),
+            Phrase::plain(i.id.clone()),
+            i.guid.as_deref().map_or_else(|| Phrase::new(T::NotGpt), Phrase::plain),
+            Phrase::plain(place.fs),
+            Phrase::plain(format!("{}", place.mib)),
+            Phrase::plain(format!("{}", place.kind)),
+            note,
+        ];
+        let title = Phrase::with(T::PropertiesOf, &[&place.title]);
+        self.say(title, Phrase::of(T::VolumeText, &parts));
     }
 
     pub(super) fn draw_alias(&self, canvas: &mut Canvas, area: Rect) {
@@ -142,8 +144,8 @@ impl Browser {
         canvas.fill(f, theme::palette().window);
         canvas.frame(f, 0x202020);
         canvas.fill(Rect::new(f.x + 2, f.y + 2, f.w - 4, 20), theme::palette().title_active);
-        canvas.label(f.x + 8, f.y + 4, &format!("Alias for {} ({})", d.title, d.volume), COLUMNS, WHITE);
-        canvas.label(f.x + 12, f.y + 28, "Alias (empty: none):", COLUMNS, BLACK);
+        canvas.label(f.x + 8, f.y + 4, &Phrase::with(T::AliasFor, &[&d.title, &d.volume]).shown, COLUMNS, WHITE);
+        canvas.label(f.x + 12, f.y + 28, tr(T::AliasField), COLUMNS, BLACK);
         let field = Rect::new(f.x + 12, f.y + 46, f.w - 24, 20);
         canvas.fill(field, WHITE);
         canvas.frame(field, 0x2060C0);

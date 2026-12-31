@@ -32,7 +32,7 @@ const DRAGS: [(&str, &str, &str); 9] = [
 pub(super) fn check(r: &mut R) {
     let mut steps: Vec<String> = vec!["type:gui trace".into(), "wait:3".into()];
     for (n, (place, picture)) in HOVER.iter().enumerate() {
-        // the arrow in the middle of the window first, so that every double arrow is reported anew
+        // the text cursor in the middle of the terminal first, so that every double arrow is reported anew
         steps.extend(["move:300,250".into(), (*place).into(), format!("new:gui: pointer {picture}")]);
         if n < 4 {
             steps.push(format!("shot:pointer-{picture}"));

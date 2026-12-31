@@ -7,6 +7,9 @@
 
 mod de;
 mod en;
+mod phrase;
+
+pub use phrase::Phrase;
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
@@ -83,7 +86,6 @@ macro_rules! texts {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum T { $($name),* }
         pub const COUNT: usize = [$(T::$name),*].len();
-        #[allow(dead_code)]
         pub const ALL: [T; COUNT] = [$(T::$name),*];
     };
 }
@@ -140,6 +142,97 @@ texts!(
     Unsaved,
     Set,
     Unlock,
+    Open,
+    Run,
+    RunAs,
+    Edit,
+    Properties,
+    PropertiesOf,
+    ReadOnlyItem,
+    NewFile,
+    NewFolder,
+    RemountWritable,
+    LockName,
+    Lock,
+    UnlockItem,
+    Mount,
+    SetAlias,
+    UseUser,
+    NoUsers,
+    YesDelete,
+    YesRemount,
+    YesBootFile,
+    BootWarning,
+    TypeFolder,
+    TypeLink,
+    TypeExe,
+    TypeElf,
+    TypeText,
+    TypeImage,
+    TypeAudio,
+    TypeArchive,
+    TypeFile,
+    Deleted,
+    Created,
+    Pasted,
+    Copied,
+    ErrorOf,
+    SelectFirst,
+    NothingCopied,
+    PressAgain,
+    Moved,
+    Renamed,
+    BadName,
+    NameTaken,
+    Running,
+    LinkNotFollowed,
+    TooLarge,
+    EntryGone,
+    BootChanged,
+    NewName,
+    ReadOnlyTitle,
+    ReadOnlyText,
+    EjectFailed,
+    WriteBackFailed,
+    CannotOpen,
+    CannotMount,
+    CannotRemount,
+    CannotRun,
+    CannotLock,
+    LoginRequired,
+    LoginToMount,
+    LoginToUnlock,
+    ShellScript,
+    PowerShellScript,
+    ScriptUnsupported,
+    PropertiesText,
+    Entries,
+    Unknown,
+    Bytes,
+    ALink,
+    ReadWrite,
+    ReadOnly,
+    VolumeText,
+    NoneText,
+    NotGpt,
+    BootVolume,
+    SystemVolume,
+    AliasSaved,
+    AliasNotSaved,
+    AliasFor,
+    AliasField,
+    UnlockTitle,
+    Passphrase,
+    NoVolumes,
+    Drives,
+    Locked,
+    Unlocked,
+    Unmounted,
+    Via,
+    RunControlName,
+    RunError,
+    RunQuote,
+    RunBusy,
 );
 
 /// Checks the tables: every text and name is there and none is empty; a few known translations.
@@ -161,4 +254,5 @@ pub fn selftest() -> bool {
         && weekday_in(Lang::En, 6, true) == "Sat"
         && tr_in(Lang::De, T::Settings) == "Einstellungen"
         && tr_in(Lang::En, T::Settings) == "Settings"
+        && phrase::selftest()
 }

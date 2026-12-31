@@ -77,6 +77,24 @@ pub fn g_gui_marks(r: &mut R) {
             "click",
             "expect:gui: explorer renaming",
             "key:ret",
+            // the German menu is wider: its Properties entry reaches where the English one has ended
+            "move:850,228",
+            "rclick",
+            "expect:gui: context menu file note.txt: Open, Edit, Rename, Delete, Properties",
+            "wait:1",
+            "shot:context-menu-de",
+            "move:973,320",
+            "click",
+            "expect:gui: message Properties: note.txt  Type: Text",
+            "wait:1",
+            "shot:properties-de",
+            "key:ret",
+            "move:300,250", // over the terminal's text
+            "new:gui: pointer text",
+            "wait:1",
+            "shot:pointer-text-rat",
+            "move:600,600",
+            "new:gui: pointer arrow",
             "move:664,270", // the left edge: it stops where the German buttons still fit
             "down",
             "move:1100,270",
@@ -98,7 +116,7 @@ pub fn g_gui_marks(r: &mut R) {
     );
     r.check("desktop explorer: every mounted volume is marked and keeps its write access (#69)", ok);
     r.check(
-        "desktop explorer: the rat theme colours the widgets and the German buttons fit (#69)",
+        "desktop explorer: the rat theme colours the widgets, the German buttons and menu fit (#69)",
         ok && out.contains("gui: explorer renaming"),
     );
 }

@@ -4,6 +4,7 @@
 use super::draw::Rect;
 use super::explorer;
 use super::viewer::Viewer;
+use super::widgets::BAR_WIDTH;
 use super::window::Window;
 use super::{App, Desktop, TASKBAR, TITLE, native_menu, trace};
 
@@ -50,6 +51,8 @@ pub(super) enum Pointer {
     Falling,
     /// Bottom left and top right.
     Rising,
+    /// Over text: the terminal and the editor.
+    Text,
 }
 
 impl Pointer {
@@ -60,6 +63,7 @@ impl Pointer {
             Pointer::Vertical => "size-ns",
             Pointer::Falling => "size-nwse",
             Pointer::Rising => "size-nesw",
+            Pointer::Text => "text",
         }
     }
 }
@@ -194,7 +198,7 @@ impl Desktop<'_> {
         }
     }
 
-    /// A double arrow while an edge is dragged or under the pointer, else the arrow.
+    /// A double arrow while an edge is dragged or under the pointer, a text cursor over text, else the arrow.
     fn pointer_picture(&self) -> Pointer {
         if let Some(sizing) = &self.sizing {
             return sizing.edges.pointer();
@@ -208,7 +212,17 @@ impl Desktop<'_> {
             return Pointer::Arrow;
         }
         let window = self.window_at(self.x, self.y).map(|i| &self.windows[i]);
-        window.and_then(|w| self.sizing_at(w)).map_or(Pointer::Arrow, |s| s.edges.pointer())
+        let Some(window) = window else { return Pointer::Arrow };
+        if let Some(sizing) = self.sizing_at(window) {
+            return sizing.edges.pointer();
+        }
+        let content = window.content();
+        let text = match window.app {
+            App::Terminal(_) => Some(Rect::new(content.x, content.y, content.w - BAR_WIDTH, content.h)),
+            App::Viewer => Some(Viewer::text_area(content)),
+            _ => None,
+        };
+        if text.is_some_and(|area| area.contains(self.x, self.y)) { Pointer::Text } else { Pointer::Arrow }
     }
 
     pub(super) fn draw_pointer(&mut self) {

@@ -6,7 +6,7 @@ use crate::files::Files;
 use crate::fs::Kind;
 use crate::gui::draw::Rect;
 use crate::gui::viewer::{VIEW_LIMIT, Viewer};
-use crate::i18n::{T, tr};
+use crate::i18n::{Phrase, T};
 use alloc::format;
 use alloc::string::{String, ToString};
 
@@ -30,7 +30,7 @@ impl Browser {
                     super::trace::line(&format!("gui: explorer renaming {}", entry.1));
                     self.renaming = Some(entry);
                 }
-                None => self.status = String::from("select something first"),
+                None => self.status = Phrase::new(T::SelectFirst),
             }
             return None;
         }
@@ -41,7 +41,7 @@ impl Browser {
                 .selected
                 .and_then(|n| self.entries.get(n))
                 .map(|e| format!("{}/{}", self.path.trim_end_matches('/'), e.name));
-            let outcome: Result<String, &str> = if new.contains(x, y) {
+            let outcome: Result<Phrase, Phrase> = if new.contains(x, y) {
                 let mut name = String::from("NewDir");
                 let mut n = 1;
                 while files.exists(&format!("{}/{name}", self.path.trim_end_matches('/'))) {
@@ -50,31 +50,32 @@ impl Browser {
                 }
                 files
                     .make_dir(&format!("{}/{name}", self.path.trim_end_matches('/')))
-                    .map(|()| format!("created {name}"))
+                    .map(|()| Phrase::with(T::Created, &[&name]))
+                    .map_err(Phrase::plain)
             } else if delete.contains(x, y) {
                 match selected.clone() {
-                    None => Err("select something first"),
+                    None => Err(Phrase::new(T::SelectFirst)),
                     Some(_) if !was_armed => {
                         self.armed = true;
-                        Ok(format!("press {} again to remove it", tr(T::Delete)))
+                        Ok(Phrase::of(T::PressAgain, &[Phrase::new(T::Delete)]))
                     }
                     Some(path) if files.is_guarded(&path, true) => {
                         self.ask_boot(Pending::Remove(path));
                         return None;
                     }
-                    Some(path) => files.remove_all(&path).map(|()| String::from("deleted")),
+                    Some(path) => files.remove_all(&path).map(|()| Phrase::new(T::Deleted)).map_err(Phrase::plain),
                 }
             } else if copy.contains(x, y) {
                 match selected.clone() {
-                    None => Err("select something first"),
-                    Some(path) => files.spot_of(&path).map(|spot| {
+                    None => Err(Phrase::new(T::SelectFirst)),
+                    Some(path) => files.spot_of(&path).map_err(Phrase::plain).map(|spot| {
                         self.clipboard = Some(spot);
-                        format!("copied {path}")
+                        Phrase::with(T::Copied, &[&path])
                     }),
                 }
             } else {
                 match self.clipboard.clone() {
-                    None => Err("nothing copied yet"),
+                    None => Err(Phrase::new(T::NothingCopied)),
                     Some(from) => {
                         let name = if from.name().is_empty() { "copy" } else { from.name() };
                         let dir = self.path.trim_end_matches('/');
@@ -88,7 +89,7 @@ impl Browser {
                             self.ask_boot(Pending::Copy(from, target));
                             return None;
                         }
-                        files.copy_spot(&from, &target).map(|()| String::from("pasted"))
+                        files.copy_spot(&from, &target).map(|()| Phrase::new(T::Pasted)).map_err(Phrase::plain)
                     }
                 }
             };
@@ -99,7 +100,7 @@ impl Browser {
             self.clipboard = clipboard;
             self.status = match outcome {
                 Ok(message) => message,
-                Err(e) => format!("error: {e}"),
+                Err(e) => Phrase::of(T::ErrorOf, &[e]),
             };
             if armed {
                 self.selected = selected_index(&self.entries, &self.path, selected.as_deref());
@@ -171,8 +172,8 @@ impl Browser {
             self.refresh(files);
             self.selected = None;
             self.status = match result {
-                Ok(()) => format!("moved {name} to {target}"),
-                Err(e) => format!("error: {e}"),
+                Ok(()) => Phrase::with(T::Moved, &[&name, &target]),
+                Err(e) => Phrase::with(T::ErrorOf, &[e]),
             };
             return None;
         }
@@ -191,19 +192,19 @@ impl Browser {
                 self.scroll = 0;
                 self.refresh(files);
             }
-            Kind::Symlink(_) => self.status = String::from("symbolic links are not followed"),
+            Kind::Symlink(_) => self.status = Phrase::new(T::LinkNotFollowed),
             // programs and DerpScript run, as Run in the right-click menu does
-            Kind::File if super::context::script_kind(&entry.name) == Some("") => {
-                self.status = format!("running {}", entry.name);
+            Kind::File if super::context::starts(&entry.name) => {
+                self.status = Phrase::with(T::Running, &[&entry.name]);
                 self.launch = Some(path);
             }
-            Kind::File if entry.size > VIEW_LIMIT => self.status = String::from("file too large to view"),
+            Kind::File if entry.size > VIEW_LIMIT => self.status = Phrase::new(T::TooLarge),
             Kind::File => match files.read(&path) {
                 Ok(data) => {
                     self.status.clear();
                     return Some(Viewer::new(entry.name.clone(), path.clone(), &data));
                 }
-                Err(e) => self.status = format!("error: {e}"),
+                Err(e) => self.status = Phrase::with(T::ErrorOf, &[e]),
             },
         }
         None

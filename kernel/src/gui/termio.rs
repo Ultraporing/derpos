@@ -5,6 +5,7 @@
 
 use super::terminal::Terminal;
 use super::*;
+use crate::i18n::{Phrase, T};
 
 /// One terminal window's text, its screen and a program the file explorer started in it.
 pub(super) struct Term {
@@ -131,12 +132,12 @@ impl Desktop<'_> {
         let Some(path) = self.browser.launch.take() else { return };
         let run_as = self.browser.launch_as.take();
         if path.chars().any(char::is_control) {
-            self.browser.status = alloc::string::String::from("cannot run: the name holds a control character");
+            self.browser.status = Phrase::new(T::RunControlName);
             trace::line("gui: launch refused: control character in the name");
             return;
         }
         if let Err(e) = crate::session::require(crate::session::Right::Run) {
-            self.browser.status = alloc::format!("cannot run: {e}");
+            self.browser.status = Phrase::with(T::RunError, &[&alloc::format!("{e}")]);
             return;
         }
         trace::line(&alloc::format!("gui: launch {path}"));
@@ -153,7 +154,7 @@ impl Desktop<'_> {
             // it is run as the line `run "path"`: a quote or `$` in a name from a foreign disk could end the quoted
             // word or be replaced by a variable
             if path.contains(['"', '$']) || self.running {
-                self.browser.status = alloc::string::String::from("cannot run: a command runs, or a quote or $");
+                self.browser.status = Phrase::new(T::RunQuote);
                 return;
             }
             self.out = n;
@@ -162,7 +163,7 @@ impl Desktop<'_> {
             return;
         }
         if self.terms[n].job.is_some() {
-            self.browser.status = alloc::string::String::from("cannot run: the terminal runs a program already");
+            self.browser.status = Phrase::new(T::RunBusy);
             return;
         }
         // the desktop's console asks for the files: the desktop serves them (`serve_background`)
