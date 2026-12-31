@@ -33,7 +33,7 @@ pub(super) const fn function(
 fn functions() -> impl Iterator<Item = &'static Function> {
     [kernel::API, memory::API, user::API, messages::API, gdi::API, format::API, resources::API, menus::API]
         .into_iter()
-        .chain([controls::API, dialog::API])
+        .chain([controls::API, dialog::API, accel::API, dos::API, window::API])
         .flatten()
 }
 

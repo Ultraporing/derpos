@@ -5,6 +5,10 @@ use super::Program;
 pub const MENU: u16 = 4;
 pub const DIALOG: u16 = 5;
 pub const STRING: u16 = 6;
+pub const ACCELERATORS: u16 = 9;
+pub const RCDATA: u16 = 10;
+/// Stands for the type named `ZDATA`.
+pub const NAMED: u16 = 0;
 /// Sector size of the resource table: 16 bytes.
 const SHIFT: u16 = 4;
 /// Bytes of one type with one resource.
@@ -23,12 +27,16 @@ impl Program {
             return start;
         }
         out.extend_from_slice(&SHIFT.to_le_bytes());
+        // the name of the one named type follows the table
+        let name = 2 + self.resources.len() * RECORD + 2;
         for (kind, id, _) in &self.resources {
-            for value in [0x8000 | kind, 1, 0, 0, 0, 0, 0x30, 0x8000 | id, 0, 0] {
+            let kind = if *kind == NAMED { name as u16 } else { 0x8000 | kind };
+            for value in [kind, 1, 0, 0, 0, 0, 0x30, 0x8000 | id, 0, 0] {
                 out.extend_from_slice(&value.to_le_bytes());
             }
         }
         out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(b"\x05ZDATA");
         start
     }
 
