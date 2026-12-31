@@ -153,7 +153,8 @@ fn whole_cpu(wide: bool) {
     let mut counted = attr(1, 3, 0, 0);
     counted.0[5] = 0;
     let switches: Vec<i64> = (0..64).map(|cpu| open(&counted, -1, cpu)).filter(|&e| e >= 0).collect();
-    spin(60);
+    // 20 samples also where the emulator delivers timer interrupts only every few milliseconds
+    spin(200);
     std::thread::sleep(Duration::from_millis(10));
     let clocks = events.iter().all(|&e| count(e) > 50_000_000);
     say("a CPU's clock and switches count", clocks && switches.iter().map(|&e| count(e)).sum::<u64>() >= 1);
