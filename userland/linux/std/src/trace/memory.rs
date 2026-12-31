@@ -76,6 +76,69 @@ fn of_a_child() {
     raw(3, writing, 0, 0, 0);
 }
 
+/// Pages the program may not write or not touch: `process_vm_readv` and `writev` keep to that, `/proc/pid/mem`
+/// does not.
+fn rights_of_pages() {
+    // SAFETY: two anonymous pages of this program's own, which it then writes to and takes rights from
+    let pages = unsafe { syscall(9, 0u64, 8192u64, 3u64, 0x22u64, -1i64, 0u64) } as u64;
+    // SAFETY: the pages are mapped and writable
+    unsafe { (pages as *mut u64).write_volatile(5) };
+    // SAFETY: as above
+    unsafe { ((pages + 4096) as *mut u64).write_volatile(6) };
+    raw(10, pages, 4096, 1, 0); // PROT_READ
+    raw(10, pages + 4096, 4096, 0, 0); // PROT_NONE
+    let child = spawn(|| {
+        sleep_ms(300);
+        0
+    });
+    let mut word = 9u64;
+    let read_only = vm(311, child, &mut word, pages) == -14 && vm(310, child, &mut word, pages) == 8 && word == 5;
+    say("process_vm_writev keeps to read-only", read_only);
+    word = 9;
+    let none = vm(310, child, &mut word, pages + 4096) == -14 && vm(311, child, &mut word, pages + 4096) == -14;
+    say("process_vm keeps to no access", none && word == 9);
+    // as its tracer: some Linux kernels force `mem` only for that one
+    ptrace(ATTACH, child, 0, 0);
+    wait(child);
+    let file = open(&format!("/proc/{child}/mem"), 2);
+    let at = &mut word as *mut u64 as u64;
+    let forced = raw(17, file as u64, at, 8, pages + 4096) == 8 && word == 6;
+    let written = raw(18, file as u64, at, 8, pages) == 8 && raw(17, file as u64, at, 8, pages) == 8;
+    say("/proc/pid/mem does not", forced && written && word == 6);
+    raw(3, file as u64, 0, 0, 0);
+    raw(62, child as u64, SIGKILL as u64, 0, 0);
+    code_of(child);
+}
+
+/// A descriptor of `/proc/<pid>/mem` does not follow the program into the one `execve` starts.
+fn across_execve() {
+    let (reading, writing) = pipe();
+    let child = spawn(|| {
+        let mut byte = 0u8;
+        raw(0, reading, &mut byte as *mut u8 as u64, 1, 0);
+        let program = std::env::args().next().unwrap_or_default();
+        let program = std::ffi::CString::new(program).unwrap_or_default();
+        let arguments = [program.as_ptr(), c"sleep".as_ptr(), c"1".as_ptr(), std::ptr::null()];
+        // SAFETY: strings and a list ended by null, of our own; 59 is execve
+        unsafe { syscall(59, program.as_ptr(), arguments.as_ptr(), [0usize].as_ptr()) };
+        99
+    });
+    let address = &VALUE as *const AtomicU64 as u64;
+    let file = open(&format!("/proc/{child}/mem"), 2);
+    let mut word = 0u64;
+    let at = &mut word as *mut u64 as u64;
+    let before = raw(17, file as u64, at, 8, address) == 8;
+    put(writing, b'.');
+    sleep_ms(300);
+    let after = raw(17, file as u64, at, 8, address) == 0 && raw(18, file as u64, at, 8, address) == 0;
+    say("/proc/pid/mem does not follow execve", before && after);
+    raw(62, child as u64, SIGKILL as u64, 0, 0);
+    code_of(child);
+    raw(3, file as u64, 0, 0, 0);
+    raw(3, reading, 0, 0, 0);
+    raw(3, writing, 0, 0, 0);
+}
+
 fn of_a_stranger() {
     let target = spawn(|| {
         raw(157, PR_SET_DUMPABLE as u64, 0, 0, 0);
@@ -206,6 +269,8 @@ fn what_a_debugger_reads() {
 pub fn run() {
     what_a_debugger_reads();
     of_a_child();
+    rights_of_pages();
+    across_execve();
     of_a_stranger();
     stop_and_go();
     traced_stop_and_go(true);

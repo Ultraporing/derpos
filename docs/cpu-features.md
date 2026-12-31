@@ -78,7 +78,8 @@ Who may be traced follows Linux with Yama's `ptrace_scope` 1: a descendant, a pr
 kernel memory and addresses; registers a tracer sets are filtered like those of a signal frame.
 
 Without `ptrace` requests: `/proc/<pid>/mem` and `process_vm_readv`/`writev` with the permission of attaching (or as
-the tracer), `/proc/<pid>/maps`, `auxv`, `status` (with `TracerPid`), `task/<tid>/` and `exe`. Job control: the stop
+the tracer; `process_vm_*` keep to the rights of
+the pages, `mem` and `ptrace` do not), `/proc/<pid>/maps`, `auxv`, `status` (with `TracerPid`), `task/<tid>/` and `exe`. Job control: the stop
 signals stop a program until `SIGCONT`, `wait4`/`waitid` tell of both (`WUNTRACED`, `WCONTINUED`), tracees have group
 stops and `PTRACE_LISTEN`. A call that a stop or a tracer interrupted goes on where no handler ran.
 

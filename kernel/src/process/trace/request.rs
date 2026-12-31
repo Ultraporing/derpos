@@ -231,7 +231,7 @@ impl Process {
             POKETEXT | POKEDATA => {
                 let width = if narrow { 4 } else { 8 };
                 let mut word = data.to_le_bytes();
-                self.with_tracee(&record, |tracee| Self::trace_copy(tracee, addr, &mut word[..width], true))
+                self.with_tracee(&record, |tracee| Self::trace_copy(tracee, addr, &mut word[..width], true, true))
                     .map_or_else(|e| e, |done| if done { 0 } else { EIO })
             }
             _ => self.trace_registers(&record, stop, request, addr, data, narrow),
@@ -259,7 +259,7 @@ impl Process {
     fn trace_peek(&mut self, record: &Tracee, addr: u64, data: u64, narrow: bool) -> i64 {
         let width = if narrow { 4 } else { 8 };
         let mut word = [0u8; 8];
-        match self.with_tracee(record, |tracee| Self::trace_copy(tracee, addr, &mut word[..width], false)) {
+        match self.with_tracee(record, |tracee| Self::trace_copy(tracee, addr, &mut word[..width], false, true)) {
             Ok(true) => self.put(data, &word[..width]),
             Ok(false) => EIO,
             Err(error) => error,

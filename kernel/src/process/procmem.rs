@@ -51,14 +51,19 @@ impl Process {
 
     /// Runs `act` on the program of `own` under its lock, which keeps its map as it is. The caller holds this
     /// program's lock, which is given up meanwhile: what the caller knew of its own memory is to be checked again.
-    fn with_program<R>(&mut self, own: &Arc<Own>, act: impl FnOnce(&mut Process) -> R) -> Result<R, i64> {
+    /// `image` is `own.images` from before the caller looked whether it may: `execve`, which also changes what may,
+    /// runs under the lock, so another program is only reached if it is still the same and may still be.
+    fn with_program<R>(&mut self, own: &Arc<Own>, image: u32, act: impl FnOnce(&mut Process) -> R) -> Result<R, i64> {
         if Arc::ptr_eq(own, &self.own) {
             return Ok(act(self));
         }
         self.own.unlock();
         own.lock();
         let address = own.address.load(Ordering::Acquire);
-        let there = address != 0 && !own.ended.load(Ordering::Acquire);
+        let same = own.images.load(Ordering::Acquire) == image
+            && !own.windows.load(Ordering::Acquire)
+            && !own.undumpable.load(Ordering::Acquire);
+        let there = same && address != 0 && !own.ended.load(Ordering::Acquire);
         // SAFETY: the program has not ended and its lock is held: the process is there (it is freed only after its
         // address was taken away under this lock, `sweep`), and no call of its changes its map. It is another one
         // than `self`.
@@ -69,12 +74,12 @@ impl Process {
     }
 
     /// Copies what is there from `buffer` or into it, a page at a time: how much.
-    fn copy_part(target: &mut Process, address: u64, buffer: &mut [u8], write: bool) -> usize {
+    fn copy_part(target: &mut Process, address: u64, buffer: &mut [u8], write: bool, force: bool) -> usize {
         let mut done = 0;
         while done < buffer.len() {
             let Some(at) = address.checked_add(done as u64) else { break };
             let length = (buffer.len() - done).min((PAGE - at % PAGE) as usize);
-            if !Self::trace_copy(target, at, &mut buffer[done..done + length], write) {
+            if !Self::trace_copy(target, at, &mut buffer[done..done + length], write, force) {
                 break;
             }
             done += length;
@@ -86,7 +91,7 @@ impl Process {
     /// why none (`absent` where the other one's memory is not there).
     fn exchange(
         &mut self,
-        own: &Arc<Own>,
+        (own, image, force): (&Arc<Own>, u32, bool),
         (local, remote, length): (u64, u64, u64),
         write: bool,
         absent: i64,
@@ -104,7 +109,11 @@ impl Process {
                 }
                 usercopy::read_slice(mine, chunk);
             }
-            let moved = self.with_program(own, |target| Self::copy_part(target, theirs, chunk, write))?;
+            let copy = |target: &mut Process| Self::copy_part(target, theirs, chunk, write, force);
+            let moved = match self.with_program(own, image, copy) {
+                Ok(moved) => moved,
+                Err(e) => return if done > 0 { Ok(done) } else { Err(e) },
+            };
             // only now: the other threads of this program could have unmapped it meanwhile
             if !write && moved > 0 && self.put(mine, &chunk[..moved]) != 0 {
                 return if done > 0 { Ok(done) } else { Err(EFAULT) };
@@ -158,6 +167,7 @@ impl Process {
             Err(e) => return e,
         };
         let Some((id, own)) = self.memory_owner(pid as u32 as i32 as i64) else { return ESRCH };
+        let image = own.images.load(Ordering::Acquire); // before asking (`with_program`)
         if !self.may_reach(id, &own) {
             return EPERM;
         }
@@ -176,7 +186,7 @@ impl Process {
                 continue;
             }
             let length = to.1.min(from.1).min(MOST - done);
-            let moved = match self.exchange(&own, (to.0, from.0, length), write, EFAULT) {
+            let moved = match self.exchange((&own, image, false), (to.0, from.0, length), write, EFAULT) {
                 Ok(moved) => moved,
                 Err(e) => return if done > 0 { done as i64 } else { e },
             };
@@ -200,10 +210,10 @@ impl Process {
         let Some((id, own)) = pid.and_then(|p| self.memory_owner(p.into())) else { return Some(ENOENT) };
         let writing = flags & 3 != 0;
         Some(if name == "mem" {
+            let image = own.images.load(Ordering::Acquire);
             if !self.may_reach(id, &own) {
                 return Some(EACCES);
             }
-            let image = own.images.load(Ordering::Acquire);
             let own = Arc::downgrade(&own);
             let mem = ProcMem { pid: id, own, image, at: AtomicU64::new(0), writable: writing };
             let descriptor = self.add_special(fds::Special::Mem(Arc::new(mem)));
@@ -211,10 +221,14 @@ impl Process {
                 self.cloexec.insert(descriptor as u64);
             }
             descriptor
-        } else if writing || !Arc::ptr_eq(&own, &self.own) && own.undumpable.load(Ordering::Acquire) {
-            EACCES
         } else {
-            let text = self.with_program(&own, |target| target.maps_text()).unwrap_or_default();
+            let image = own.images.load(Ordering::Acquire);
+            let other = !Arc::ptr_eq(&own, &self.own);
+            let hidden = own.undumpable.load(Ordering::Acquire) || own.windows.load(Ordering::Acquire);
+            if writing || other && hidden {
+                return Some(EACCES);
+            }
+            let Ok(text) = self.with_program(&own, image, |target| target.maps_text()) else { return Some(EACCES) };
             let file = OpenFile {
                 pipe: None,
                 device: None,
@@ -291,13 +305,14 @@ impl Process {
         if !self.may_reach(mem.pid, &own) {
             return EIO;
         }
-        match self.exchange(&own, (address, at, length.min(MOST)), write, EIO) {
+        match self.exchange((&own, mem.image, true), (address, at, length.min(MOST)), write, EIO) {
             Ok(done) => {
                 if offset.is_none() {
                     mem.at.store(at.wrapping_add(done), Ordering::Release);
                 }
                 done as i64
             }
+            Err(_) if own.images.load(Ordering::Acquire) != mem.image => 0,
             Err(e) => e,
         }
     }
