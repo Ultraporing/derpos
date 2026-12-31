@@ -3,6 +3,7 @@
 use super::environ::{STACK_MAX, STRING, STRINGS};
 use super::syscalls::random_bytes;
 use super::*;
+use crate::cpu::flags;
 
 impl Process {
     /// Loads the segments of a position independent ELF64 program and returns
@@ -248,6 +249,9 @@ impl Process {
             self.copy_in(top, &text, true, false)?;
             variables.push(top);
         }
+        top -= 8;
+        self.copy_in(top, b"x86_64\0\0", true, false)?;
+        let platform = top;
         let random = random_bytes::<16>();
         top -= 16;
         self.copy_in(top, &random, true, false)?;
@@ -256,6 +260,9 @@ impl Process {
         words.push(0);
         words.extend_from_slice(&variables);
         words.extend_from_slice(&[0, 6, PAGE, 25, top, 23, 0]); // AT_PAGESZ, AT_RANDOM, AT_SECURE
+        // AT_HWCAP, AT_HWCAP2, AT_PLATFORM, AT_MINSIGSTKSZ
+        let room = super::archstate::signal_frame_size(crate::cpu::xsave_mask());
+        words.extend_from_slice(&[16, flags::hwcap().into(), 26, flags::hwcap2().into(), 15, platform, 51, room]);
         if self.aux[0] != 0 {
             words.extend_from_slice(&[3, self.aux[0], 4, self.aux[1], 5, self.aux[2], 9, self.aux[3]]); // AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY
             words.extend_from_slice(&[7, self.aux[4]]); // AT_BASE: where the interpreter lies (0 if none)

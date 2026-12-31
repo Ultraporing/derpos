@@ -35,9 +35,43 @@ global_asm!(
     "push 0",
     ".endif",
     "push vector",
+    ".if vector == 1",
+    "jmp isr_debug",
+    ".else",
     "jmp isr_common",
+    ".endif",
     ".set vector, vector + 1",
     ".endr",
+    // #DB has a stack of its own: a data breakpoint can fire after `mov ss` only once `syscall` or `int` is in the
+    // kernel, before the stack and the page tables are the kernel's. From kernel mode nothing is done but clearing
+    // DR6 and setting RF (no other code, GS, stack or page table is touched): a program's execution breakpoint can
+    // name an address the kernel runs at under the identity map, and would fault there again without RF. From a program the frame moves to the stack the CPU
+    // would have used, which `set_user_mode` leaves above the frame here.
+    "isr_debug:",
+    "test byte ptr [rsp + 24], 3",
+    "jnz 9f",
+    "push rax",
+    "mov eax, 0xFFFF0FF0",
+    "mov dr6, rax",
+    "pop rax",
+    "or dword ptr [rsp + 32], 0x10000", // RF
+    "add rsp, 16",
+    "iretq",
+    "9:",
+    "push rax",
+    "mov rax, [rsp + 64]",
+    "sub rax, 64",
+    "pop qword ptr [rax]",
+    "pop qword ptr [rax + 8]",
+    "pop qword ptr [rax + 16]",
+    "pop qword ptr [rax + 24]",
+    "pop qword ptr [rax + 32]",
+    "pop qword ptr [rax + 40]",
+    "pop qword ptr [rax + 48]",
+    "pop qword ptr [rax + 56]",
+    "mov rsp, rax",
+    "pop rax",
+    ".global isr_common", // `syscall_entry` (syscall.rs) goes on here
     "isr_common:",
     // from a 32 bit program (CS 0x3B) or a 16 bit one (a selector of the LDT): on its page tables and the entry stack
     "test byte ptr [rsp + 24], 4",
@@ -148,26 +182,6 @@ global_asm!(
     handler = sym super::interrupt,
 );
 
-// `syscall` leaves the user stack in place: switch to the thread's kernel stack
-// and build the same frame an interrupt would. GS is swapped back at once, so
-// nothing else has to care about it.
-global_asm!(
-    ".global syscall_entry",
-    "syscall_entry:",
-    "swapgs",
-    "mov qword ptr gs:[8], rsp",
-    "mov rsp, qword ptr gs:[0]",
-    "push 0x2B",
-    "push qword ptr gs:[8]",
-    "push r11",
-    "push 0x33",
-    "push rcx",
-    "push 0",
-    "push 0x100",
-    "swapgs",
-    "jmp isr_common",
-);
-
 unsafe extern "C" {
     static isr_stubs: u8;
     static isr_trampoline_end: u8;
@@ -241,6 +255,11 @@ const GDT_INITIAL: Gdt = [
 static mut GDT: Alone<Gdt> = Alone(GDT_INITIAL);
 static mut TSS: Alone<Tss> = Alone(TSS_INITIAL);
 static mut FAULT_STACK: Stack = Stack([0; 8192]);
+static mut DEBUG_STACK: Stack = Stack([0; 8192]);
+/// Where the top of each CPU's debug stack is: the word there names the stack a program's #DB goes to.
+static DEBUG_TOP: [AtomicPtr<u64>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
+/// The IST entry of #DB ends this far below the end of its stack.
+const DEBUG_ROOM: u64 = 16;
 static mut IDT: [IdtEntry; 256] =
     [IdtEntry { offset_low: 0, selector: 0, ist: 0, flags: 0, offset_mid: 0, offset_high: 0, zero: 0 }; 256];
 
@@ -315,7 +334,11 @@ unsafe fn fill_idt(at: fn(u64) -> u64) {
             (*idt)[n] = IdtEntry {
                 offset_low: handler as u16,
                 selector: 0x08,
-                ist: (n == 8) as u8,
+                ist: match n {
+                    8 => 1,
+                    1 => 2,
+                    _ => 0,
+                },
                 // programs may raise `int 0x80`, `int3` and `into`, nothing else
                 flags: if [3, 4, INT80_VECTOR as usize].contains(&n) { 0xEE } else { 0x8E },
                 offset_mid: (handler >> 16) as u16,
@@ -335,6 +358,9 @@ pub(super) unsafe fn load_tables() {
     unsafe {
         let (gdt, tss) = (&raw mut GDT.0, &raw mut TSS.0);
         (*tss).ist[0] = (&raw mut FAULT_STACK) as u64 + 8192;
+        let debug_top = (&raw mut DEBUG_STACK) as u64 + 8192 - DEBUG_ROOM;
+        (*tss).ist[1] = debug_top;
+        DEBUG_TOP[0].store(debug_top as *mut u64, Ordering::Relaxed);
         TSS_OF[0].store(tss, Ordering::Relaxed);
         GDT_OF[0].store(gdt, Ordering::Relaxed);
         load_gdt(gdt, tss, same);
@@ -354,12 +380,15 @@ fn show(address: u64, length: usize, execute: bool) {
 }
 
 /// Moves a CPU's tables to the alias. The kernel's page tables must be active.
-unsafe fn move_tables(cpu: usize, gdt: *mut Gdt, tss: *mut Tss, fault_stack: u64) {
+unsafe fn move_tables(cpu: usize, gdt: *mut Gdt, tss: *mut Tss, fault_stack: u64, debug_stack: u64) {
     let entry = Box::leak(Box::new(EntryStack { space: [0; 4096 - 64], slots: [0; 8] }));
     show(entry as *const EntryStack as u64, size_of::<EntryStack>(), false);
     show(gdt as u64, size_of::<Gdt>(), false);
     show(tss as u64, size_of::<Tss>(), false);
     show(fault_stack, 8192, false);
+    show(debug_stack, 8192, false);
+    let debug_top = debug_stack + 8192 - DEBUG_ROOM;
+    DEBUG_TOP[cpu].store(debug_top as *mut u64, Ordering::Relaxed);
     let table = Box::leak(Box::new(ldt::Table([0; 512])));
     let table_at = table as *mut ldt::Table as u64;
     show(table_at, size_of::<ldt::Table>(), false);
@@ -374,7 +403,9 @@ unsafe fn move_tables(cpu: usize, gdt: *mut Gdt, tss: *mut Tss, fault_stack: u64
     TSS_OF[cpu].store(tss, Ordering::Relaxed);
     GDT_OF[cpu].store(gdt, Ordering::Relaxed);
     unsafe {
-        (&raw mut (*tss).ist).cast::<u64>().write_unaligned(alias(fault_stack) + 8192);
+        let ist = (&raw mut (*tss).ist).cast::<u64>();
+        ist.write_unaligned(alias(fault_stack) + 8192);
+        ist.add(1).write_unaligned(alias(debug_top));
         load_gdt(gdt, tss, alias);
     }
 }
@@ -388,7 +419,8 @@ pub fn move_to_alias() {
     let flags = super::interrupts_enabled();
     super::cli();
     unsafe {
-        move_tables(0, &raw mut GDT.0, &raw mut TSS.0, &raw mut FAULT_STACK as u64);
+        let (fault, debug) = (&raw mut FAULT_STACK as u64, &raw mut DEBUG_STACK as u64);
+        move_tables(0, &raw mut GDT.0, &raw mut TSS.0, fault, debug);
         fill_idt(alias);
         load_idt(alias);
     }
@@ -401,9 +433,10 @@ pub fn move_to_alias() {
 pub(super) fn load_ap_tables(cpu: usize) {
     let tss = Box::leak(Box::new(Alone(TSS_INITIAL)));
     let stack = Box::leak(Box::new(Stack([0; 8192])));
+    let debug = Box::leak(Box::new(Stack([0; 8192])));
     let gdt = Box::leak(Box::new(Alone(GDT_INITIAL)));
     unsafe {
-        move_tables(cpu, &mut gdt.0, &mut tss.0, stack as *mut Stack as u64);
+        move_tables(cpu, &mut gdt.0, &mut tss.0, stack as *mut Stack as u64, debug as *mut Stack as u64);
         syscall_init(cpu);
         load_idt(alias);
     }
@@ -427,6 +460,11 @@ pub fn set_user_mode(cpu: usize, kernel_stack: u64, compat: Option<(u64, u64)>) 
     let tss = TSS_OF[cpu].load(Ordering::Relaxed);
     if !tss.is_null() {
         unsafe { (&raw mut (*tss).rsp).cast::<u64>().write_unaligned(top) }
+    }
+    let debug = DEBUG_TOP[cpu].load(Ordering::Relaxed);
+    if !debug.is_null() {
+        // SAFETY: the word at the top of this CPU's debug stack, which only its #DB stub reads
+        unsafe { debug.write_volatile(top) }
     }
     if COMPAT[cpu].swap(compat.is_some(), Ordering::Relaxed) != compat.is_some() {
         let gdt = GDT_OF[cpu].load(Ordering::Relaxed);

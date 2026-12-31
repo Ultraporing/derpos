@@ -64,6 +64,13 @@ pub(crate) use capture;
 pub unsafe extern "C" fn resume(_context: *mut Context) -> ! {
     naked_asm!(
         "mov ecx, [esp + 4]",
+        // debug registers and extended state come from behind the CONTEXT
+        "test dword ptr [ecx], 0x50",
+        "jz 3f",
+        "push ecx",
+        "call {extra}", // stdcall: it takes its argument off
+        "mov ecx, [esp + 4]",
+        "3:",
         "test dword ptr [ecx], 0x20",
         "jz 2f",
         "lea eax, [ecx + 0xCC]",
@@ -71,6 +78,9 @@ pub unsafe extern "C" fn resume(_context: *mut Context) -> ! {
         "jnz 2f",
         "fxrstor [eax]",
         "2:",
+        // RF (go on past an execution breakpoint) only `iretd` can set
+        "test dword ptr [ecx + 0xC0], 0x10000",
+        "jnz 4f",
         "mov edx, [ecx + 0xC4]",
         "sub edx, 12",
         "mov eax, [ecx + 0xC0]",
@@ -92,5 +102,29 @@ pub unsafe extern "C" fn resume(_context: *mut Context) -> ! {
         "popfd",
         "pop ecx",
         "ret",
+        "4:",
+        "mov edx, [ecx + 0xC4]",
+        "sub edx, 16",
+        "mov eax, [ecx + 0xAC]",
+        "mov [edx], eax",
+        "mov eax, [ecx + 0xB8]",
+        "mov [edx + 4], eax",
+        "mov eax, cs",
+        "mov [edx + 8], eax",
+        "mov eax, [ecx + 0xC0]",
+        "mov [edx + 12], eax",
+        "mov [ecx + 0xC4], edx",
+        "lea esp, [ecx + 0x9C]",
+        "pop edi",
+        "pop esi",
+        "pop ebx",
+        "pop edx",
+        "pop ecx",
+        "pop eax",
+        "pop ebp",
+        "mov esp, [esp + 0x0C]",
+        "pop ecx",
+        "iretd",
+        extra = sym crate::xstate::restore_extra,
     )
 }

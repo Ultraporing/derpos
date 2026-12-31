@@ -288,7 +288,7 @@ impl Process {
         // in the family before this call returns: only then has the program a handle to look it up with
         let (handle, tid) = match first {
             First::Bits64 { entry, stack } => {
-                task::spawn_frame(Frame::user(entry, stack), child.root, pointer, 0, 0, child.gs_base)
+                task::spawn_win64(Frame::user(entry, stack), child.root, pointer, 0, child.gs_base)
             }
             First::Bits32(start) => {
                 let tid = task::reserve_tid();

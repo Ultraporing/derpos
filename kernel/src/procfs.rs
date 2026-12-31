@@ -37,7 +37,9 @@ pub fn file(path: &str) -> Option<Vec<u8>> {
         "cpuinfo" => {
             let mut out = String::new();
             for n in 0..task::cpus().len() {
-                out += &format!("processor\t: {n}\nvendor_id\t: DerpOS\nmodel name\t: x86-64 processor\n\n");
+                let flags = cpu::flags::linux_flags();
+                out += &format!("processor\t: {n}\nvendor_id\t: DerpOS\nmodel name\t: x86-64 processor\n");
+                out += &format!("flags\t\t: {flags}\n\n");
             }
             out
         }

@@ -6,6 +6,7 @@ mod badptr;
 mod chainforged;
 mod common;
 mod completion;
+mod context;
 mod crt;
 mod cxx;
 mod dllmain;
@@ -16,6 +17,7 @@ mod files;
 mod gdi;
 mod gui;
 mod handlelist;
+mod isa;
 mod keys;
 mod mapping;
 mod memtime;
@@ -74,6 +76,7 @@ fn main() {
         Some("sxs") => sxs::run(),
         Some("poke") => poke::foreign(&args[2]),
         Some("race") => race::run(),
+        Some("isa") => isa::run(),
         Some("seh") => seh::run(),
         Some("sehbad") => seh::unhandled(),
         Some("sehfault") => sehfault::run(),

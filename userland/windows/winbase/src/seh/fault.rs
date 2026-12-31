@@ -43,7 +43,7 @@ global_asm!(
     "fxsave64 [rdx + 0x100]",
     "fnclex",
     "stmxcsr dword ptr [rdx + 0x34]",
-    "mov dword ptr [rdx + 0x30], 0x10000F",
+    "or dword ptr [rdx + 0x30], 0x10000F",
     "call {next}",
     "int3",
     "seh_fault_entry_end:",
@@ -70,7 +70,12 @@ const CONTEXT_FROM_RSP: u64 = 0x28 + 0x28;
 /// as it does through KiUserExceptionDispatcher on Windows.
 pub fn faulting_context(pc: u64, rsp: u64) -> Option<Context> {
     let range = seh_fault_entry as *const () as u64..(&raw const seh_fault_entry_end) as u64;
-    range.contains(&pc).then(|| unsafe { ((rsp + CONTEXT_FROM_RSP) as *const Context).read() })
+    range.contains(&pc).then(|| {
+        let mut context = unsafe { ((rsp + CONTEXT_FROM_RSP) as *const Context).read() };
+        // the copy has no CONTEXT_EX behind it
+        context.0[0x30 / 8] &= !0x40;
+        context
+    })
 }
 
 /// Which of the units' exceptions it was only shows in their status, which the kernel leaves to this side.

@@ -4,7 +4,7 @@
 use super::Vmx;
 use super::caps::read;
 use super::fields::*;
-use super::guest::{CR0_NE, CR4_HIDDEN};
+use super::guest::{CR0_NE, CR4_HIDDEN, CR4_PKE};
 use crate::vm::hv::{Event, Hardware, Io, Reason, Registers};
 use core::arch::asm;
 
@@ -154,7 +154,7 @@ impl Vmx {
             },
             // the only bits that leave are ones the guest may not set
             (4, 0) => {
-                value & CR4_HIDDEN == 0 && {
+                value & CR4_HIDDEN == 0 && (value & CR4_PKE == 0 || crate::cpu::features::protection_keys()) && {
                     self.set_cr4(value);
                     true
                 }
