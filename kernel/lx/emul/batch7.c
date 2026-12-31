@@ -54,16 +54,6 @@ LX(struct sk_buff *, skb_clone, (struct sk_buff *skb, gfp_t gfp))
 }
 
 // ---- wait queues and work queues
-LX(void, add_wait_queue, (struct wait_queue_head *wq_head, struct wait_queue_entry *wq_entry)) { list_add(&wq_entry->entry, &wq_head->head); }
-LX(void, remove_wait_queue, (struct wait_queue_head *wq_head, struct wait_queue_entry *wq_entry)) { list_del(&wq_entry->entry); }
-LX(int, default_wake_function, (struct wait_queue_entry *wq_entry, unsigned mode, int flags, void *key)) { return 0; }
-struct workqueue_struct *derp_system_bh_wq __asm__("system_bh_wq");
-// work.c tells bottom half work by this address
-static long the_bh_queue;
-struct workqueue_struct *derp_system_bh_wq = (struct workqueue_struct *)&the_bh_queue;
-struct workqueue_struct *derp_system_long_wq __asm__("system_long_wq");
-struct workqueue_struct *derp_system_long_wq;
-
 // ---- strings and checksums
 LX(int, hex2bin, (u8 *dst, const char *src, size_t count))
 {
@@ -137,8 +127,6 @@ LX(u16, crc16, (u16 crc, const u8 *buffer, size_t len))
 
 const struct kernel_param_ops param_ops_charp = { };
 LX(int, __printk_ratelimit, (const char *func)) { return 1; }
-LX(unsigned long, round_jiffies_relative, (unsigned long j)) { return j; }
-LX(int, mutex_trylock, (struct mutex *lock)) { return 1; }
 
 // ---- scatter lists
 LX(void, sg_init_table, (struct scatterlist *sgl, unsigned int nents))
@@ -226,9 +214,6 @@ LX(int, usb_control_msg_recv, (struct usb_device *dev, __u8 endpoint, __u8 reque
 }
 
 // ---- delayed work switches and page allocation
-LX(bool, disable_delayed_work, (struct delayed_work *dwork)) { return cancel_delayed_work(dwork); }
-LX(bool, disable_delayed_work_sync, (struct delayed_work *dwork)) { return cancel_delayed_work_sync(dwork); }
-LX(bool, enable_delayed_work, (struct delayed_work *dwork)) { return true; }
 LX(unsigned long, get_free_pages_noprof, (gfp_t gfp_mask, unsigned int order))
 {
 	struct page *page = __alloc_pages_noprof(gfp_mask, order, NUMA_NO_NODE, NULL);
@@ -253,12 +238,6 @@ void lx_usb_builtin(void)
 		lx_usb_builtin_ncm();
 	}
 }
-
-// `current`, one processor here. Nothing has a task, but waiting code writes its state (a device that is stopped or
-// unplugged): all of it lands in one task that nobody schedules.
-static struct task_struct the_task;
-struct task_struct *derp_current_task __asm__("current_task");
-struct task_struct *derp_current_task = &the_task;
 
 // ---- the last four
 LX(int, hex_to_bin, (unsigned char ch))

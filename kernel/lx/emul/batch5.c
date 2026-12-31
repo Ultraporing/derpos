@@ -26,6 +26,8 @@ LX(struct mii_bus *, mdiobus_alloc_size, (size_t size))
 {
 	struct mii_bus *bus = kzalloc(sizeof(*bus) + size, GFP_KERNEL);
 
+	if (bus)
+		mutex_init(&bus->mdio_lock);
 	if (bus && size)
 		bus->priv = (void *)(bus + 1);
 	return bus;

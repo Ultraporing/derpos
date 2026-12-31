@@ -253,6 +253,14 @@ void lx_usb_flush(struct lxdev *ld)
 	}
 }
 
+bool lx_usb_active(void)
+{
+	for (int i = 0; i < DEVICES; i++)
+		if (lx_devices[i].used)
+			return true;
+	return false;
+}
+
 void lx_usb_run(void)
 {
 	for (int i = 0; i < DEVICES; i++) {

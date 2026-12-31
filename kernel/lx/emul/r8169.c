@@ -90,21 +90,6 @@ void netif_set_tso_max_size(struct net_device *dev, unsigned int size)
 {
 }
 
-bool disable_work(struct work_struct *work)
-{
-	return cancel_work_sync(work);
-}
-
-bool disable_work_sync(struct work_struct *work)
-{
-	return cancel_work_sync(work);
-}
-
-bool enable_work(struct work_struct *work)
-{
-	return false;
-}
-
 // no firmware files: a driver that can do without says so and goes on. (Not through <linux/firmware.h>: whether
 // that header declares these or defines them empty depends on the module's configuration.)
 int firmware_request_nowarn(const void **fw, const char *name, struct device *device);

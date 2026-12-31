@@ -10,8 +10,6 @@
 	ret derp_##name args __asm__(#name); \
 	ret derp_##name args
 
-struct workqueue_struct *derp_system_power_efficient_wq __asm__("system_power_efficient_wq");
-struct workqueue_struct *derp_system_power_efficient_wq;
 
 LX(int, pci_alloc_irq_vectors_affinity, (struct pci_dev *dev, unsigned int min, unsigned int max, unsigned int flags,
 					  struct irq_affinity *affinity))

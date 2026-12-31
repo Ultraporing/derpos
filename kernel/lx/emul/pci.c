@@ -4,6 +4,7 @@
 #include <linux/io.h>
 #include <linux/dma-mapping.h>
 #include "derp.h"
+#include "lx_sched.h"
 
 struct lx_pci {
 	unsigned int index; // for DerpOS
@@ -68,6 +69,7 @@ static struct lx_pci *new_device(unsigned int index, const struct dk_pci *found)
 	dev = &own->dev;
 	name_of(own->name, found);
 	dev->dev.kobj.name = own->name;
+	mutex_init(&dev->dev.mutex);
 	bus->number = found->bus;
 	dev->bus = bus;
 	dev->vendor = found->vendor;
@@ -304,6 +306,7 @@ int pci_enable_msi(struct pci_dev *dev)
 	if (dk_pci_msi(index_of(dev)) != 0)
 		return -ENOSYS;
 	dev->msi_enabled = 1;
+	lx_irq_msi(dev->irq);
 	return 0;
 }
 

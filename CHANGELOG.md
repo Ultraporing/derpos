@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Linux drivers (#321, part): the driver layer has real sleeping kernel threads instead of one busy-waiting thread.
+  `kthread`s, work queues, mutexes, completions, wait queues, rwsems, semaphores, SRCU, timers, hrtimers and threaded
+  interrupts work, most of them Linux's own code; a driver that waits for its device no longer stops the network
+  (docs/linux-drivers.md).
 - CPU: programs can use the instructions their processor has (#94): FSGSBASE, protection keys (with `pkey_*`), AMX
   (permission as on Linux and Windows, XSAVE area sized from CPUID, signal frames; untested: no emulator here has it), WAITPKG,
   RDPID, APX state; hardware capabilities in the auxiliary vector, `/proc/cpuinfo` flags, `IsProcessorFeaturePresent`

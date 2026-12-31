@@ -4,6 +4,7 @@
 #include "helpers_test.h"
 #include "phylink_test.h"
 #include "lan_test.h"
+#include "threads_test.h"
 
 static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 {
@@ -19,6 +20,7 @@ static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 	test_helpers();
 	test_own_phylink();
 	test_own_lan();
+	test_threads();
 	return 0;
 }
 

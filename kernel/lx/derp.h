@@ -1,7 +1,8 @@
 // All that the emulation layer (emul/, built against the Linux headers) asks of DerpOS (src/lx/exports.rs).
 // The DerpOS side knows nothing about Linux structures. A function takes at most six arguments.
 //
-// DerpOS runs all of this code on one thread at a time, so there is nothing to lock.
+// DerpOS runs all of this code on one thread at a time (one lock, the "processor" of the modules), which the thread
+// gives up only while it sleeps: nothing here needs a lock of its own against another processor.
 #pragma once
 
 struct dk_pci {
@@ -25,8 +26,21 @@ int dk_pci_msi(unsigned int index);                            // 0: the device 
 #define DK_NET_DEVICES 8 // network devices that can be run, each known by its place in the list
 void dk_net_frame(int place, const void *frame, unsigned long length);
 
+// Threads (src/lx/threads.rs). The caller holds the lock of the module code. A new thread takes it before `run` and
+// gives it back when `run` returns; dk_sleep, dk_yield and dk_irq_wait give it up meanwhile.
+void dk_thread(void (*run)(void *), void *argument);
+void dk_sleep(unsigned long key, unsigned long microseconds); // until dk_wake(key), at most that long
+void dk_wake(unsigned long key);
+void dk_yield(void);              // lets the others that wait for the lock go first
+unsigned long dk_irq_count(void); // interrupts and dk_irq_raise so far
+void dk_irq_wait(unsigned long seen, unsigned long microseconds); // unless there were more than `seen` since
+void dk_irq_raise(void);
+unsigned long dk_time_us(void);
+
 // The other direction: what DerpOS calls.
 void lx_run(void);                          // interrupts, due work and received packets
+void *lx_enter(void);                       // the calling thread is inside: it gets a task of its own
+void lx_leave(void *task);
 int lx_net_count(void);                     // places used so far
 unsigned int lx_net_serial(int place);      // which device holds the place (a new one, a new number); 0: none
 int lx_net_open(int place, unsigned char *mac); // brings that network device up; 0 or an error
@@ -37,14 +51,11 @@ int lx_net_carrier(int place);
 void lx_netdev_poll(void);
 struct sk_buff;
 void lx_net_deliver(const struct sk_buff *skb); // a received frame, on its way to DerpOS
-void lx_timers_run(void);
-void lx_bh_run(void); // bottom half work, also while something waits
 void lx_phy_run(void);
 struct phylink;
 struct phy_device;
 void lx_phylink_change(struct phylink *link, struct phy_device *phy); // the PHY's link changed
 void lx_phylink_run(void);                                            // fixed links that were just started
-void lx_tasklets_run(void);
 extern unsigned long vmemmap_base;
 _Bool lx_pages_init(void);
 void lx_buffer_free(void *address); // a packet's memory
@@ -62,4 +73,5 @@ int dk_usb_select(int index, int interface, int alt);           // SET_INTERFACE
 int dk_usb_submit(int index, unsigned int endpoint, void *buffer, unsigned int length); // one transfer; 0 or -errno
 int dk_usb_poll(int index, unsigned int endpoint);              // -115 while going, bytes when done, or -errno
 void lx_usb_run(void);
+_Bool lx_usb_active(void); // is there a device whose transfers have to be looked at?
 void lx_usb_scan(void);

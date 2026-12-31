@@ -66,16 +66,37 @@ own driver, which works). A driver that does not load or start is named on the c
 not affected. A new one goes into `kernel/lx/config`, the list in `kernel/lx/build.sh` and `DRIVERS` in
 `kernel/build.rs`; `build.sh` fails if a driver asks for a function the emulation layer does not have.
 
-**The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
-`lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
-interrupt handler of DerpOS may only set a flag or wake; the Linux interrupt handler runs from `lx_run` under that
-lock, never in interrupt context.
+**The rule: module code never runs twice at once.** Linux is configured for one processor without preemption, so its
+atomics have no `lock` prefix and `spin_lock` does nothing. One lock (`lx::threads`, a ticket lock) is that
+processor: every call from DerpOS into a module holds it, and its holder gives it up only where Linux would
+schedule. An interrupt handler of DerpOS may only count and wake; the Linux handlers run on the layer's own thread
+or on whoever looks for packets, never in interrupt context.
+
+### Threads
+
+Drivers sleep for real: a thread that waits (for a device, a mutex, a completion, a time) gives the processor to the
+others, so a driver waiting on its hardware does not stop the network. Each thread of the layer is a DerpOS thread
+(`dk_thread`), and each caller from DerpOS has a `task_struct` while it is inside, so `current` is right.
+
+| What | How |
+|---|---|
+| `schedule`, `schedule_timeout`, `msleep`, `usleep_range`, `wake_up_process`, `wake_q` | `emul/sched.c` |
+| Wait queues, completions, bit waits, mutexes, `ww_mutex`, rwsems, semaphores, SRCU, rbtree, timerqueue | Linux's own files, compiled into the layer (`emul/lx_*.c`) |
+| `kthread_*`, kthread workers | `emul/kthread.c` |
+| Work queues | `emul/workqueue.c`: one pool of workers, a new one whenever work waits and none is free, `max_active`, `flush`/`cancel`/`disable` wait |
+| Timers and hrtimers (microseconds) | `emul/timer.c` |
+| Interrupts (also threaded), tasklets, `irq_work`, bottom halves | `emul/irq.c`: a thread for the bottom halves, one per threaded handler |
+| `call_rcu`, `kfree_rcu`, the rtnl lock | `emul/rcu.c`; `synchronize_rcu` has nothing to wait for (readers cannot sleep) |
+
+USB control transfers (`usb_control_msg`) still hold the processor until the controller has answered. `lxmod` runs a
+self test of all of this (`probe/threads_test.h`) and leaves a thread asleep for 8 seconds, so that the network can be
+tried meanwhile.
 
 Limits so far:
 - Interrupts: a driver that enables MSI (`pci_enable_msi`, e1000e and igb do) gets one message routed by DerpOS
-  (`dk_pci_msi`, once per device). Its DerpOS handler only wakes the network's waiter, which then runs the driver's
-  handler under `lx::CODE`, so the network sleeps until a frame arrives instead of looking every tick. MSI-X is not
-  offered (one vector per queue); without MSI (e1000) the handler is asked whenever the network looks for packets.
+  (`dk_pci_msi`, once per device). Its DerpOS handler only wakes the layer's interrupt thread and the network's
+  waiter, so the network sleeps until a frame arrives instead of looking every tick. MSI-X is not offered (one vector
+  per queue); without MSI (e1000) the handler is asked every 10 ms and whenever the network looks for packets.
   The pin interrupt would need ACPI routing.
 - XDP, traffic shaping, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
   module parameters and power management do nothing.
@@ -244,46 +265,28 @@ writes `.scratch/lxbuild/extra/gpu.lacks`: each symbol neither `emul.ko` nor the
 exports it and who imports it. All of them build unchanged (`drm.ko` 590 KB, `virtio-gpu.ko` 82 KB) and have none of
 the sections the loader refuses. Nothing has been loaded yet.
 
-**205 symbols are missing.** Imports missing per module (they overlap): `drm` 139 of 244, `virtio-gpu` 52 of 217,
-`drm_shmem_helper` 23 of 48, `drm_kms_helper` 17 of 199, `virtio` 11 of 18, `virtio_ring` 4, `virtio_pci` 4,
+**176 symbols are missing.** Imports missing per module (they overlap): `drm` 115 of 244, `virtio-gpu` 49 of 217,
+`drm_shmem_helper` 20 of 48, `drm_kms_helper` 12 of 199, `virtio` 11 of 18, `virtio_ring` 4, `virtio_pci` 4,
 `virtio_pci_modern_dev` 2, `virtio_dma_buf` 1.
 
 | Group | Symbols | Way to get them |
 |---|---|---|
 | dma-buf, fences, reservations, sync files | 47 | compile `drivers/dma-buf/` into the layer |
 | Memory: shmem, `vmap`, mapping to programs, slab caches, page attributes | 33 | own code |
-| Threads, `ww_mutex`, kthread workers, SRCU, completions, work queues | 27 | see below |
-| Library: rbtree, scatterlist, idr, sorting, strings | 26 | compile `lib/` files into the layer |
+| Library: scatterlist, idr, sorting, strings | 23 | compile `lib/` files into the layer |
 | Driver core: devices, classes, buses, devres, components | 24 | own code, small |
 | Files: `fd`s, anonymous inodes, character devices | 17 | own code with stage 2; refusing stubs first |
-| DMA mapping of scatter lists, PCI, VGA arbiter | 13 | own code |
-| Rest: user copies, FPU, video options, HDMI info frames, I2C, uevents, panic | 18 | mostly stubs |
+| DMA mapping of scatter lists, PCI, VGA arbiter | 12 | own code |
+| Rest: user copies, FPU, video options, HDMI info frames, I2C, uevents, PIDs, panic | 20 | mostly stubs |
 
-The count is a lower bound of the work: `mutex_lock`, wait queues, `__wake_up`, `synchronize_rcu`, `flush_work` and
-others resolve today, but do nothing or busy-wait (one thread, `emul/work.c`, `emul/batch1.c`, `emul/batch2.c`), which
-DRM's commit and fence waits cannot live with.
+The count is a lower bound of the work. Sleeping threads, locks, waits, work queues, SRCU, rbtree and timers are
+done (above).
 
-### Work list: real sleeping threads
+### Left before DRM loads
 
-Linux stays built for one processor without preemption. `lx::CODE` then is that processor: its holder runs until it
-sleeps, so spinlocks, atomics and RCU readers may stay empty.
-
-1. DerpOS side (`dk_*`): create and join a thread; sleep on a key with a time limit and wake it, releasing `lx::CODE`
-   meanwhile (`task::prepare_wait`/`wake`, lost wake-ups excluded).
-2. A `task_struct` per thread; `current_task` and `__preempt_count` are switched with `lx::CODE`. Own `schedule`,
-   `schedule_timeout`, `wake_up_process`, `msleep` (short `udelay`s stay busy). Calls from DerpOS get a task too.
-3. Compile Linux's `kernel/sched/{wait,swait,completion}.c`, `kernel/locking/{mutex,rwsem}.c` (`ww_mutex` is in `mutex.c`) and
-   `kernel/rcu/srcutiny.c` on top of these and delete the empty versions.
-4. Work queues as worker threads with real `flush_work` and `cancel_work_sync`, kthread workers, a timer thread; the
-   fixed tables (32 works, 32 timers, 16 interrupts) become lists.
-5. Interrupts: one thread per interrupt, woken by the DerpOS handler; `synchronize_irq` waits for it. virtio-pci uses
-   MSI-X or the pin interrupt, never MSI: offer MSI-X (two vectors are enough) or keep asking the handler on each run.
-6. `call_rcu` runs its callbacks from a worker, after the caller has slept.
-7. Before DRM loads: the GPU options move into `kernel/lx/config` (`emul.ko` must see the same structures); the loader
-   resolves a module against the modules it depends on, not only `emul.ko`; the 16 MiB page arena (order 6 at most)
-   grows; `vmap` needs its own window in the identity tables.
-8. Test: the existing network and USB checks, and a `lxmod` self test where two threads pass a mutex, a completion and
-   delayed work, with a time limit.
+The GPU options move into `kernel/lx/config` (`emul.ko` must see the same structures); the loader resolves a module
+against the modules it depends on, not only `emul.ko`; the page allocator grows; `vmap` needs its own window in the
+identity tables; MSI-X or the pin interrupt for virtio-pci.
 
 ### Scope (owner's decision)
 
@@ -304,6 +307,9 @@ has only with SMP, and DerpOS builds Linux for one processor. Everything else is
 have none of the sections the loader refuses (stripped: `nvidia.ko` 19.6 MB, `nvidia-modeset` 2.0 MB, `nvidia-uvm`
 1.8 MB, `nvidia-drm` 0.15 MB).
 
+The numbers below were measured before the layer got sleeping threads, so most of the "Threads and locks" row and
+the rbtree are there now.
+
 **172 symbols are missing**, 62 of them also in the DRM list above, so 110 are new.
 Per module (they overlap): `nvidia` 126 of 276 imports, `nvidia-modeset` 22 of 72, `nvidia-drm` 33 of 236,
 `nvidia-uvm` 77 of 253. Symbols that `drm.ko` and the other DRM modules export count as present.
@@ -321,8 +327,7 @@ Per module (they overlap): `nvidia` 126 of 276 imports, `nvidia-modeset` 22 of 7
 | Driver core: classes, devices | 6 | 0 |
 | Time, I2C | 3 | 1 |
 
-As for DRM, the count is a lower bound: what resolves but does nothing or busy-waits (see the work list above) is not
-in it, and `nvidia` also runs its own kernel threads and interrupt bottom halves.
+As for DRM, the count is a lower bound: what resolves but does nothing is not in it, and `nvidia` also runs its own kernel threads and interrupt bottom halves.
 
 **What `nvidia-uvm` needs** (the module CUDA programs depend on; a display works without it):
 
@@ -331,7 +336,7 @@ in it, and `nvidia` also runs its own kernel threads and interrupt bottom halves
 - VMAs whose page faults come into the module (`vm_ops`), pages inserted and removed there later (`vm_insert_page`,
   `vmf_insert_pfn`, `unmap_mapping_range`), and pinned program pages (`pin_user_pages`, `get_user_pages_remote`) to
   move data between the card and main memory;
-- real kthreads, rwsems with trylock and downgrade, and waiting on bits.
+- kthreads, rwsems with trylock and downgrade, and waiting on bits (the layer has these now).
 
 Its optional parts are compiled out, as this configuration has none of them: HMM (ordinary `malloc` memory usable on
 the card) needs `CONFIG_HMM_MIRROR` and `CONFIG_DEVICE_PRIVATE`, and ATS needs an IOMMU with shared virtual addresses.

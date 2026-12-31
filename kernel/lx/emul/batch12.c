@@ -199,10 +199,6 @@ LX(void, sort, (void *base, size_t num, size_t size, int (*cmp)(const void *, co
 }
 LX(int, static_key_count, (void *key)) { return 0; }
 LX(bool, rcuref_get_slowpath, (void *ref)) { return true; }
-LX(unsigned int, work_busy, (struct work_struct *work)) { return 0; }
-LX(bool, mod_delayed_work_on, (int cpu, void *wq, struct delayed_work *dwork, unsigned long delay)) { return queue_delayed_work_on(cpu, wq, dwork, delay); }
-LX(void, drain_workqueue, (void *wq)) { }
-LX(long, wait_for_completion_interruptible_timeout, (struct completion *x, unsigned long timeout)) { return wait_for_completion_timeout(x, timeout); }
 LX(unsigned long long, ktime_get_seconds, (void)) { return dk_time_ms() / 1000; }
 LX(void, kernel_param_lock, (void *mod)) { }
 LX(void, kernel_param_unlock, (void *mod)) { }

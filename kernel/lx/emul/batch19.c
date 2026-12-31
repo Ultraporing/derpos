@@ -61,7 +61,6 @@ again:
 }
 
 // ---- locks, time
-LX(int, mutex_lock_interruptible, (struct mutex *lock)) { mutex_lock(lock); return 0; }
 
 void time64_to_tm(time64_t totalsecs, int offset, struct tm *result)
 {

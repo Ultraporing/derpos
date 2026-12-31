@@ -67,8 +67,7 @@ LX(int, kstrtouint, (const char *s, unsigned int base, unsigned int *res))
 	return error;
 }
 LX(unsigned long, nsecs_to_jiffies, (u64 n)) { return n / (1000000000ull / HZ); }
-LX(u64, ktime_get_mono_fast_ns, (void)) { return dk_time_ms() * 1000000ull; }
-LX(int, mutex_lock_interruptible_nested, (struct mutex *lock, unsigned int subclass)) { mutex_lock(lock); return 0; }
+LX(u64, ktime_get_mono_fast_ns, (void)) { return dk_time_us() * 1000ull; }
 LX(bool, ipv6_ext_hdr, (u8 nexthdr)) { return nexthdr == 0 || nexthdr == 43 || nexthdr == 44 || nexthdr == 60; }
 LX(int, ipv6_find_hdr, (const struct sk_buff *skb, unsigned int *offset, int target, unsigned short *fragoff, int *fragflg)) { return -ENOENT; }
 const struct kernel_param_ops param_ops_ushort = { };

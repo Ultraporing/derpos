@@ -16,8 +16,11 @@ struct mii_bus *devm_mdiobus_alloc_size(struct device *dev, int size)
 {
 	struct mii_bus *bus = kzalloc(sizeof(*bus) + size, GFP_KERNEL);
 
-	if (bus && size)
-		bus->priv = (void *)(bus + 1);
+	if (bus) {
+		mutex_init(&bus->mdio_lock);
+		if (size)
+			bus->priv = (void *)(bus + 1);
+	}
 	return bus;
 }
 
@@ -56,6 +59,7 @@ int __devm_mdiobus_register(struct device *dev, struct mii_bus *bus, struct modu
 		phy = kzalloc(sizeof(*phy), GFP_KERNEL);
 		if (!phy)
 			return -ENOMEM;
+		mutex_init(&phy->lock);
 		phy->mdio.bus = bus;
 		phy->mdio.addr = addr;
 		phy->phy_id = id;

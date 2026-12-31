@@ -149,6 +149,7 @@ static void add_device(int index)
 	udev->state = USB_STATE_CONFIGURED;
 	snprintf(udev->devpath, sizeof(udev->devpath), "%d", index + 1);
 	udev->dev.init_name = "usb";
+	mutex_init(&udev->dev.mutex);
 	lx_usb_choose_configuration(index, ld);
 	memcpy(&config->desc, ld->raw, USB_DT_CONFIG_SIZE);
 	udev->config = udev->actconfig = config;
@@ -169,9 +170,13 @@ static void add_device(int index)
 
 void lx_usb_builtin(void);
 
+// one at a time: a probe or disconnect that sleeps lets other callers in
+static DEFINE_MUTEX(scanning);
+
 void lx_usb_scan(void)
 {
 	lx_usb_builtin();
+	mutex_lock(&scanning);
 	// first those that are gone: their numbers may belong to new devices already
 	for (int i = 0; i < DEVICES; i++)
 		if (lx_devices[i].used && !dk_usb_present(lx_devices[i].udev->devnum - 1))
@@ -186,6 +191,7 @@ void lx_usb_scan(void)
 	for (int index = 0; index < INDEXES; index++)
 		if (!lx_usb_find(index))
 			add_device(index);
+	mutex_unlock(&scanning);
 }
 
 int usb_register_driver(struct usb_driver *driver, struct module *owner, const char *mod_name)

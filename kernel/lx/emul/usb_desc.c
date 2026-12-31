@@ -55,6 +55,7 @@ void lx_usb_build(struct lxdev *ld, struct usb_host_config *config)
 				}
 				intf->cur_altsetting = intf->altsetting;
 				intf->dev.parent = &ld->udev->dev;
+				mutex_init(&intf->dev.mutex);
 				config->interface[d[2]] = intf;
 			}
 			alt = &intf->altsetting[intf->num_altsetting++];
