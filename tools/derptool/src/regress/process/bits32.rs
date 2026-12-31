@@ -224,6 +224,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "c32: atexit ran",
         "c32: threads ok",
         "c32: registers ok",
+        "c32: contexts ok",
         "exit code 7",
     ];
     r.check(

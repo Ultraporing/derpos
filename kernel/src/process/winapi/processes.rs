@@ -262,25 +262,27 @@ impl Process {
     /// `CreateProcess` of a program of either kind: loaded, given its handles and started. The error is a Windows
     /// error code. The caller has checked the memory the result goes to.
     pub(in crate::process) fn launch(&mut self, launch: &Launch) -> Result<Started, u32> {
-        let (mut child, mut first, _place) = self.load_child(launch)?;
+        let (mut child, first, _place) = self.load_child(launch)?;
         if !self.pass_handles(&mut child, launch) {
             return Err(5);
         }
-        if launch.flags & CREATE_SUSPENDED != 0 {
-            // the first thread waits for `ResumeThread` before it goes on to the program
-            if let First::Bits64 { entry, .. } = &mut first {
-                child.winx.entry = *entry;
-                *entry = child.stub_for("$process_gate").map_err(|_| 8u32)?;
-            }
-            child.own.suspended.store(1, Ordering::Release);
-        }
+        let suspended = launch.flags & CREATE_SUSPENDED != 0;
+        // a suspended first thread is not at its program yet: as on Windows it starts in a stub (RtlUserThreadStart)
+        // with the entry point in RCX and the process block in RDX, where the parent may change them
+        let start = match suspended {
+            true => Some(child.native_stub(dllcalls::PLAIN_START, dllcalls::PLAIN_START_CODE).map_err(|_| 8u32)?),
+            false => None,
+        };
         let id = child.id;
         let process = self.new_object(PROCESS, 1, id);
         let thread = self.new_object(PROCESS, 1, id);
         if process == 0 || thread == 0 {
             return Err(8);
         }
-        let slot = task::reserve().ok_or(8u32)?;
+        let mut slot = task::reserve().ok_or(8u32)?;
+        if suspended {
+            slot.suspended(self.child_doom(child.own.clone()));
+        }
         child.own.live.store(1, Ordering::Release);
         let own = child.own.clone();
         let pointer = &mut *child as *mut Process as usize;
@@ -289,17 +291,22 @@ impl Process {
         // in the family before this call returns: only then has the program a handle to look it up with
         let (handle, tid) = match first {
             First::Bits64 { entry, stack } => {
-                task::spawn_win64(slot, Frame::user(entry, stack), child.root, pointer, 0, child.gs_base)
+                let mut frame = Frame::user(start.unwrap_or(entry), stack);
+                if start.is_some() {
+                    (frame.saved[12], frame.saved[11]) = (entry, WIN_AREA + 0x1000); // rcx, rdx
+                }
+                task::spawn_win64(slot, frame, child.root, pointer, 0, child.gs_base)
             }
             First::Bits32(start) => {
                 let tid = task::reserve_tid();
                 child.name_thread(start.teb, tid);
-                let frame = Frame::user32(start.entry, start.stack);
+                let frame = start.frame();
                 let (root, view) = (child.root, child.compat_root);
                 task::spawn_win32(slot, frame, root, view, pointer, start.tls, start.teb, 0, tid)
             }
         };
         own.targets.add(tid, handle.clone());
+        own.first.store(tid, Ordering::Release);
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
         Ok(Started { process, thread, id, tid })
     }
@@ -326,39 +333,46 @@ impl Process {
         Ok(())
     }
 
-    /// The first thread of a child started suspended waits here for `ResumeThread`. False if it is to end instead:
-    /// it was terminated, or the program that made it, which alone can resume it, has ended.
-    pub(in crate::process) fn wait_start(&mut self) -> bool {
-        let parent = self.own.image.lock().0;
-        while self.own.suspended.load(Ordering::Acquire) > 0 {
-            if self.interrupted() || self.process_ended(parent) {
-                return false;
+    /// Says when a suspended thread of the child `own` is to go: it was terminated, or the program that made it,
+    /// which can resume it, has ended (then its exit code is 1).
+    fn child_doom(&self, child: Arc<Own>) -> impl Fn() -> bool + Send + Sync + 'static {
+        let (parent, shared) = (self.own.clone(), self.shared.clone());
+        move || {
+            if parent.ended.load(Ordering::Acquire) && !child.exiting.load(Ordering::Acquire) {
+                child.exit_code.store(1, Ordering::Release);
+                child.exiting.store(true, Ordering::Release);
             }
-            task::sleep(1);
+            child.exiting.load(Ordering::Acquire) || shared.kill.load(Ordering::Acquire)
         }
-        true
+    }
+
+    /// The first thread of the child behind the thread handle `CreateProcess` gave.
+    pub(super) fn child_first_thread(&mut self, handle: u64) -> Option<Arc<task::Control>> {
+        let id = self.process_handle(handle)?;
+        let own = self.own_of(id).filter(|_| !self.process_ended(id))?;
+        task::control_of_tid(own.first.load(Ordering::Acquire))
     }
 
     /// `ResumeThread` and `SuspendThread` of the first thread of a child, by the thread handle `CreateProcess`
-    /// gave: the count it had, or `u32::MAX` and an error. Only a child that is still suspended can be suspended again.
+    /// gave: the count it had, or `u32::MAX` and an error.
     pub(super) fn child_thread_count(&mut self, handle: u64, resume: bool) -> u64 {
         let own = self.process_handle(handle).and_then(|id| self.own_of(id));
         let Some(own) = own else {
             self.set_error(6);
             return u64::from(u32::MAX);
         };
-        let before = own.suspended.load(Ordering::Acquire);
-        if resume {
-            if before > 0 {
-                own.suspended.store(before - 1, Ordering::Release);
-            }
-        } else if before > 0 && before < 127 {
-            own.suspended.store(before + 1, Ordering::Release);
-        } else {
-            self.set_error(5); // a running thread cannot be stopped
-            return u64::from(u32::MAX);
+        let doom = self.child_doom(own);
+        match self.child_first_thread(handle) {
+            Some(thread) if resume => u64::from(thread.resume()),
+            Some(thread) => match self.suspend_thread(&thread, doom) {
+                Some(before) => u64::from(before),
+                None => {
+                    self.set_error(5);
+                    u64::from(u32::MAX)
+                }
+            },
+            None => 0,
         }
-        u64::from(before)
     }
 
     /// `TerminateProcess` of another process: its threads end at their next step.
@@ -380,12 +394,6 @@ impl Process {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let boolean = |ok: bool| Done::Return(ok as u64);
     match name {
-        // the first thread of a child started suspended: waits for `ResumeThread` of its parent, or for the end
-        "ProcessGate" => match p.wait_start() {
-            true => Done::Enter(p.winx.entry, rsp, [0; 4]),
-            // as a thread: the code of a `TerminateProcess` stays
-            false => Done::ThreadExit(1),
-        },
         // CreateProcess(application, command line, process attributes, thread attributes, inherit, flags,
         // environment, folder, startup information, &process information)
         "CreateProcessA" | "CreateProcessW" => match p.create_process(rsp, name.ends_with('W'), a) {

@@ -58,6 +58,17 @@ pub(super) struct Start {
     /// The descriptor FS names: the thread environment block.
     pub tls: u64,
     pub teb: u64,
+    /// The image's entry point, which the start code takes from EAX.
+    pub program: u64,
+}
+
+impl Start {
+    /// The first thread's registers: as on Windows the entry point in EAX and the process block in EBX.
+    pub(super) fn frame(&self) -> Frame {
+        let mut frame = Frame::user32(self.entry, self.stack);
+        (frame.saved[14], frame.saved[13]) = (self.program, PEB);
+        frame
+    }
 }
 
 /// Where the image may lie, and where it goes if its own place is not there.
@@ -114,7 +125,7 @@ impl Process {
             }
         }
         let mut code = core::mem::take(&mut loader.stubs.code);
-        let entries = start::code(&mut code, image.entry);
+        let entries = start::code(&mut code);
         self.copy_in(BASE + STUBS, &code, false, true)?;
         loader.placed = code.len();
         loader.stubs.code = code;
@@ -150,6 +161,7 @@ impl Process {
         self.gs_base = BASE + TEB;
         let (tls, thread_start, threads) = (templates, entries.thread, Vec::new());
         let callbacks = image.tls.map_or_else(Vec::new, |t| t.callbacks);
+        let program = u64::from(image.entry);
         let image = image.base;
         let (ops, extra_tls, shared) = Default::default();
         self.win32 = Some(Win32 {
@@ -167,7 +179,7 @@ impl Process {
         });
         let descriptor = cpu::UserDesc { entry: u32::MAX, base: TEB as u32, limit: 0xFFF, flags: 0x41 };
         let tls = descriptor.descriptor().ok_or("no segment for the thread environment block")?;
-        Ok(Start { entry: entries.main as u64, stack: stack - 4, tls, teb: BASE + TEB })
+        Ok(Start { entry: entries.main as u64, stack: stack - 4, tls, teb: BASE + TEB, program })
     }
 
     /// The headers and then the sections, each with its rights.
@@ -220,27 +232,12 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
     let number = frame.saved[14] as u32;
     let esp = frame.rsp as u32 as u64;
     cpu::sti();
-    let waits = matches!(number, stubs::THREAD_GATE | stubs::LOADER_LOCK | stubs::EXIT_CLAIM)
+    let waits = matches!(number, stubs::LOADER_LOCK | stubs::EXIT_CLAIM)
         || table::get(number).is_some_and(|f| FREE.contains(&f.name));
     if !waits {
         own.lock();
     }
     let outcome = match number {
-        // the first thread of a child waits for its parent, the others (below) for this program. One that is not to
-        // start ends as a thread: the code of a `TerminateProcess` stays
-        stubs::THREAD_GATE if task::clear_tid() == 0 && !process.wait_start() => {
-            own.lock();
-            process.thread_exit(false, 1);
-            own.unlock();
-            cpu::cli();
-            task::exit_user();
-            return Some(true);
-        }
-        stubs::THREAD_GATE if task::clear_tid() == 0 => Ok(0),
-        stubs::THREAD_GATE => {
-            process.wait_resumed();
-            Ok(0)
-        }
         stubs::LOADER_LOCK => {
             process.lock_loader();
             Ok(0)

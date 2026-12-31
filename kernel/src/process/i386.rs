@@ -64,6 +64,7 @@ const CALLS: &[(u32, u64, u8)] = &[
     (252, 231, 0), // exit_group
     (258, 218, 1), // set_tid_address
     (355, 318, 1), // getrandom
+    (336, 298, 1), // perf_event_open: perf_event_attr is the same for both
     (403, 228, 2), // clock_gettime64
     // what a dynamic linker and a newer C library use
     (85, 89, 0b11),      // readlink
@@ -140,6 +141,7 @@ pub fn syscall32(frame: &mut Frame) -> bool {
         295 | 305 | 307 | 383 | 439 => &[0], // directory (AT_FDCWD is -100)
         321 | 327 => &[0],                   // signalfd descriptor (-1: a new one)
         192 => &[4],                         // mmap2 descriptor (-1 for anonymous memory)
+        336 => &[1, 2, 3],                   // perf_event_open: process, processor, group
         _ => &[],
     };
     for &i in signed {

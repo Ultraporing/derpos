@@ -1,6 +1,7 @@
 //! Creating and ending threads. Threads are never freed: the slot and stack of a finished one wait on a list for the
 //! next `spawn`. A new thread goes to an idle CPU if there is one, else into the queue of the spawning CPU.
 
+use super::control::Control;
 use super::rq::{HINTS, IDLE, RQ, count, this_cpu, with_local};
 use super::thread::{Link, State, Thread, User, first_frame, new_stack, try_stack};
 use super::vector::VectorState;
@@ -33,7 +34,14 @@ pub(super) fn release(t: *mut Thread) {
 
 /// A thread slot with its stack, claimed for a thread of a program before anything is done that could not be taken
 /// back. Dropped unused, it waits for the next thread.
-pub struct Slot(*mut Thread);
+pub struct Slot(*mut Thread, Option<Box<dyn Fn() -> bool + Send + Sync>>);
+
+impl Slot {
+    /// The thread starts suspended; `doom` says when its program ends.
+    pub fn suspended(&mut self, doom: impl Fn() -> bool + Send + Sync + 'static) {
+        self.1 = Some(Box::new(doom));
+    }
+}
 
 impl Drop for Slot {
     fn drop(&mut self) {
@@ -45,12 +53,12 @@ impl Drop for Slot {
 /// bounded for all programs together as for one (`limits::threads`).
 pub fn reserve() -> Option<Slot> {
     if let Some(t) = free_slot() {
-        return Some(Slot(t));
+        return Some(Slot(t, None));
     }
     if ALL.lock().len() >= crate::limits::threads() as usize || (crate::mem::spare() as u64) < 8 << 20 {
         return None;
     }
-    new_slot(try_stack()?).map(Slot)
+    new_slot(try_stack()?).map(|t| Slot(t, None))
 }
 
 /// A slot of an ended thread whose stack is free.
@@ -295,11 +303,11 @@ fn start_user(
     if windows64 {
         data = [cpu::USER_DATA as u16, cpu::USER_DATA as u16, 0, 0];
     }
-    let debug = Arc::default();
-    super::debug::register(process, clear_tid, &debug);
+    let control: Arc<Control> = Arc::default();
+    super::control::register(process, tid, clear_tid, &control);
     let user = Box::new(User {
         fpu,
-        debug,
+        control: control.clone(),
         root,
         compat_root,
         fs_base,
@@ -316,7 +324,15 @@ fn start_user(
         clear_tid,
         blocked: super::blocked_signals(), // a new thread (clone, fork) has the mask of the one that makes it
     });
+    let mut slot = slot;
     let t = slot.0;
+    if let Some(doom) = slot.1.take() {
+        control.start_suspended(doom);
+    }
+    if inherit {
+        super::perf::inherit(&control);
+    }
+    control.attach(t);
     core::mem::forget(slot); // taken
     start_thread(t, |th| {
         let frame = (th.stack - 256) as *mut Frame;
@@ -337,12 +353,15 @@ pub fn exit_user() {
 
 /// The running thread is done; it is never queued again.
 fn finish(user: bool) {
-    with_local(|rq, _| {
+    with_local(|rq, cpu| {
         let t = rq.current;
         rq.remove_sleeper(t);
         let t = unsafe { &mut *t };
         t.state = State::Done;
         if user && let Some(user) = t.user.take() {
+            // what was counted goes to the events, and no counter stays on for the next thread
+            super::perf::switch_out(cpu, &user.control, true);
+            user.control.end();
             user.done.store(true, Ordering::Release);
         }
     });

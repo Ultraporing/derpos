@@ -92,7 +92,7 @@ pub(super) fn run_with(
             task::spawn_user16(slot, s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data)
         }
         (None, Some(s)) => {
-            let frame = Frame::user32(s.entry, s.stack);
+            let frame = s.frame();
             let tid = task::reserve_tid();
             process.name_thread(s.teb, tid);
             task::spawn_win32(slot, frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb, 0, tid)
@@ -106,6 +106,7 @@ pub(super) fn run_with(
             own_view => task::spawn_user32(slot, entry, stack, process.root, own_view, pointer as usize),
         },
     };
+    own.first.store(tid, Ordering::Release);
     own.targets.add(tid, handle.clone());
     own.unlock();
     shared.input_end.store(keys.is_none(), Ordering::Release);

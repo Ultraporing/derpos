@@ -91,6 +91,7 @@ fn main() {
         Some("mm") => mm::run(),
         Some("hostile") => hostile::run(),
         Some("isa") => isa::run(),
+        Some("perf-exec") => isa::perf::after_exec(),
         Some("avx") => {
             #[target_feature(enable = "avx")]
             fn lanes(step: f32, rounds: u32) -> f32 {

@@ -18,7 +18,8 @@ programs (they see the processor's own answer).
 | UMONITOR, UMWAIT, TPAUSE | IA32_UMWAIT_CONTROL = 100000 (as Linux) | none | CPUID |
 | MCOMMIT | EFER.MCOMMIT | none | CPUID |
 | Alignment check (EFLAGS.AC) | CR0.AM | flags | `SIGBUS`, `STATUS_DATATYPE_MISALIGNMENT` |
-| Hardware breakpoints (Windows programs) | `SetThreadContext`, `CONTEXT_DEBUG_REGISTERS` | DR0 to DR3, DR6, DR7 | `EXCEPTION_SINGLE_STEP` |
+| Hardware breakpoints | Windows: `SetThreadContext`; Linux: `perf_event_open` | DR0 to DR3, DR6, DR7 | `EXCEPTION_SINGLE_STEP`; counts, `SIGTRAP` |
+| Performance counters (RDPMC) | CR4.PCE while the thread has a mapped event | the general counters, saved per thread | the event's mapped page |
 | BMI1, BMI2, ADX, POPCNT, LZCNT, MOVBE, CMPXCHG16B, RDRAND, RDSEED, CLFLUSH(OPT), CLWB, CLZERO, CLDEMOTE, PREFETCHW, MOVDIRI, MOVDIR64B, SERIALIZE, MONITORX, MWAITX | nothing needed | none | CPUID |
 
 Kernel safety: the kernel never relies on the program's GS base (only `syscall` entry and the way back to a 32 bit
@@ -36,7 +37,6 @@ are permitted (the frame records size and features as Linux does), a new thread 
 
 | Feature | Why |
 | --- | --- |
-| RDPMC | performance counters are not offered; faults, as on Linux without a perf event |
 | SGX (ENCLU), Key Locker (AESKLE), ENQCMD, user interrupts (SENDUIPI), PTWRITE | need a kernel driver or keys and tables that the system loads; none exists |
 | CET shadow stacks, LAM | opt-in features of the system; not implemented |
 | MPX, LWP | withdrawn by the vendors |
@@ -53,29 +53,51 @@ are permitted (the frame records size and features as Linux does), a new thread 
   ignores hits of its own accesses. `#DB` has a stack of its own, so a breakpoint held back by `mov ss` cannot run the
   kernel on the program's stack.
 
+## Other threads' registers (Windows programs)
+
+`SuspendThread` returns when the thread runs no instruction of its own any more: the scheduler parks it instead of
+letting it return to user mode (a system call of it goes on until then). `GetThreadContext` and `SetThreadContext`
+handle control, integer, segment, x87 and XMM, debug and extended (XSTATE) registers of 64 and 32 bit threads,
+suspended or not (a running one is stopped for the call), the calling thread and the first thread of a child.
+`InitializeContext(2)` and `CopyContext` are there. What a program hands in is filtered: only the user's flags count,
+segment registers stay, MXCSR loses reserved bits, debug addresses of the kernel switch their slot off, and an
+instruction pointer that is no address faults in the program. A context set on a thread inside a system call goes into
+its registers when the call is over, over the call's result. As on Windows a new thread starts in a stub
+(RtlUserThreadStart) with its function in RCX and the parameter in RDX (32 bit: EAX and EBX), the first thread of a
+child started suspended with its entry point and the process block. The CONTEXT of an exception holds the x87 and XMM
+registers, which derpbase's dispatcher stores there. A suspended thread does not outlive its program.
+
+## Performance events (Linux programs)
+
+`perf_event_open` as with `perf_event_paranoid` 2: `exclude_kernel` is required. Software events (clocks, context
+switches, migrations, page faults), up to four breakpoints or watchpoints, and hardware and raw events where the
+processor has a performance monitoring unit that DerpOS knows (Intel's architectural one, AMD's core counters), else
+`ENOENT`. Events belong to a thread of the program or of one it forked, with groups, `inherit` and `enable_on_exec`;
+more hardware events than counters take turns at each task switch and timer tick. `sigtrap` needs `remove_on_exec`. `mmap` gives the page for reading with RDPMC.
+Every counter a program could reach that is not its own is off and zero. No software emulator here has a PMU: **the
+counter driver and RDPMC have never run** (hardware test list).
+
 ## Differences from Linux and Windows
 
-- `GetThreadContext` and `SetThreadContext` know the debug registers only; a request for other parts fails with
-  `ERROR_NOT_SUPPORTED`, as a running thread cannot be stopped (`SuspendThread`). `InitializeContext` and
-  `CopyContext` are missing.
-- RDPMC faults. Linux allows it to a process that maps a hardware performance event; DerpOS has no `perf_event_open`
-  and no performance counter driver.
-- Linux programs have no hardware breakpoints (no `ptrace`, no `perf_event_open`).
+- No sampling into a ring buffer (`sample_period` only for breakpoints: `sigtrap` or an `O_ASYNC` signal without
+  records), no `ptrace`, no system wide or kernel counting.
+- RDPMC faults in Windows programs, as on Windows.
 - `ARCH_REQ_XCOMP_GUEST_PERM` and shadow stack calls of `arch_prctl` are not there.
 
 ## Guests
 
-Virtual machines see an allow list ([guest.md](guest.md)): x87 to AVX2, AVX-512, protection keys, the instructions
-without state of their own, and WAITPKG under VT-x. AMX is not offered to guests: it needs XFD and its MSRs
-virtualised and the tile state loaded around each entry, and none of that could run anywhere here. DOS programs are
-told of FPU, TSC, CX8, CMOV and MMX.
+Virtual machines see an allow list ([guest.md](guest.md)): x87 to AVX2, AVX-512, protection keys, AMX (with XFD, where
+the host has it), the instructions without state of their own, and WAITPKG under VT-x. Guests have no performance
+counters. DOS programs are told of FPU, TSC, CX8, CMOV and MMX.
 
 ## Tests
 
 `derptool regress --only cpu-isa` runs `hello-std isa` and `hello-winstd isa`: each instruction that CPUID names in a
 child of its own, then the state tests, on QEMU `max` (two processors) and `core2duo`, and on Bochs' Sapphire Rapids
 when `BOCHS_DIR` is set. The 32 bit signal frame and CONTEXT are checked by the `stick` group (`XLIBC.ELF`,
-`Z32C.EXE`), guest protection keys by `vmtest` (AMD-V). Guest AVX-512 and WAITPKG have not run (no emulator here
-offers them to a guest), and QEMU does not check alignment (Bochs does). QEMU's software emulation has no AVX-512, WAITPKG, APX or AMX. Bochs 3.1 reports neither
+`Z32C.EXE`), guest protection keys by `vmtest` (AMD-V). `cpu-isa` also suspends, reads and changes threads
+(`hello-winstd isa`) and opens performance events (`hello-std isa`). Guest AVX-512, AMX and WAITPKG have not run (no
+emulator here offers them to a guest), and QEMU does not check alignment (Bochs does). QEMU's software emulation has
+no AVX-512, WAITPKG, APX or AMX. Bochs 3.1 reports neither
 AMX nor protection keys and refuses the tile bits in XCR0, so **none of the AMX code (XFD, `#NM`, permission, large
 areas, signal frames with tiles) has ever run**: it waits for a real Intel processor (hardware test list).

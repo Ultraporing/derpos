@@ -66,6 +66,11 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS *pointers) {
         }
         context->Eip += 2; // mov eax, [ecx]
     } else if (code == EXCEPTION_SINGLE_STEP) {
+        // the x87 and XMM registers are in the CONTEXT, in both forms
+        if ((context->ContextFlags & (CONTEXT_FLOATING_POINT | CONTEXT_EXTENDED_REGISTERS)) !=
+                (CONTEXT_FLOATING_POINT | CONTEXT_EXTENDED_REGISTERS) ||
+            (context->FloatSave.ControlWord & 0xFFFF) == 0)
+            return EXCEPTION_CONTINUE_SEARCH;
         hits++;
         context->EFlags |= 0x10000; // RF
     } else {
@@ -113,6 +118,41 @@ static int registers(void) {
     return ok && hits == 2;
 }
 
+// Other threads' registers. A new thread starts in a stub (RtlUserThreadStart) with its function in EAX and the
+// parameter in EBX, where they may be changed.
+static volatile LONG reached;
+
+static DWORD WINAPI never(void *parameter) {
+    reached = 1;
+    return 0;
+}
+
+static DWORD WINAPI instead(void *parameter) {
+    reached = (LONG)(INT_PTR)parameter;
+    return 0;
+}
+
+static DWORD WINAPI spinning(void *parameter) {
+    for (;;)
+        YieldProcessor();
+}
+
+static int contexts(void) {
+    CONTEXT context = {0};
+    HANDLE thread = CreateThread(NULL, 0, never, (void *)41, CREATE_SUSPENDED, NULL);
+    int ok;
+    context.ContextFlags = CONTEXT_FULL;
+    ok = thread && GetThreadContext(thread, &context) && context.Eax == (DWORD)never && context.Ebx == 41;
+    context.Eax = (DWORD)instead;
+    ok &= SetThreadContext(thread, &context) && ResumeThread(thread) == 1;
+    ok &= WaitForSingleObject(thread, 20000) == 0 && reached == 41;
+    CloseHandle(thread);
+    // one stays suspended when the program ends: it ends quietly, and the exit code stays
+    thread = CreateThread(NULL, 0, spinning, NULL, 0, NULL);
+    Sleep(20);
+    return ok && thread && SuspendThread(thread) == 0;
+}
+
 int main(int argc, char **argv) {
     atexit(at_exit);
     printf("c32: hello %d %.3f %lld %s\n", 42, 2.5, 1234567890123LL, argc > 1 ? argv[1] : "-");
@@ -146,5 +186,6 @@ int main(int argc, char **argv) {
     printf("c32: gone %d\n", fopen("C32.TXT", "r") == NULL);
     printf("c32: threads %s\n", threads() ? "ok" : "BROKEN");
     printf("c32: registers %s\n", registers() ? "ok" : "BROKEN");
+    printf("c32: contexts %s\n", contexts() ? "ok" : "BROKEN");
     return 7;
 }

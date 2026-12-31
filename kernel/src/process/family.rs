@@ -49,6 +49,7 @@ impl Process {
             view => task::spawn_thread32(slot, first, child.root, view, pointer, 0, task::segments32()),
         };
         own.targets.add(tid, handle.clone());
+        own.first.store(tid, Ordering::Release);
         own.unlock();
         self.shared.table.lock().push((id, own.clone()));
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
@@ -132,6 +133,7 @@ impl Process {
             task::set_fs_base(0);
         }
         task::reset_vector_state();
+        task::on_exec();
         if self.compat_root == 0 {
             task::set_gs_base(new.gs_base); // after the selectors, a null one clears the base
         }

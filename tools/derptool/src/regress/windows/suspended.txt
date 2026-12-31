@@ -12,4 +12,7 @@ resume: 1
 waited: 0, codes (6, 6)
 terminate: 1
 waited: 0, codes (7, 7)
+context: true true true
+resume: 1
+waited: 0, codes (9, 9)
 suspended: done

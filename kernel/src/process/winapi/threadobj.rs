@@ -2,18 +2,24 @@
 
 use super::*;
 use sync::{
-    ABANDONED, COUNT, CURRENT_THREAD, EXIT_CODE, FUNCTION, MUTEX, PRIORITY, PROCESS, REFERENCES, STATE, STILL_ACTIVE,
-    THREAD,
+    ABANDONED, CURRENT_THREAD, EXIT_CODE, FUNCTION, MUTEX, PRIORITY, PROCESS, REFERENCES, STATE, STILL_ACTIVE, THREAD,
 };
 
 impl Process {
-    /// The handle of a thread object for a new thread; `suspended` threads wait in `ThreadGate` for `ResumeThread`.
-    pub(in crate::process) fn new_thread_object(&mut self, function: u64, suspended: bool) -> u64 {
-        let handle = self.new_object(THREAD, 1, suspended as u32);
+    /// The handle of a thread object for a new thread.
+    pub(in crate::process) fn new_thread_object(&mut self, function: u64) -> u64 {
+        let handle = self.new_object(THREAD, 1, 0);
         if handle != 0 {
             usercopy::write(handle + FUNCTION, function);
         }
         handle
+    }
+
+    /// Says when this program ends, for a suspended thread of it: that one then goes without running again.
+    pub(in crate::process) fn doom(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let (own, shared) = (self.own.clone(), self.shared.clone());
+        let ending32 = self.ending32();
+        move || own.exiting.load(Ordering::Acquire) || shared.kill.load(Ordering::Acquire) || ending32()
     }
 
     /// The object of the calling thread.
@@ -36,20 +42,17 @@ impl Process {
         (self.object_kind(handle) == Some(THREAD)).then_some(handle)
     }
 
-    /// Where a thread that was created suspended waits for `ResumeThread`. Its handle, or None if it is to end.
-    pub(in crate::process) fn wait_resumed(&mut self) -> Option<u64> {
-        let handle = self.thread_handle(task::clear_tid())?;
-        loop {
-            let suspended = self.word(handle, COUNT).load(Ordering::Acquire);
-            if suspended == 0 {
-                // what `SetThreadContext` gave the thread while it waited
-                task::reload_watches();
-                return Some(handle);
-            }
-            if self.futex_wait_until(handle + COUNT, suspended as u64, None) == EINTR || self.interrupted() {
-                return None;
-            }
-        }
+    /// `SuspendThread`: returns once the thread runs no instruction any more, without keeping the process meanwhile
+    /// (the other thread may wait for it).
+    pub(in crate::process) fn suspend_thread(
+        &mut self,
+        thread: &task::Control,
+        doom: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Option<u32> {
+        self.own.unlock();
+        let before = thread.suspend(doom);
+        self.own.lock();
+        before
     }
 
     /// The calling thread ends with `code`: it is remembered for `GetExitCodeThread`, and the mutexes it still holds
@@ -177,35 +180,34 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             boolean(new.is_some())
         }
-        // a suspended thread starts here and goes on to its function when it was resumed
+        // where a new 32 bit thread's stub passes before its function
         "ThreadGate" => {
-            let Some(handle) = p.wait_resumed() else { return Done::ThreadExit(0) };
+            let Some(handle) = p.thread_handle(task::clear_tid()) else { return Done::ThreadExit(0) };
             let function = usercopy::read::<u64>(handle + FUNCTION);
             Done::Enter(function, rsp, [a[0], 0, 0, 0])
         }
         "ResumeThread" | "SuspendThread" => {
+            let resume = name == "ResumeThread";
             if p.object_kind(a[0]) == Some(PROCESS) {
-                return Done::Return(p.child_thread_count(a[0], name == "ResumeThread"));
+                return Done::Return(p.child_thread_count(a[0], resume));
             }
             let Some(handle) = p.thread_handle(a[0]) else {
                 p.set_error(6);
                 return Done::Return(0xFFFF_FFFF);
             };
-            let count = p.word(handle, COUNT);
-            let suspended = count.load(Ordering::Acquire);
-            if name == "ResumeThread" {
-                if suspended > 0 {
-                    count.store(suspended - 1, Ordering::Release);
-                    p.futex_wake(handle + COUNT, u64::MAX);
+            let thread = task::control(Some(handle).filter(|&h| h != task::clear_tid()));
+            let before = match thread {
+                Some(thread) if resume => Some(thread.resume()),
+                Some(thread) => p.suspend_thread(&thread, p.doom()),
+                None => resume.then_some(0), // it has ended
+            };
+            match before {
+                Some(before) => Done::Return(before as u64),
+                None => {
+                    p.set_error(5);
+                    Done::Return(0xFFFF_FFFF)
                 }
-            } else if suspended > 0 && suspended < 127 {
-                count.store(suspended + 1, Ordering::Release);
-            } else {
-                // a running thread cannot be stopped: saying it was would be worse than refusing
-                p.set_error(5);
-                return Done::Return(0xFFFF_FFFF);
             }
-            Done::Return(suspended as u64)
         }
         "GetExitCodeThread" => {
             let Some(handle) = p.thread_handle(a[0]) else {

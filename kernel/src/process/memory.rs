@@ -269,6 +269,20 @@ impl Process {
         Some(start)
     }
 
+    /// Maps `frame`, which somebody else owns, where the kernel chooses, with `pages - 1` pages of the program's own
+    /// behind it.
+    pub(super) fn map_frame_and_room(&mut self, frame: u64, pages: u64, protection: u64) -> Option<u64> {
+        let start = self.place(pages, 1)?;
+        if pages > 1 && !self.fill(start + PAGE, pages - 1, protection & 3) {
+            return None;
+        }
+        let entry = self.entry(start, true).ok().flatten()?;
+        let write = if protection & 2 != 0 { WRITABLE } else { 0 };
+        // SAFETY: the entry of a page of the program's window that maps nothing
+        unsafe { *entry = frame | PRESENT | USER | NO_EXECUTE | ALIAS | EXACT | write }
+        Some(start)
+    }
+
     /// Takes the pages of an alias away again.
     pub(super) fn drop_alias(&mut self, start: u64, pages: u64) {
         self.unmap(start, pages);

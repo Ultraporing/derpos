@@ -55,4 +55,5 @@ pub fn run() {
         println!("isa: fs base per thread {kept}");
     }
     crate::context::run();
+    crate::stopped::run();
 }

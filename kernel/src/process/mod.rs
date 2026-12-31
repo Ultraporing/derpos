@@ -37,6 +37,7 @@ mod maphint;
 mod memory;
 mod named;
 mod native;
+mod perf;
 mod pipe;
 mod poll;
 mod procdir;
@@ -238,15 +239,16 @@ pub struct Process {
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
     own: Arc<Own>,
-    handlers: [SigAction; 65],        // by signal number
-    keys: u16,                        // the protection keys it has allocated
-    signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
-    cwd: String,                      // chdir: an absolute path, empty until the program changes directory
-    name: [u8; 16],                   // prctl PR_SET_NAME
-    command: Vec<u8>,                 // /proc/self/cmdline: the arguments, each ended by NUL
-    exe: String,                      // /proc/self/exe
-    cloexec: BTreeSet<u64>,           // the descriptors that execve closes
-    passed: Option<sock::Passed>,     // the descriptors the last read of a socket brought, until `recvmsg` takes them
+    handlers: [SigAction; 65],           // by signal number
+    keys: u16,                           // the protection keys it has allocated
+    signal_stack: Option<(u64, u64)>,    // sigaltstack: start and size
+    cwd: String,                         // chdir: an absolute path, empty until the program changes directory
+    name: [u8; 16],                      // prctl PR_SET_NAME
+    command: Vec<u8>,                    // /proc/self/cmdline: the arguments, each ended by NUL
+    exe: String,                         // /proc/self/exe
+    cloexec: BTreeSet<u64>,              // the descriptors that execve closes
+    perf_mapped: Vec<Arc<perf::PerfFd>>, // events whose metadata page is mapped
+    passed: Option<sock::Passed>, // the descriptors the last read of a socket brought, until `recvmsg` takes them
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -283,14 +285,14 @@ struct Own {
     exiting: AtomicBool,              // the whole process is ending
     ended: AtomicBool,                // the last thread is gone and the exit code is in place
     live: AtomicU32,                  // threads that have not ended
-    suspended: AtomicU32, // a Windows child started with CREATE_SUSPENDED: how often it must be resumed (processes.rs)
-    pending: AtomicU64,   // signals sent, not yet delivered (bit n-1 is signal n)
+    first: AtomicU32,                 // the thread id of the first one
+    pending: AtomicU64,               // signals sent, not yet delivered (bit n-1 is signal n)
     targets: thread_signals::Targets, // every thread, and the signals sent to one of them
-    execing: AtomicU32,   // the thread in `execve`, whose others have to end; 0: none
+    execing: AtomicU32,               // the thread in `execve`, whose others have to end; 0: none
     threads: Lock<Vec<task::Handle>>, // all but the first
-    parent: Weak<Own>,    // who gets SIGCHLD when this process ends (fork)
-    child_gone: AtomicU64, // the last child that ended: its id << 32 | exit code
-    alarm: AtomicU64,     // the tick at which SIGALRM is due, 0: none (alarm.rs)
+    parent: Weak<Own>,                // who gets SIGCHLD when this process ends (fork)
+    child_gone: AtomicU64,            // the last child that ended: its id << 32 | exit code
+    alarm: AtomicU64,                 // the tick at which SIGALRM is due, 0: none (alarm.rs)
     alarm_interval: AtomicU64,
     image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,         // pages of memory it holds (its `pages`), for the task manager
@@ -389,6 +391,7 @@ impl Process {
             exe: String::new(),
             cloexec: BTreeSet::new(),
             passed: None,
+            perf_mapped: Vec::new(),
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
@@ -436,6 +439,9 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
     }
     let mut code = 139;
     if let Some(p) = current() {
+        if let Some(handled) = perf::fault(p, frame) {
+            return handled;
+        }
         if !p.windows && p.win16.is_none() {
             code = exit_code_of(frame.vector, frame.error);
         }

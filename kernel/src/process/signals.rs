@@ -21,8 +21,9 @@ pub(super) struct Info {
     pub pid: u32,
     pub status: u32,
     pub address: u64,
-    pub fault: bool,    // `address` is in the siginfo, not the sender
-    pub trap: [u64; 3], // vector, error code, CR2
+    pub fault: bool,       // `address` is in the siginfo, not the sender
+    pub trap: [u64; 3],    // vector, error code, CR2
+    pub perf: Option<u64>, // TRAP_PERF: the event's `sig_data`
 }
 
 impl Info {
@@ -36,6 +37,11 @@ impl Info {
         if self.fault {
             let width = if wide { 8 } else { 4 };
             bytes[union..union + width].copy_from_slice(&self.address.to_le_bytes()[..width]);
+            if let Some(data) = self.perf {
+                // si_perf_data, then si_perf_type: PERF_TYPE_BREAKPOINT
+                bytes[union + width..union + 2 * width].copy_from_slice(&data.to_le_bytes()[..width]);
+                bytes[union + 2 * width..][..4].copy_from_slice(&5u32.to_le_bytes());
+            }
         } else {
             bytes[union..union + 4].copy_from_slice(&self.pid.to_le_bytes());
             bytes[union + 8..union + 12].copy_from_slice(&self.status.to_le_bytes());
