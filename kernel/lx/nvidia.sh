@@ -11,8 +11,19 @@ set +e   # failures are handled one by one
 tarball=$work/open-gpu-kernel-modules-$NVIDIA_VERSION.tar.gz
 nvidia=$work/open-gpu-kernel-modules-$NVIDIA_VERSION
 url=https://github.com/NVIDIA/open-gpu-kernel-modules/archive/refs/tags/$NVIDIA_VERSION.tar.gz
-[ -f "$tarball" ] || { wget -q -O "$tarball.part" "$url" && mv "$tarball.part" "$tarball"; }
-echo "$NVIDIA_SHA256  $tarball" | sha256sum -c - >/dev/null || { echo "wrong checksum: $tarball"; exit 1; }
+sum_ok() { echo "$NVIDIA_SHA256  $1" | sha256sum -c - >/dev/null 2>&1; }
+if [ ! -f "$tarball" ]; then
+    wget -q -O "$tarball.part" "$url" ||
+        { rm -f "$tarball.part"; echo "download failed: $url (check the network of the VM and run again)"; exit 1; }
+    sum_ok "$tarball.part" || {
+        rm -f "$tarball.part"
+        echo "wrong checksum of the download from $url: run again; if it stays, check the pinned NVIDIA_SHA256"
+        exit 1
+    }
+    mv "$tarball.part" "$tarball" || exit 1
+fi
+sum_ok "$tarball" ||
+    { echo "wrong checksum: $tarball (removed, run again to download it anew)"; rm -f "$tarball"; exit 1; }
 [ -f "$nvidia/.unpacked" ] ||
     { rm -rf "$nvidia"; tar -C "$work" -xzf "$tarball" && touch "$nvidia/.unpacked"; } || exit 1
 
@@ -25,7 +36,8 @@ if ! grep -q 'NV_PERCPU_MM_COUNTER) && defined(CONFIG_SMP)' "$nvidia/kernel-open
 fi
 
 emul_symbols=$work/emul.symbols
-llvm-nm --defined-only "$work/emul/emul.ko" | awk '{print $3}' | sort -u >"$emul_symbols"
+llvm-nm --defined-only "$work/emul/emul.ko" >"$work/nm" || exit 1
+awk '{print $3}' "$work/nm" | sort -u >"$emul_symbols"
 . "$here/drm.sh"
 # the source tree keeps no objects of the whole-kernel build below
 trap 'make -s LLVM=1 clean; rm -f Module.symvers vmlinux.symvers' EXIT
@@ -55,11 +67,13 @@ for name in $MODULES; do
     module=$nvidia/kernel-open/$name.ko
     [ -f "$module" ] || { echo "$name.ko was not built"; exit 1; }
     cp "$module" "$out/$name.ko" && llvm-strip --strip-debug "$out/$name.ko" || exit 1
-    llvm-nm -u "$out/$name.ko" | awk '{print $2}' | sort -u >"$out/$name.undefined"
-    llvm-nm --defined-only --extern-only "$out/$name.ko" | awk '{print $3}' >>"$work/nvidia.defined"
+    llvm-nm -u "$out/$name.ko" >"$work/nm" || exit 1
+    awk '{print $2}' "$work/nm" | sort -u >"$out/$name.undefined"
+    llvm-nm --defined-only --extern-only "$out/$name.ko" >"$work/nm" || exit 1
+    awk '{print $3}' "$work/nm" >>"$work/nvidia.defined"
 done
 sort -u "$work/nvidia.defined" "$work/gpu.have" >"$work/nvidia.have"
-list_exports
+list_exports || exit 1
 
 # nvidia.lacks: symbol, group, exporting file, number of importers, importers
 for name in $MODULES; do

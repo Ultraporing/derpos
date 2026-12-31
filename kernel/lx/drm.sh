@@ -5,12 +5,15 @@ list_exports() {
     # symbol, exporting file
     # nommu.c is not built (the MMU is on) and would be named instead of vmalloc.c. A tracepoint is exported under
     # the names of its parts.
-    find arch/x86 block crypto drivers fs init ipc kernel lib mm net -name '*.[ch]' ! -path mm/nommu.c |
-        xargs grep -HE '^EXPORT_(SYMBOL|TRACEPOINT)[A-Z_]*\(' |
+    find arch/x86 block crypto drivers fs init ipc kernel lib mm net -name '*.[ch]' ! -path mm/nommu.c \
+        >"$work/sources" || return 1
+    # (grep's status says only that some file has no export: the result is checked for being empty instead)
+    <"$work/sources" xargs grep -HE '^EXPORT_(SYMBOL|TRACEPOINT)[A-Z_]*\(' |
         sed -E 's/^([^:]+):(EXPORT_[A-Z_]*)\([[:space:]]*([A-Za-z0-9_]+).*/\3 \1 \2/' |
         awk '$3 ~ /TRACEPOINT/ {print "__tracepoint_" $1, $2; print "__traceiter_" $1, $2
                 print "__SCK__tp_func_" $1, $2; next}
-            {print $1, $2}' | sort -k1,1 -u >"$work/exports"
+            {print $1, $2}' | sort -k1,1 -u >"$work/exports" &&
+        [ -s "$work/exports" ] || { echo "no list of the kernel's exports"; return 1; }
 }
 
 # The GPU drivers (#321): DRM core, its helpers, virtio-gpu and Linux's virtio core. gpu.lacks names, for every
@@ -19,10 +22,10 @@ build_gpu() {
     for sym in VIRTIO_MENU VIRTIO_PCI DRM DRM_VIRTIO_GPU DRM_VIRTIO_GPU_KMS; do
         case $sym in VIRTIO_MENU | DRM_VIRTIO_GPU_KMS) echo "CONFIG_$sym=y" ;; *) echo "CONFIG_$sym=m" ;; esac
     done >>.config
-    make -s LLVM=1 olddefconfig
+    make -s LLVM=1 olddefconfig || return 1
     grep -E '^CONFIG_(SMP|MMU|VIRTIO[A-Z_]*|DRM[A-Z_]*|DMA_SHARED_BUFFER|SYNC_FILE)=' .config | tr '\n' ' '
     echo
-    make -s LLVM=1 -j"$jobs" modules_prepare
+    make -s LLVM=1 -j"$jobs" modules_prepare || return 1
     # modules of an earlier build must not stand in for ones this build did not make
     find drivers/virtio drivers/gpu/drm -name '*.ko' -delete || return 1
     for dir in drivers/virtio drivers/gpu/drm; do
@@ -46,7 +49,7 @@ build_gpu() {
         echo "$name" >>"$work/gpu.modules"
     done
     sort -u "$work/gpu.defined" "$emul_symbols" >"$work/gpu.have"
-    list_exports
+    list_exports || return 1
     while read -r name; do
         comm -23 "$out/$name.undefined" "$work/gpu.have" | sed "s/$/ $name/"
     done <"$work/gpu.modules" | sort >"$work/gpu.users"
