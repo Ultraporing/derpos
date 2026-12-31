@@ -51,10 +51,16 @@ mod with {
         if active() {
             return Ok(());
         }
-        let device = virtio_gpu().ok_or("there is no virtio-gpu in this machine")?;
+        // the virtio-gpu, else an AMD card, whose own driver DerpOS does not have: it shows the firmware's picture
+        let device = virtio_gpu();
+        let set = match device {
+            Some(_) => gpu::Set::Virtio,
+            None if amd_card() => gpu::Set::Amd,
+            None => return Err(String::from("there is no virtio-gpu and no AMD card in this machine")),
+        };
         let size = console::framebuffer().map(|f| (f.1 as u32, f.2 as u32)).unwrap_or((0, 0));
         let mut released = false;
-        let shown = gpu::start(|| {
+        let shown = gpu::start(set, || {
             released = true;
             stop_native();
         })
@@ -67,18 +73,32 @@ mod with {
                 adopt(picture);
                 crate::display::start_flusher();
                 crate::display::damage_all();
-                println!("display: virtio-gpu (Linux) {}x{}", picture.width, picture.height);
+                let name = if set == gpu::Set::Amd { "amdgpu" } else { "virtio-gpu" };
+                println!("display: {name} (Linux) {}x{}", picture.width, picture.height);
                 Ok(())
             }
             Err(e) => {
-                if released {
+                if released && let Some(device) = device {
                     // whatever the drivers started must not go on using the device
                     native::reset(device);
                     crate::display::init();
+                } else if released {
+                    console::use_firmware_framebuffer();
+                    screen::resized();
+                    // no reset brings the card back to what the firmware set up
+                    println!("display: the AMD card did not come up. If the screen stays dark or garbled, restart");
+                    println!("display: the machine (`reboot`, or the power button).");
                 }
                 Err(e)
             }
         }
+    }
+
+    /// A display controller of AMD (class 0x03)?
+    fn amd_card() -> bool {
+        let mut found = false;
+        crate::pci::for_each(|f| found |= f.read(0) & 0xFFFF == 0x1002 && f.read(8) >> 24 == 3);
+        found
     }
 
     fn stop_native() {

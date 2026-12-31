@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Linux's amdgpu (#321, with its display code, TTM and the GPU scheduler) builds unchanged and links against the driver
+  layer of kernels with Linux drivers; `display linux` takes it for an AMD card, with firmware from `firmware get
+  amdgpu`. No AMD card exists in QEMU, so it has never driven one; `lxmod gpu` loads it without one and checks what
+  the layer gives it.
 - Power (#94): processor idle states (MWAIT, the firmware's `_CST`, HLT), frequency control (Intel HWP and SpeedStep, AMD CPPC and P-states, turbo/boost) with the `power` command and the settings `Power.Profile` and `Power.Boost`, temperature, throttling and RAPL power readings, and Linux's `/sys` files for them ([docs/power.md](docs/power.md)). Untried on real hardware (#333).
 - Linux programs run with `run` have a `/bin/sh` (#94): the kernel holds dash, so `system()`, `popen()`,
   `#!/bin/sh` scripts and gdb's start through the shell work on every volume (building it: `derptool dash`). A 32 bit

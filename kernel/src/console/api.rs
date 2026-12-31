@@ -63,6 +63,12 @@ pub fn firmware_moved(fb: *mut u32) {
     (c.fb, c.firmware.0) = (fb, fb);
 }
 
+/// Where the firmware's framebuffer is, as the console reaches it (0: there is none).
+#[cfg(feature = "linux-drivers")]
+pub fn firmware_framebuffer() -> u64 {
+    CONSOLE.lock().firmware.0 as u64
+}
+
 /// Back to the firmware's framebuffer (after a display device failed).
 pub fn use_firmware_framebuffer() {
     let mut c = CONSOLE.lock();

@@ -1,7 +1,6 @@
 // The rest of what DRM and virtio import: facts about a machine without firmware display drivers, VGA arbitration or
 // I2C, and a few string helpers.
 #include <linux/delay.h>
-#include <linux/i2c.h>
 #include <linux/kernel.h>
 #include <linux/moduleparam.h>
 #include <linux/panic.h>
@@ -30,47 +29,12 @@ static bool no_restricted_access(struct virtio_device *dev)
 
 bool (*virtio_check_mem_acc_cb)(struct virtio_device *dev) = no_restricted_access;
 
-// the FPU registers belong to DerpOS's threads: the paths that want them are not ours
-void kernel_fpu_begin_mask(unsigned int mask)
-{
-	panic("derp: a driver needs the FPU");
-}
-
-void kernel_fpu_end(void)
-{
-}
-
-// all mappings are write-back, the framebuffer too
-pteval_t __default_kernel_pte_mask = ~0;
-
-unsigned long cachemode2protval(enum page_cache_mode mode)
-{
-	return 0;
-}
-
-pgprot_t pgprot_writecombine(pgprot_t prot)
-{
-	return prot;
-}
-
-pgprot_t vm_get_page_prot(vm_flags_t flags)
-{
-	return __pgprot(0);
-}
-
-int set_pages_array_wb(struct page **pages, int count)
-{
-	return 0;
-}
-
-int set_pages_array_wc(struct page **pages, int count)
-{
-	return 0;
-}
-
+// the card the firmware drew on
 bool video_is_primary_device(struct device *dev)
 {
-	return false;
+	struct pci_dev *boot = vga_default_device();
+
+	return boot && dev == &boot->dev;
 }
 
 const char *video_get_options(const char *name)
@@ -90,11 +54,6 @@ int vga_get(struct pci_dev *dev, unsigned int resources, int interruptible)
 
 void vga_put(struct pci_dev *dev, unsigned int resources)
 {
-}
-
-int i2c_transfer(struct i2c_adapter *adapter, struct i2c_msg *messages, int count)
-{
-	return -EIO;
 }
 
 const struct cpumask *pci_irq_get_affinity(struct pci_dev *dev, int vector)

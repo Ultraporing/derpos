@@ -118,10 +118,13 @@ LX(int, pci_request_region, (struct pci_dev *dev, int bar, const char *name)) { 
 LX(bool, pci_msix_can_alloc_dyn, (struct pci_dev *dev)) { return false; }
 LX(void, pci_restore_msi_state, (struct pci_dev *dev)) { }
 LX(int, pci_sriov_configure_simple, (struct pci_dev *dev, int nr_virtfn)) { return -ENOSYS; }
-LX(void *, devm_ioremap_wc, (struct device *dev, unsigned long long start, unsigned long size)) { return (void *)start; }
+LX(void *, devm_ioremap_wc, (struct device *dev, unsigned long long start, unsigned long size))
+{
+	dk_set_caching(start, size, LX_WRITE_COMBINE);
+	return (void *)start;
+}
 LX(void *, vzalloc_node_noprof, (unsigned long size, int node)) { return kzalloc(size, GFP_KERNEL); }
 LX(unsigned long *, devm_bitmap_zalloc, (struct device *dev, unsigned int nbits, gfp_t flags)) { return kcalloc(BITS_TO_LONGS(nbits), sizeof(long), flags); }
-LX(int, __devm_add_action, (struct device *dev, void (*action)(void *), void *data, const char *name)) { return 0; }
 LX(int, strncasecmp, (const char *s1, const char *s2, size_t len))
 {
 	while (len--) {

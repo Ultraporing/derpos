@@ -16,11 +16,27 @@ const GPU_DRIVERS: &[&str] = &[
     "virtio_pci",
     "virtio_dma_buf",
     "drm_panel_orientation_quirks",
+    "i2c-core",
     "drm",
     "drm_shmem_helper",
     "drm_kms_helper",
     "derpkms",
     "virtio-gpu",
+    // amdgpu and what it sits on
+    "drm_panel_backlight_quirks",
+    "i2c-algo-bit",
+    "backlight",
+    "hwmon",
+    "drm_buddy",
+    "drm_exec",
+    "drm_suballoc_helper",
+    "gpu-sched",
+    "ttm",
+    "drm_display_helper",
+    "drm_ttm_helper",
+    "amdxcp",
+    "amdgpu",
+    "derpttm",
 ];
 
 const DRIVERS: &[&str] = &[

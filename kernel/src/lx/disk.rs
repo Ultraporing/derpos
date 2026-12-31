@@ -241,7 +241,7 @@ pub fn update(base: &str) -> Result<String, String> {
     let mut failed = false;
     let devices = devices();
     // the GPU drivers come as one set, for a machine that has a GPU they drive
-    let has_gpu = devices.iter().any(|d| d.starts_with(gpu::DEVICE));
+    let has_gpu = devices.iter().any(|d| d.starts_with(gpu::DEVICE) || d.starts_with(gpu::AMD_DEVICE));
     let fits = |name: &str, fits: bool| if gpu::owns(name) { has_gpu } else { fits };
     let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices, &fits, &mut |name| {
         let file = get(name, MAX_MODULE).ok();

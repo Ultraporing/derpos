@@ -190,40 +190,6 @@ void component_del(struct device *dev, const struct component_ops *ops)
 {
 }
 
-// ---- devres: what belongs to a device; released only on request, as no device goes away
-struct devres {
-	struct list_head list;
-	dr_release_t release;
-	u8 data[] __aligned(ARCH_DMA_MINALIGN);
-};
-
-void *__devres_alloc_node(dr_release_t release, size_t size, gfp_t gfp, int nid, const char *name)
-{
-	struct devres *res = kzalloc(struct_size(res, data, size), gfp);
-
-	if (!res)
-		return NULL;
-	INIT_LIST_HEAD(&res->list);
-	res->release = release;
-	return res->data;
-}
-
-void devres_add(struct device *dev, void *data)
-{
-	list_add_tail(&container_of(data, struct devres, data)->list, &dev->devres_head);
-}
-
-void devres_free(void *data)
-{
-	if (data)
-		kfree(container_of(data, struct devres, data));
-}
-
-void devm_release_action(struct device *dev, void (*action)(void *), void *data)
-{
-	action(data);
-}
-
 // ---- firmware descriptions: none
 bool device_property_present(const struct device *dev, const char *name)
 {
@@ -238,6 +204,182 @@ bool fwnode_device_is_available(const struct fwnode_handle *fwnode)
 struct fwnode_handle *fwnode_find_reference(const struct fwnode_handle *fwnode, const char *name, unsigned int index)
 {
 	return ERR_PTR(-ENOENT);
+}
+
+// there is no netlink socket anyone listens on for events
+int kobject_uevent(struct kobject *kobj, enum kobject_action action)
+{
+	return 0;
+}
+
+// ---- walking the registered devices and drivers
+int bus_for_each_dev(const struct bus_type *bus, struct device *start, void *data, device_iter_t fn)
+{
+	struct node *node;
+	int error = 0;
+
+	list_for_each_entry(node, &devices, list) {
+		struct device *dev = node->of;
+
+		if (start) {
+			start = start == dev ? NULL : start;
+			continue;
+		}
+		if (dev->bus == bus && (error = fn(dev, data)))
+			break;
+	}
+	return error;
+}
+
+int bus_for_each_drv(const struct bus_type *bus, struct device_driver *start, void *data,
+		     int (*fn)(struct device_driver *, void *))
+{
+	struct node *node;
+	int error = 0;
+
+	list_for_each_entry(node, &drivers, list) {
+		struct device_driver *drv = node->of;
+
+		if (start) {
+			start = start == drv ? NULL : start;
+			continue;
+		}
+		if (drv->bus == bus && (error = fn(drv, data)))
+			break;
+	}
+	return error;
+}
+
+// the first device after `start` that `match` takes, of this bus, class or parent (NULL: any)
+static struct device *find(const struct bus_type *bus, const struct class *cls, const struct device *parent,
+			   const struct device *start, const void *data, device_match_t match)
+{
+	struct node *node;
+
+	list_for_each_entry(node, &devices, list) {
+		struct device *dev = node->of;
+
+		if (start) {
+			start = start == dev ? NULL : start;
+			continue;
+		}
+		if ((bus && dev->bus != bus) || (cls && dev->class != cls) || (parent && dev->parent != parent))
+			continue;
+		if (match(dev, data))
+			return get_device(dev);
+	}
+	return NULL;
+}
+
+struct device *bus_find_device(const struct bus_type *bus, struct device *start, const void *data,
+			       device_match_t match)
+{
+	return find(bus, NULL, NULL, start, data, match);
+}
+
+struct device *class_find_device(const struct class *cls, const struct device *start, const void *data,
+				 device_match_t match)
+{
+	return find(NULL, cls, NULL, start, data, match);
+}
+
+struct device *device_find_child(struct device *parent, const void *data, device_match_t match)
+{
+	return parent ? find(NULL, NULL, parent, NULL, data, match) : NULL;
+}
+
+int device_for_each_child(struct device *parent, void *data, device_iter_t fn)
+{
+	struct node *node;
+	int error = 0;
+
+	list_for_each_entry(node, &devices, list) {
+		struct device *dev = node->of;
+
+		if (dev->parent == parent && (error = fn(dev, data)))
+			break;
+	}
+	return error;
+}
+
+int device_match_name(struct device *dev, const void *name)
+{
+	return sysfs_streq(dev_name(dev), name);
+}
+
+int device_match_fwnode(struct device *dev, const void *fwnode)
+{
+	return fwnode && dev_fwnode(dev) == fwnode;
+}
+
+int class_register(const struct class *cls)
+{
+	return 0;
+}
+
+void class_unregister(const struct class *cls)
+{
+}
+
+// without sysfs a group of attributes is nothing, as in Linux built that way
+int devm_device_add_group(struct device *dev, const struct attribute_group *group)
+{
+	return 0;
+}
+
+// no power management: a supplier needs no link to be there
+struct device_link *device_link_add(struct device *consumer, struct device *supplier, u32 flags)
+{
+	return NULL;
+}
+
+void device_link_del(struct device_link *link)
+{
+}
+
+// ---- firmware descriptions (ACPI, device tree): there are none
+void device_set_node(struct device *dev, struct fwnode_handle *fwnode)
+{
+	dev->fwnode = fwnode;
+}
+
+struct fwnode_handle *fwnode_handle_get(struct fwnode_handle *fwnode)
+{
+	return fwnode;
+}
+
+const void *device_get_match_data(const struct device *dev)
+{
+	return NULL;
+}
+
+int fwnode_irq_get_byname(const struct fwnode_handle *fwnode, const char *name)
+{
+	return -EINVAL;
+}
+
+int device_property_read_string(const struct device *dev, const char *name, const char **value)
+{
+	return -EINVAL;
+}
+
+int device_property_read_u32_array(const struct device *dev, const char *name, u32 *values, size_t count)
+{
+	return -EINVAL;
+}
+
+int device_add_software_node(struct device *dev, const struct software_node *node)
+{
+	return -EOPNOTSUPP;
+}
+
+void device_remove_software_node(struct device *dev)
+{
+}
+
+bool is_software_node(const struct fwnode_handle *fwnode)
+{
+	return false;
 }
 
 int kobject_uevent_env(struct kobject *kobj, enum kobject_action action, char *envp[])

@@ -69,10 +69,6 @@ LX(void, __trace_set_current_state, (int state)) { }
 LX(void, fs_reclaim_acquire, (gfp_t gfp)) { }
 LX(void, fs_reclaim_release, (gfp_t gfp)) { }
 LX(int, sysfs_emit, (char *buf, const char *fmt, ...)) { return 0; }
-LX(int, devm_request_threaded_irq, (void *dev, unsigned int irq, irq_handler_t handler, irq_handler_t thread_fn, unsigned long irqflags, const char *devname, void *dev_id))
-{
-	return request_threaded_irq(irq, handler, thread_fn, irqflags, devname, dev_id);
-}
 LX(int, bpf_prog_add, (void *prog, int i)) { return 0; }
 LX(void *, hwmon_device_register_with_info, (void *dev, const char *name, void *drvdata, const void *chip, const void *extra_groups)) { return ERR_PTR(-ENODEV); }
 LX(void, _raw_read_lock_bh, (void *lock)) { }

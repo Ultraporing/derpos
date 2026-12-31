@@ -53,6 +53,22 @@ unsigned long dk_time_us(void);
 // every address space of DerpOS shows (vmap). 0: no memory for the page tables.
 unsigned long dk_vmap(const unsigned long *pages, unsigned long count);
 void dk_vunmap(unsigned long address, unsigned long count);
+// Caching of pages and device memory: how the CPU reaches `size` bytes at the physical address `at` from now on.
+// Page table bits of a mapping say the same in DerpOS's order (x86 PWT: write combining, PCD with PWT: uncached).
+#define LX_WRITE_BACK 0
+#define LX_WRITE_COMBINE 1
+#define LX_UNCACHED 2
+int dk_set_caching(unsigned long at, unsigned long size, unsigned int mode); // 0, or -1 without memory for tables
+// each page of the block at `address` is freed by itself from now on; 0, or -1
+int dk_pages_split(unsigned long address);
+void dk_meminfo(unsigned long *total, unsigned long *free); // bytes of RAM
+unsigned long dk_ram_end(void);                             // one past the highest byte of RAM
+unsigned int dk_cpus(void);
+int dk_boot_display(void); // the PCI index of the card the firmware drew on, or -1
+void dk_power(int restart);
+// The FPU and vector registers for a short piece of code that does not sleep: saved, reset, and given back
+void dk_fpu_begin(void);
+void dk_fpu_end(void);
 
 // Device firmware the user installed (src/firmware): the size of the installed file `name` (0: not there), and its
 // bytes into a buffer of that size (0, or -1 if it is gone or changed). Both may wait. `quiet`: say nothing.

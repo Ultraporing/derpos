@@ -141,7 +141,12 @@ const void *derp_udp_tunnel_nic_ops;
 LX(void, seq_putc, (void *m, char c)) { }
 LX(void, seq_write, (void *m, const void *data, size_t len)) { }
 LX(int, sscanf, (const char *buf, const char *fmt, ...)) { return 0; }
-LX(void *, ioremap_wc, (unsigned long long phys, unsigned long size)) { return (void *)phys; }
+LX(void *, ioremap_wc, (unsigned long long phys, unsigned long size))
+{
+	// without memory for page tables the mapping stays as it was: uncached, which only is slower
+	dk_set_caching(phys, size, LX_WRITE_COMBINE);
+	return (void *)phys;
+}
 
 // ---- memory with a node: there is one node
 LX(void *, __kmalloc_node_noprof, (size_t size, gfp_t flags, int node)) { return __kmalloc_noprof(size, flags); }

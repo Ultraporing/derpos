@@ -5,6 +5,9 @@
 #include <linux/dma-mapping.h>
 #include "derp.h"
 #include "lx_sched.h"
+#include "lx_pci.h"
+
+void lx_devres_release_all(struct device *dev);
 
 struct lx_pci {
 	unsigned int index; // for DerpOS
@@ -106,6 +109,31 @@ static struct lx_pci *new_device(unsigned int index, const struct dk_pci *found)
 	return own;
 }
 
+// each function has one pci_dev, whoever asks for it
+#define DEVICES 16
+static struct lx_pci *known[DEVICES];
+
+static struct lx_pci *device_at(unsigned int index, const struct dk_pci *found)
+{
+	struct lx_pci *own;
+	unsigned int i;
+
+	for (i = 0; i < DEVICES && known[i]; i++)
+		if (known[i]->index == index)
+			return known[i];
+	own = new_device(index, found);
+	if (own && i < DEVICES)
+		known[i] = own;
+	return own;
+}
+
+struct pci_dev *lx_pci_device(unsigned int index, const struct dk_pci *found)
+{
+	struct lx_pci *own = device_at(index, found);
+
+	return own ? &own->dev : NULL;
+}
+
 int __pci_register_driver(struct pci_driver *driver, struct module *owner, const char *name)
 {
 	struct dk_pci found;
@@ -125,9 +153,11 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 			// a device DerpOS drives itself stays with it
 			if (dk_pci_taken(index))
 				break;
-			own = new_device(index, &found);
+			own = device_at(index, &found);
 			if (!own)
 				return -ENOMEM;
+			if (own->dev.driver)
+				break; // one driver a function: it stays with the one that has it
 			own->dev.driver = driver;
 			own->dev.dev.driver = &driver->driver;
 			driver->driver.name = name;
@@ -135,7 +165,9 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 			error = driver->probe(&own->dev, id);
 			if (error) {
 				pr_warn("%s: probe of %s failed with error %d\n", name, own->name, error);
-				dk_free(own);
+				lx_devres_release_all(&own->dev.dev);
+				own->dev.driver = NULL;
+				own->dev.dev.driver = NULL;
 			}
 			break;
 		}
@@ -275,10 +307,6 @@ void pci_clear_master(struct pci_dev *dev)
 }
 
 // no power management: devices stay on
-int pci_save_state(struct pci_dev *dev)
-{
-	return 0;
-}
 
 int pci_set_power_state(struct pci_dev *dev, pci_power_t state)
 {

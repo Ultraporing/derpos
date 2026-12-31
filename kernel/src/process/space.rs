@@ -312,7 +312,7 @@ impl Process {
         // so does driver memory of a file that was not writable
         let protection = if entry & (ALIAS | DEVICE_RO) != 0 { protection & !2 } else { protection };
         let key = key.map_or(entry & KEY, |key| key << 59);
-        let mut new = leaf(entry & ADDRESS, protection) | (entry & (ALIAS | DEVICE | DEVICE_RO)) | key;
+        let mut new = leaf(entry & ADDRESS, protection) | super::devmap::kept_bits(entry) | key;
         if entry & PRESENT == 0 {
             new &= !PRESENT; // a guard page of a stack stays one
         }

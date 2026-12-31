@@ -1,9 +1,12 @@
 // Linux's own drivers/dma-buf/dma-buf.c, unchanged.
-// Its initcall is this module's init; a module that stays needs no exit.
+// Its initcall is run by this module's init (init.c); a module that stays needs no exit.
 #include <linux/init.h>
 #include <linux/module.h>
 #undef __exitcall
 #define __exitcall(function)
+#undef subsys_initcall
+#define subsys_initcall(function) \
+	int __init lx_dma_buf_init(void) { return function(); }
 #include "drivers/dma-buf/dma-buf.c"
 #include "gpu.h"
 

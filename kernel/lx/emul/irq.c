@@ -14,6 +14,7 @@ void rcu_scheduler_starting(void);
 void srcu_init(void);
 void wait_bit_init(void);
 void radix_tree_init(void);
+void lx_cpu_init(void);
 
 #define MSI_NUMBERS 1024
 #define POLL_US 10000UL // handlers of lines DerpOS does not route, and USB transfers, are asked this often
@@ -425,6 +426,7 @@ void __ref lx_softirq_start(void) // calls __init functions; all of the module s
 		return;
 	started = true;
 	// SRCU waits and uses its work queue from now on
+	lx_cpu_init();
 	radix_tree_init();
 	wait_bit_init();
 	rcu_scheduler_starting();

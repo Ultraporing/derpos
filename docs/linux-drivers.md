@@ -306,7 +306,7 @@ the desktop and text mode work on Linux's driver as before. `display selftest` c
 thread, a reservation object, and four page flips of the running screen, each waiting for its fence.
 
 **Modules**, unchanged Linux 6.18.67, in this order: `virtio_ring`, `virtio`, the `virtio_pci` family,
-`virtio_dma_buf`, `drm_panel_orientation_quirks`, `drm`, `drm_shmem_helper`, `drm_kms_helper`, `virtio-gpu`; before
+`virtio_dma_buf`, `drm_panel_orientation_quirks`, `i2c-core`, `drm`, `drm_shmem_helper`, `drm_kms_helper`, `virtio-gpu`; before
 them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`). They are built by
 `derptool lxbuild`, built into the image like the network drivers, or taken from the signed set of the boot volume
 (`lx/gpu.rs`); `lx/build.sh` fails if a module lacks a name that the layer and the modules before it do not have.
@@ -320,6 +320,35 @@ them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`)
 | Files, `fd`s, character devices | `gpu/files.c`; the descriptors are the calling program's |
 | Programs | `gpu/chardev.c`, `emul/user.c` (user memory), `process/dri.rs`, `process/dri_calls.rs` |
 | Display | `gpu/kms.c` is an in-kernel DRM client in the place of `drm_client_setup`: dumb buffer, atomic commits, damage rectangles as `dirtyfb` |
+
+### amdgpu
+
+`amdgpu` (with DC, TTM, `gpu-sched`, `drm_buddy`, the DRM display helpers, Linux's I2C, backlight and hwmon cores) is
+built unchanged and embedded like the other GPU drivers; every name it imports is there. **It has never run on a
+card**: QEMU has none. What is tested is that all modules load and start without one (`lxmod gpu`, in CI) and that
+what the layer gives them works. `lxmod gpu` keeps every AMD function of the machine from the drivers: it takes no
+card, and `display linux` needs a restart after it.
+
+On a machine with an AMD card and no virtio-gpu: `firmware get amdgpu`, then `display linux`. DerpOS has no AMD
+driver of its own and nothing resets the card to the firmware's state, so a failed start may leave the screen dark
+until the restart; the message that asks for it is on the console and the serial port.
+
+What the layer adds for it:
+
+| Part | How |
+|---|---|
+| Caching attributes (`set_pages_array_wc/uc`, `ioremap_wc/cache`, `memremap`, `vmap`, mappings of programs) | `paging::set_caching` splits 2 MiB pages and sets PAT bits in the kernel's maps |
+| FPU for DC (`kernel_fpu_begin`) | `lx/hw.rs` saves the vector state, interrupts stay off until the end |
+| Buffers programs or DerpOS have mapped | pinned with `amdgpu_bo_pin` (`gpu/derpttm.c`): DerpOS cannot take mappings back; in video memory all the CPU reaches but an eighth (kept for the display), in RAM within the program's memory limit (`limits program`) |
+| Devres with groups and actions, shrinkers, split pages, processor and memory facts | `emul/devres.c`, `shrink.c`, `cpu.c` |
+| PCI Express link, ROM BAR, saved configuration, the firmware's display card | `emul/pci_express.c` |
+| GPU buddy allocator, kobjects, CEC notifiers, UUIDs | Linux's own files, compiled into `lxgpu.ko` |
+
+Missing, and said to the driver as such: resizable BARs (the CPU sees only the part of video memory the firmware
+mapped), PCIe atomics, performance counters (`perf`), power management and suspend, ACPI, HSA/KFD (compute), user
+pointers, swap. A pinned mapped buffer cannot be evicted: beyond those bounds, or with no video memory left to move, a
+mapping is `ENOMEM` where Linux would move buffers out. Not done: `/sys` for the card (Mesa's RADV needs it), more than one GPU,
+the HDMI audio function, 32-bit programs.
 
 ### `/dev/dri` for programs
 
@@ -361,7 +390,7 @@ syncobjs; mappings of memory on the device itself (virtio blob "vram").
 Tested in QEMU only (`virtio-vga`, `virtio-gpu-pci` and `virtio-vga-gl`). Limits: one display device;
 a changed host window size is not followed;
 the panic message of a system on Linux's driver is shown on the firmware's framebuffer only, so not at all with
-`virtio-gpu-pci`. `derptool lxbuild gpu` still lists what `emul.ko` alone lacks for these modules.
+`virtio-gpu-pci`. `derptool lxbuild gpu` lists what `emul.ko` and `lxgpu.ko` lack for the GPU modules.
 
 ### Mesa (stage 3, first step)
 

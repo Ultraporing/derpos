@@ -1,4 +1,4 @@
-//! Linux's DRM drivers as the display (#321): virtio-gpu with the DRM core, loaded as modules like the network
+//! Linux's DRM drivers as the display (#321): virtio-gpu or amdgpu with the DRM core, loaded as modules like the network
 //! drivers (from the image, else from the signed set of the boot volume), and DerpOS's in-kernel DRM client
 //! (lx/gpu/kms.c) that gives DerpOS a framebuffer. Loaded on request (`display linux`), never twice.
 
@@ -10,9 +10,11 @@ use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-/// The modules in the order they are loaded: each needs only the layer and those before it (lx/build.sh checks).
-const MODULES: [&str; 13] = [
+/// The sets of modules, each in the order they are loaded: each needs only the layer and those before it (lx/build.sh
+/// checks the order of the whole list, which both are parts of).
+const VIRTIO: &[&str] = &[
     "lxgpu",
     "virtio_ring",
     "virtio",
@@ -21,21 +23,63 @@ const MODULES: [&str; 13] = [
     "virtio_pci",
     "virtio_dma_buf",
     "drm_panel_orientation_quirks",
+    "i2c-core",
     "drm",
     "drm_shmem_helper",
     "drm_kms_helper",
     "derpkms",
     "virtio-gpu",
 ];
-/// The device the set drives, as the start of its PCI name.
+const AMD: &[&str] = &[
+    "lxgpu",
+    "drm_panel_orientation_quirks",
+    "i2c-core",
+    "drm",
+    "drm_kms_helper",
+    "derpkms",
+    "drm_panel_backlight_quirks",
+    "i2c-algo-bit",
+    "backlight",
+    "hwmon",
+    "drm_buddy",
+    "drm_exec",
+    "drm_suballoc_helper",
+    "gpu-sched",
+    "ttm",
+    "drm_display_helper",
+    "drm_ttm_helper",
+    "amdxcp",
+    "amdgpu",
+    "derpttm",
+];
+/// The virtio-gpu, as the start of its PCI name.
 pub const DEVICE: &str = "pci:v00001AF4d00001050";
+/// An AMD card's PCI name starts with this; which of them amdgpu drives it says itself.
+pub const AMD_DEVICE: &str = "pci:v00001002";
+
+/// The driver sets a machine can have.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Set {
+    Virtio,
+    Amd,
+}
+
+impl Set {
+    fn modules(self) -> &'static [&'static str] {
+        match self {
+            Set::Virtio => VIRTIO,
+            Set::Amd => AMD,
+        }
+    }
+}
 /// Screens and sizes a display reports that are looked at.
 const MAX_SCREENS: usize = 16;
 const MAX_MODES: usize = 256;
 
-/// Is the module `name` (with or without `.ko`) one of this set?
+/// Is the module `name` (with or without `.ko`) one of a set?
 pub fn owns(name: &str) -> bool {
-    MODULES.contains(&name.strip_suffix(".ko").unwrap_or(name))
+    let name = name.strip_suffix(".ko").unwrap_or(name);
+    VIRTIO.contains(&name) || AMD.contains(&name)
 }
 
 /// `struct lx_kms_mode` (lx/derp.h).
@@ -72,10 +116,10 @@ enum State {
 static STATE: Mutex<State> = Mutex::new(State::Unloaded);
 
 /// The set, relocated but with nothing run yet: a failure up to here leaves the device alone and may be tried again.
-fn prepare() -> Result<(Layer, Symbols, Vec<(&'static str, Module)>), String> {
-    let mut found = disk::verified_named(&MODULES);
+fn prepare(set: Set) -> Result<(Layer, Symbols, Vec<(&'static str, Module)>), String> {
+    let mut found = disk::verified_named(set.modules());
     let mut files = Vec::new();
-    for name in MODULES {
+    for &name in set.modules() {
         let signed = found.iter().position(|(n, _)| n.strip_suffix(".ko") == Some(name)).map(|i| found.swap_remove(i));
         match (disk::image(name), signed) {
             (Some(file), _) => files.push((name, file.to_vec())),
@@ -96,17 +140,7 @@ fn prepare() -> Result<(Layer, Symbols, Vec<(&'static str, Module)>), String> {
 /// Runs the modules' start functions; from the first one on the device is Linux's.
 fn run(layer: Layer, symbols: Symbols, modules: Vec<(&'static str, Module)>) -> Result<Kms, String> {
     let _code = layer.code();
-    for (name, module) in modules {
-        // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
-        // `init_module` takes nothing
-        let result = if module.has("init_module") { unsafe { module.run("init_module") } } else { Ok(0) };
-        core::mem::forget(module);
-        match result {
-            Ok(0) => {}
-            Ok(e) => return Err(alloc::format!("{name} did not start ({e})")),
-            Err(e) => return Err(alloc::format!("{name}: {e}")),
-        }
-    }
+    start_modules(modules)?;
     let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the display client is incomplete");
     // SAFETY: lx/derp.h declares these functions with these signatures
     let kms = unsafe {
@@ -135,17 +169,60 @@ fn kms() -> Option<Kms> {
     }
 }
 
+/// Set by `load_only`, never cleared: the set it loaded is not used to drive anything.
+static TEST_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Whether the AMD functions of this machine are kept from the drivers (`dk_pci_taken`).
+pub fn amd_withheld() -> bool {
+    TEST_ONLY.load(Ordering::Acquire)
+}
+
+/// Loads every module of the sets and runs their start functions without a device to take (`lxmod gpu`, a test of
+/// the layer): the drivers are not shown a card that is in the machine.
+pub fn load_only(set: Set) -> Result<(), String> {
+    let mut state = STATE.lock();
+    if !matches!(*state, State::Unloaded) {
+        return Err(String::from("the drivers are loaded once per start"));
+    }
+    let (layer, symbols, modules) = prepare(set)?;
+    *state = State::Failed; // the set is in memory: `display linux` would not load it again
+    TEST_ONLY.store(true, Ordering::Release);
+    let _code = layer.code();
+    start_modules(modules)?;
+    let test = symbols.get("lx_gpu_selftest").ok_or("the self test is missing")?;
+    // SAFETY: lx/gpu/selftest.c: `void lx_gpu_selftest(void)`, in a module that just started
+    let test = unsafe { core::mem::transmute::<usize, extern "sysv64" fn()>(*test as usize) };
+    test();
+    Ok(())
+}
+
+/// Runs each module's start function.
+fn start_modules(modules: Vec<(&'static str, Module)>) -> Result<(), String> {
+    for (name, module) in modules {
+        // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
+        // `init_module` takes nothing
+        let result = if module.has("init_module") { unsafe { module.run("init_module") } } else { Ok(0) };
+        core::mem::forget(module);
+        match result {
+            Ok(0) => {}
+            Ok(e) => return Err(alloc::format!("{name} did not start ({e})")),
+            Err(e) => return Err(alloc::format!("{name}: {e}")),
+        }
+    }
+    Ok(())
+}
+
 /// Loads the drivers; afterwards `show` gives a framebuffer. `release` is called once the whole set is in memory, to
 /// give up the device before the first module starts. The drivers take the device once per start of the system: after
 /// the screen was taken from them it was reset under their feet, and they know nothing of that.
-pub fn start(release: impl FnOnce()) -> Result<(), String> {
+pub fn start(set: Set, release: impl FnOnce()) -> Result<(), String> {
     let mut state = STATE.lock();
     match *state {
         State::Loaded(_) => {
             Err(String::from("the device was reset since; Linux's driver takes it again after a restart"))
         }
         State::Failed => Err(String::from("the drivers failed before; they are not loaded twice")),
-        State::Unloaded => match prepare().and_then(|(layer, symbols, modules)| {
+        State::Unloaded => match prepare(set).and_then(|(layer, symbols, modules)| {
             release();
             *state = State::Failed; // unless every module starts
             run(layer, symbols, modules)
@@ -171,6 +248,10 @@ pub fn show(width: u32, height: u32) -> Option<Picture> {
     }
     let row = picture.width.checked_mul(4)?;
     let size = crate::virtio::gpu::usable(picture.width, picture.height);
+    // a picture in a card's own memory is named by its physical address: the kernel's roots have no lower half
+    if picture.pixels != 0 && picture.pixels < crate::phys::BASE {
+        picture.pixels = crate::phys::phys_to_virt(picture.pixels);
+    }
     (size && picture.pixels != 0 && picture.pitch >= row && picture.pitch % 4 == 0).then_some(picture)
 }
 

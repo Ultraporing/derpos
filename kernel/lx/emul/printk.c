@@ -242,6 +242,7 @@ static void say(const char *who, const char *text, va_list args)
 
 SAYS(_dev_err, struct device, dev_driver_string(of))
 SAYS(_dev_warn, struct device, dev_driver_string(of))
+SAYS(_dev_emerg, struct device, dev_driver_string(of))
 SAYS(_dev_info, struct device, dev_driver_string(of))
 SAYS(_dev_notice, struct device, dev_driver_string(of))
 SAYS(netdev_err, struct net_device, of->name)

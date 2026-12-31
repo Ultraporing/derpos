@@ -63,7 +63,7 @@ jobs:
           # a few of the drivers are enough for the signed set, with the GPU drivers
           mkdir "$RUNNER_TEMP/lxsigned"
           for m in e1000 e1000e igb igc r8169 lxgpu virtio_ring virtio virtio_pci_modern_dev virtio_pci_legacy_dev \
-            virtio_pci virtio_dma_buf drm_panel_orientation_quirks drm drm_shmem_helper drm_kms_helper derpkms \
+            virtio_pci virtio_dma_buf drm_panel_orientation_quirks i2c-core drm drm_shmem_helper drm_kms_helper derpkms \
             virtio-gpu; do
             cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"
           done
@@ -156,6 +156,10 @@ jobs:
             --net 'cmd:lxmod' 'expect:probe: 8086:100e status' 'expect:Linux driver warning' 'expect:probe: helpers ok' 'expect:probe: phylink ok' 'expect:probe: irqdomain and phy by name ok' 'expect:probe: threads ok' 'expect:probe: firmware unknown -2, test file -2' 'expect:driver registered: 0' \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' \
             'expect:probe: the slow device answered'
+      - name: Linux's amdgpu loads without a card, and what the layer gives it passes its self test
+        run: |
+          "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lxgpu" \
+            --net --mem 1024 'cmd:lxmod gpu' 'expect:gpu emulation: 40 of 40 checks ok' 'expect:lxmod: amdgpu is loaded'
       - name: The e1000e and igb drivers of Linux carry the network (they go before DerpOS's own drivers)
         run: |
           for nic in e1000e igb; do

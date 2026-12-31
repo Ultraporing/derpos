@@ -149,7 +149,7 @@ void *vmap(struct page **pages, unsigned int count, unsigned long flags, pgprot_
 	if (!m->pages)
 		goto fail;
 	for (i = 0; i < count; i++) {
-		addresses[i] = page_to_phys(pages[i]);
+		addresses[i] = page_to_phys(pages[i]) | lx_caching_of(prot);
 		m->pages[i] = pages[i];
 	}
 	m->count = count;
@@ -239,8 +239,8 @@ void kfree_const(const void *memory)
 	kfree(memory);
 }
 
-// ---- mappings into programs (gpu/chardev.c has vmf_insert_pfn). Memory on the device itself (virtio blob "vram") is
-// not mapped into programs yet.
+// ---- mappings into programs (gpu/chardev.c has vmf_insert_pfn and pins what could move, so no mapping ever has to be
+// taken back). Memory on the device itself that a driver maps with remap_pfn_range (virtio blob "vram") is refused.
 int remap_pfn_range(struct vm_area_struct *vma, unsigned long address, unsigned long pfn, unsigned long size,
 		    pgprot_t prot)
 {
