@@ -136,12 +136,12 @@ impl Process {
                 let table = self.shared.table.lock();
                 // the id of a forked process stands for its first thread
                 let found = table.iter().find(|(id, _)| *id == p as u32);
-                if found.is_some_and(|(_, o)| o.undumpable.load(Ordering::Acquire)) {
-                    return Err(EACCES);
-                }
                 let tid = found.map(|(_, o)| o.first.load(Ordering::Acquire)).unwrap_or(p as u32);
-                if !table.iter().any(|(_, own)| own.targets.send(tid, 0)) {
+                let Some((_, own)) = table.iter().find(|(_, own)| own.targets.send(tid, 0)) else {
                     return Err(ESRCH);
+                };
+                if own.undumpable.load(Ordering::Acquire) {
+                    return Err(EACCES);
                 }
                 tid
             }
