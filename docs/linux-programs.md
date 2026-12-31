@@ -71,6 +71,20 @@ login, and `logout` ends the programs in the background.
 - `linux <program> &` runs in the background like `run <file> &`; its files are served at the prompt and while another program runs in the foreground there, `ps` and `kill` of
   DerpOS list and end it.
 
+## /bin/sh
+
+`system()`, `popen()`, `#!/bin/sh` scripts and a debugger that starts programs through `$SHELL` run `/bin/sh`.
+`linux <program>` has the one of the installed system. For `run <file>` the kernel itself holds one: **dash**
+(BSD licence, static), there as `/bin/sh` on every volume without one of its own; a `/bin/sh` on the volume goes first. It is only there to be read and run: an open for writing or an
+exclusive creation meets the volume, so a program can make its own.
+Programs can run, read and `stat` it, and `run /bin/sh -c <command>` works too. Nothing else comes with it: the shell's
+own commands work, programs such as `ls` or `chmod` have to be on the volume.
+
+The kernel build takes the shell from `.scratch/dash/out/sh`, or from the file `DERP_SH` names; without one it warns
+and the kernel has no `/bin/sh`. `derptool dash` builds it in the Linux VM from the source that
+[userland/dash/build.sh](../userland/dash/build.sh) pins by its SHA-256 (on Linux:
+`sh userland/dash/build.sh <work dir> .scratch/dash/out`, with `musl-gcc` from `musl-tools`).
+
 ## Not yet
 
 - IPv6 on the network, raw sockets other than ping's (`traceroute`), `ip route get`, changing interfaces and routes.

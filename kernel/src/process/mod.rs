@@ -12,6 +12,7 @@
 
 mod alarm;
 mod archstate;
+mod binsh;
 mod devfs;
 mod devmap;
 mod dri;
@@ -85,6 +86,7 @@ pub fn winapi_selftest() -> bool {
     winapi::selftest() && win16::selftest()
 }
 
+pub use binsh::program as builtin_shell;
 pub(crate) use dri::{screen_changing, screen_lost};
 #[cfg(feature = "linux-drivers")]
 pub use dri_calls::address as dri_address;

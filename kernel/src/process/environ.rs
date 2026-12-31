@@ -28,8 +28,11 @@ impl Process {
         let width = if self.compat_root != 0 { 4 } else { 8 };
         for i in 0..=STRINGS as u64 {
             let at = array.checked_add(i * width).ok_or(EFAULT)?;
-            if array == 0 || !self.accessible(at, width, false) {
-                break;
+            if array == 0 {
+                break; // no array: no strings
+            }
+            if !self.accessible(at, width, false) {
+                return Err(EFAULT);
             }
             let pointer = match width {
                 4 => match usercopy::read::<u32>(at) {

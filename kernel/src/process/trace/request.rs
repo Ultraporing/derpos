@@ -57,75 +57,6 @@ fn regset(note: u64) -> Option<Set> {
 }
 
 impl Process {
-    /// The process and thread that `pid` names, among those of this run.
-    fn trace_target(&self, pid: i64) -> Option<(u32, u32, Arc<Own>)> {
-        let table = self.shared.table.lock();
-        let leader = table.iter().find(|(id, _)| *id as i64 == pid);
-        if let Some((id, own)) = leader {
-            return Some((own.first.load(Ordering::Acquire), *id, own.clone()));
-        }
-        let tid = u32::try_from(pid).ok()?;
-        table.iter().find(|(_, own)| own.targets.send(tid, 0)).map(|(id, own)| (tid, *id, own.clone()))
-    }
-
-    /// Is `pid` a child, grandchild... of this process?
-    fn has_descendant(&self, pid: u32) -> bool {
-        let table = self.shared.table.lock();
-        let parent_of = |id: u32| table.iter().find(|p| p.0 == id).map(|p| p.1.about.lock().parent_id());
-        let mut at = pid;
-        for _ in 0..table.len() {
-            match parent_of(at) {
-                Some(parent) if parent == self.id => return true,
-                Some(parent) => at = parent,
-                None => break,
-            }
-        }
-        false
-    }
-
-    /// May this process start to trace the process `pid` (`own`)? Linux with Yama's `ptrace_scope` 1.
-    pub(in crate::process) fn may_trace(&self, pid: u32, own: &Own) -> bool {
-        let allowed = own.ptracer.load(Ordering::Acquire);
-        pid != self.id
-            && !own.windows.load(Ordering::Acquire)
-            && !own.undumpable.load(Ordering::Acquire)
-            && (self.has_descendant(pid) || allowed == self.id || allowed == ANY_TRACER)
-    }
-
-    fn trace_attach(&mut self, pid: i64, seize: bool, options: u64) -> i64 {
-        let Some((tid, group, own)) = self.trace_target(pid) else { return ESRCH };
-        // a thread that has ended (a zombie) is refused like one the caller may not trace
-        if !self.may_trace(group, &own) || !own.targets.send(tid, 0) {
-            return EPERM;
-        }
-        if seize && options & !u64::from(OPTIONS) != 0 {
-            return EIO;
-        }
-        let mut state = State::new(self.id, if seize { options as u32 } else { 0 }, seize);
-        state.attaching = !seize;
-        let compat = own.compat.load(Ordering::Acquire);
-        if !enter(&self.shared, Tracee { tid, pid: group, own: own.clone(), compat, state: Lock::new(state) }) {
-            return EPERM;
-        }
-        if !seize {
-            own.targets.send(tid, SIGSTOP);
-        }
-        0
-    }
-
-    /// PTRACE_TRACEME: the parent traces this thread from now on.
-    fn trace_me(&mut self) -> i64 {
-        let parent = self.parent_id();
-        let there = self.shared.table.lock().iter().any(|(id, _)| *id == parent);
-        if !there || mine(self).is_some() {
-            return EPERM;
-        }
-        let state = State::new(parent, 0, false);
-        let (own, compat) = (self.own.clone(), self.compat_root != 0);
-        let tid = task::current_tid();
-        if enter(&self.shared, Tracee { tid, pid: self.id, own, compat, state: Lock::new(state) }) { 0 } else { EPERM }
-    }
-
     /// `ptrace(request, pid, addr, data)`; `narrow` is a 32 bit tracer, whose pointers are already translated.
     pub(in crate::process) fn ptrace(&mut self, request: u64, pid: i64, addr: u64, data: u64, narrow: bool) -> i64 {
         match request {
@@ -139,7 +70,7 @@ impl Process {
         let found = list.into_iter().find(|t| t.is(pid) && t.state.lock().tracer == self.id);
         let Some(record) = found else { return ESRCH };
         if request == KILL {
-            record.own.targets.send(record.tid, SIGKILL);
+            record.own.targets.send(record.tid(), SIGKILL);
             return 0;
         }
         if request == INTERRUPT {
@@ -152,7 +83,7 @@ impl Process {
             } else if state.stop.is_none() || state.resume.is_some() {
                 state.interrupt = true;
                 drop(state);
-                record.own.targets.send(record.tid, SIGSTOP);
+                record.own.targets.send(record.tid(), SIGSTOP);
             }
             return 0;
         }
@@ -269,7 +200,7 @@ impl Process {
     fn syscall_info(&mut self, record: &Tracee, stop: &Stop, size: u64, data: u64) -> i64 {
         let mut out = [0u8; 80];
         out[0] = stop.call;
-        let arch: u32 = if record.compat { 0x4000_0003 } else { 0xC000_003E };
+        let arch: u32 = if record.compat() { 0x4000_0003 } else { 0xC000_003E };
         out[4..8].copy_from_slice(&arch.to_le_bytes());
         out[8..16].copy_from_slice(&stop.ip.to_le_bytes());
         out[16..24].copy_from_slice(&stop.sp.to_le_bytes());
@@ -282,7 +213,7 @@ impl Process {
                 80
             }
             2 => {
-                let value = if record.compat { stop.result as i32 as i64 as u64 } else { stop.result };
+                let value = if record.compat() { stop.result as i32 as i64 as u64 } else { stop.result };
                 out[24..32].copy_from_slice(&value.to_le_bytes());
                 out[32] = u8::from((-4095..0).contains(&(value as i64)));
                 33
@@ -303,7 +234,7 @@ impl Process {
         data: u64,
         narrow: bool,
     ) -> i64 {
-        let Some(control) = task::control_of_tid(record.tid) else { return ESRCH };
+        let Some(control) = task::control_of_tid(record.tid()) else { return ESRCH };
         // the tracee holds still; reading it waits for it to be off its CPU, which may need this process
         self.own.unlock();
         let done = self.register_request(&control, record, &mut stop, [request, addr, data], narrow);
@@ -368,11 +299,11 @@ impl Process {
         [request, addr, data]: [u64; 3],
         narrow: bool,
     ) -> Result<Option<(Vec<u8>, u64)>, i64> {
-        let compat = record.compat;
+        let compat = record.compat();
         // PTRACE_GETREGS and its kin follow the tracer's size, the register sets the tracee's mode
         let classic = |set: Set| match (set, narrow) {
             (Set::General, false) => Ok((regs::wide(control, stop, compat)?.to_vec(), regs::WIDE)),
-            (Set::General, true) => Ok((regs::narrow(control, stop)?.to_vec(), regs::NARROW)),
+            (Set::General, true) => Ok((regs::narrow(control, stop, compat)?.to_vec(), regs::NARROW)),
             (set, _) => regs::read(control, stop, set, narrow).map(|b| {
                 let length = b.len();
                 (b, length)
@@ -434,6 +365,10 @@ impl Process {
                 }
                 match register {
                     Some(number) => regs::set_debug_register(control, number, data)?,
+                    // a 32 bit tracer of a 64 bit program: the one register, not the others' upper halves
+                    None if addr < general && narrow && !compat => {
+                        regs::set_low(control, stop, (addr / width) as usize, data as u32)?
+                    }
                     None if addr < general => {
                         let mut all = classic(Set::General)?.0;
                         all[addr as usize..][..width as usize].copy_from_slice(&data.to_le_bytes()[..width as usize]);

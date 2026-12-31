@@ -6,8 +6,10 @@
 #![no_main]
 
 mod events;
+mod exec;
 mod faults;
 mod maps;
+mod shell;
 mod signals;
 mod sockets;
 mod timers;
@@ -217,6 +219,10 @@ unsafe fn threads() {
     }
 }
 
+/// The prebuilt `core` names it where one of its panics is not inlined; nothing unwinds here (`panic = "abort"`).
+#[unsafe(no_mangle)]
+extern "C" fn rust_eh_personality() {}
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     unsafe { abort() }
@@ -262,6 +268,8 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
                 maps::run();
             } else if strcmp(mode, c"trace".as_ptr()) == 0 {
                 trace::run();
+            } else if strcmp(mode, c"exec".as_ptr()) == 0 {
+                return exec::run(argc, argv);
             } else if strcmp(mode, c"timers".as_ptr()) == 0 {
                 timers::run();
             }

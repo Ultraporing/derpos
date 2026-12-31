@@ -399,6 +399,10 @@ pub const DEBUG: Group = Group {
         "ptrace: a 32 bit program traces its child",
         "perf: samples in the mapped buffer, arch_prctl answers",
         "perf: whole CPUs only with the paranoid level lowered",
+        "execve: between 64 and 32 bit programs, also under ptrace",
+        "execve: a 32 bit tracer follows its child into a 64 bit program",
+        "shell: system, popen and #!/bin/sh find DerpOS's /bin/sh",
+        "shell: a volume's own /bin/sh can be made and goes first",
     ],
     run: g_debug,
 };

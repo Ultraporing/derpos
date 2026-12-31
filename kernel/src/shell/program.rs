@@ -119,7 +119,8 @@ pub(super) fn interpreter(files: &mut Files, path: &str, on: &dyn Fn(&str) -> St
         return Err(String::from("the #! line of the script does not name a program (/path/program)"));
     };
     let (program, option) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    if files.stat(&on(program)).is_err() {
+    // DerpOS's own /bin/sh is there on every volume
+    if files.stat(&on(program)).is_err() && process::builtin_shell(program).is_none() {
         return Err(alloc::format!("{program}: the interpreter of this script is not on the volume"));
     }
     Ok([program, option.trim()].iter().filter(|w| !w.is_empty()).map(|w| String::from(*w)).collect())
@@ -204,7 +205,10 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
 pub(super) fn start(loaded: Option<Vec<u8>>, options: Options<'_>, files: &mut Files) {
     let Options { run_as, listen, words } = options;
     let path = words[0];
-    let read = |files: &mut Files| loaded.map_or_else(|| files.read(path).map_err(String::from), Ok);
+    let read = |files: &mut Files| {
+        let file = loaded.map_or_else(|| files.read(path).map_err(String::from), Ok);
+        file.or_else(|e| process::builtin_shell(path).map(<[u8]>::to_vec).ok_or(e))
+    };
     // a desktop terminal collects its output too, but its keys reach the program (its own slot)
     let foreground = !console::capturing() || console::in_terminal();
     if words.last() == Some(&"&") {

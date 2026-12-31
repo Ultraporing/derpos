@@ -39,12 +39,6 @@ pub fn fs_base() -> u64 {
     with_user(|u| if live(u) { features::read_fs_base() } else { u.fs_base }).unwrap_or(0)
 }
 
-/// Switches the running user thread to other page tables (after `execve`).
-pub fn set_root(root: u64) {
-    with_user(|u| u.root = root);
-    load_root(root);
-}
-
 pub fn set_fs_base(value: u64) {
     with_user(|u| u.fs_base = value);
     cpu::set_fs_base(value);
@@ -95,18 +89,36 @@ pub fn segments32() -> (u64, [u16; 2]) {
     (with_user(|u| u.tls).unwrap_or(0), cpu::segments())
 }
 
-/// After `execve` of a 32 bit program: the running thread gets the new page tables of both views and no thread storage.
-pub fn set_views32(root: u64, compat_root: u64) {
+/// After `execve`: the running thread gets the new program's page tables, in its mode (`compat_root` of a 32 bit
+/// program, else 0: 64 bit), and none of the old program's segments and bases. The frame it goes back with has to name
+/// the code segment of that mode.
+pub fn set_address_space(root: u64, compat_root: u64) {
     with_local(|rq, cpu| {
         // SAFETY: the running thread of this CPU, whose queue is locked
         let current = unsafe { &mut *rq.current };
-        if let Some(user) = current.user.as_deref_mut() {
-            (user.root, user.compat_root, user.tls, user.selectors) = (root, compat_root, 0, [0; 2]);
-            cpu::set_user_mode(cpu, current.stack as u64, Some((root, compat_root)));
-            cpu::load_segments(cpu, 0, [0; 2]);
+        let Some(user) = current.user.as_deref_mut() else { return };
+        (user.root, user.compat_root, user.tls, user.selectors) = (root, compat_root, 0, [0; 2]);
+        (user.fs_base, user.gs_base, user.teb, user.data, user.ldt) = (0, 0, 0, [0; 4], None);
+        cpu::ldt::set(cpu, None);
+        cpu::set_user_mode(cpu, current.stack as u64, (compat_root != 0).then_some((root, compat_root)));
+        // null selectors first: loading one may clear the base or leave it, the bases are set after
+        cpu::load_segments(cpu, 0, [0; 2]);
+        cpu::load_data_selectors([0; 4]);
+        cpu::set_fs_base(0);
+        cpu::set_gs_base(0);
+        load_root(root);
+    });
+}
+
+/// `execve` of a thread that is not the first one: it goes on under the first one's id, as on Linux.
+pub fn take_id(tid: u32) {
+    with_local(|rq, _| {
+        // SAFETY: the running thread of this CPU, whose queue is locked
+        if let Some(user) = unsafe { (*rq.current).user.as_deref_mut() } {
+            user.tid = tid;
         }
     });
-    load_root(root);
+    with_user(|u| super::control::rename(tid, &u.control));
 }
 
 /// What a new thread of `process` takes over from the running one: its data selectors (`inherit`: clone and fork) and
