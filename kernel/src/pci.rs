@@ -62,7 +62,19 @@ impl Function {
 impl Function {
     /// Address, size and "is in port space" of base address register `index`. None: not there, or the upper half
     /// of a 64 bit one. The device does not answer while its size is asked for.
+    #[cfg(feature = "linux-drivers")]
     pub fn bar(self, index: u32) -> Option<(u64, u64, bool)> {
+        let found = self.probe_bar(index);
+        if let Some((start, size, false)) = found {
+            if start >= 4 << 30 {
+                crate::paging::map_device(start, size);
+            }
+        }
+        found
+    }
+
+    /// `bar` without the mapping.
+    fn probe_bar(self, index: u32) -> Option<(u64, u64, bool)> {
         // only plain devices have six; a bridge has two
         let count = if self.read(0x0C) >> 16 & 0x7F == 0 { 6 } else { 2 };
         if index >= count {
@@ -253,21 +265,50 @@ pub fn for_each(mut visit: impl FnMut(Function)) {
     }
 }
 
-/// The memory BARs of all functions (the function, the BAR's index, address and size). Host bridges are left alone:
-/// asking for a size turns a device's decoding off for a moment, which some of them do not survive.
-pub fn for_each_memory_bar(mut visit: impl FnMut(Function, u32, u64, u64)) {
+/// A memory BAR as sized at boot.
+#[derive(Clone, Copy)]
+pub struct MemoryBar {
+    pub location: (u32, u32, u32),
+    pub index: u32,
+    pub start: u64,
+    pub size: u64,
+}
+
+const NO_BAR: MemoryBar = MemoryBar { location: (0, 0, 0), index: 0, start: 0, size: 0 };
+/// The memory BARs found at boot and how many; a fixed table, as the heap still moves then.
+static BARS: Lock<([MemoryBar; 128], usize)> = Lock::new(([NO_BAR; 128], 0));
+
+/// Sizes the memory BARs once, before anything uses the devices: asking turns a device's decoding off for a moment.
+/// Host bridges are left alone, which some do not survive, and so are display cards: the firmware draws the screen
+/// through them (their driver asks, `bar`).
+pub fn size_at_boot(mut visit: impl FnMut(u64, u64)) {
     for_each(|f| {
-        if f.class() >> 8 == 0x0600 {
+        let class = f.class();
+        if class >> 16 == 3 || class >> 8 == 0x0600 {
             return;
         }
         for index in 0..6 {
-            if let Some((start, size, false)) = f.bar(index) {
-                if start != 0 {
-                    visit(f, index, start, size);
+            if let Some((start, size, false)) = f.probe_bar(index) {
+                if start == 0 {
+                    continue;
                 }
+                let mut bars = BARS.lock();
+                let at = bars.1;
+                if let Some(slot) = bars.0.get_mut(at) {
+                    *slot = MemoryBar { location: f.location(), index, start, size };
+                    bars.1 = at + 1;
+                }
+                drop(bars);
+                visit(start, size);
             }
         }
     });
+}
+
+/// The memory BARs sized at boot.
+pub fn memory_bars() -> alloc::vec::Vec<MemoryBar> {
+    let bars = BARS.lock();
+    bars.0[..bars.1].to_vec()
 }
 
 pub fn list() {

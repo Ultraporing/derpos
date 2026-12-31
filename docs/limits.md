@@ -20,7 +20,7 @@ program cannot take the memory the kernel needs. The shell command `limits` show
 | Pixels of one program's windows or bitmaps | RAM / 64, at least 24 Mi | 24 Mi |
 | A file read whole | RAM / 4, at least 32 MiB | 32 to 512 MiB |
 | Native program file | a file read whole | 16 MiB |
-| Device memory (BARs) | every memory BAR whole, up to 1 TiB, also above 4 GiB | 16 MiB above 4 GiB |
+| Device memory (BARs) | every memory BAR whole, up to 1 TiB, also above 4 GiB (display cards once their driver asks) | 16 MiB above 4 GiB |
 | Driver pages (`alloc_pages`) | free RAM, blocks up to 4 MiB (Linux's order 10) | a 16 MiB arena, 256 KiB blocks |
 | Driver DMA memory (`dma_alloc_coherent`) | one contiguous block of any size, below the device's address mask | as `kmalloc`, refused if it lay too high |
 | Driver modules from a volume | 64 MiB each, 256 of them | 4 MiB, 64 |

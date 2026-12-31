@@ -57,8 +57,7 @@ fn show() {
     println!("open files of one program: {}", limits::open_files());
     println!("/tmp: {} MiB, {} files", limits::tmp_bytes() >> 20, limits::tmp_nodes());
     println!("a file read whole: {} MiB", mem::file_limit() / MIB);
-    pci::for_each_memory_bar(|f, index, start, size| {
-        let (bus, device, function) = f.location();
+    for pci::MemoryBar { location: (bus, device, function), index, start, size } in pci::memory_bars() {
         // its first and last page: the whole BAR is mapped in one piece
         let mapped = paging::is_mapped(start) && paging::is_mapped(start + size - 1);
         println!(
@@ -66,7 +65,7 @@ fn show() {
             size >> 10,
             if mapped { "" } else { " NOT MAPPED" }
         );
-    });
+    }
 }
 
 fn report(name: &str, result: Result<u64, &'static str>) -> bool {
@@ -120,9 +119,9 @@ fn tmp_file(bytes: u64) -> Result<u64, &'static str> {
 /// Every memory BAR is mapped to its end. Returns the size of the largest.
 fn bars() -> Result<u64, &'static str> {
     let (mut largest, mut mapped) = (0, true);
-    pci::for_each_memory_bar(|_, _, start, size| {
-        largest = largest.max(size);
-        mapped &= paging::is_mapped(start) && paging::is_mapped(start + size - 1);
-    });
+    for bar in pci::memory_bars() {
+        largest = largest.max(bar.size);
+        mapped &= paging::is_mapped(bar.start) && paging::is_mapped(bar.start + bar.size - 1);
+    }
     if mapped { Ok(largest) } else { Err("a BAR is not mapped") }
 }

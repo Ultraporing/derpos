@@ -139,6 +139,42 @@ pub fn unmap_page(address: u64) {
     }
 }
 
+/// Maps what is not yet mapped of a device's memory, uncached, while the system runs: a BAR whose size a driver asked
+/// for. What is mapped keeps its caching (the framebuffer's).
+#[cfg(feature = "linux-drivers")]
+pub fn map_device(start: u64, size: u64) {
+    let _tables = TABLES.lock();
+    let end = start.saturating_add(size.min(BAR_LIMIT)).min(LIMIT);
+    // SAFETY: the kernel's tables are only changed under TABLES; the range is a device's memory
+    unsafe {
+        let identity = phys::ptr::<u64>(identity_root());
+        for at in (start & !(LARGE - 1)..end).step_by(LARGE as usize) {
+            let index = |shift: u32| (at >> shift & 511) as usize;
+            let pdpt = next(identity.add(index(39)));
+            mirror(identity, index(39));
+            let entry = next(pdpt.add(index(30))).add(index(21));
+            if *entry == 0 {
+                *entry = at | PRESENT_WRITE | HUGE | UNCACHED;
+            }
+        }
+        share_new_slots();
+    }
+}
+
+/// Puts the PML4 slots of the identity tables that were new into the kernel's root too, and flushes the TLB.
+///
+/// # Safety
+/// TABLES is held.
+unsafe fn share_new_slots() {
+    // SAFETY: the two roots, whose upper halves agree but for what was just added
+    unsafe {
+        let identity = phys::ptr::<u64>(identity_root());
+        let kernel = phys::ptr::<u64>(KERNEL.load(Ordering::Relaxed));
+        core::ptr::copy_nonoverlapping(identity.add(LOWER_HALF), kernel.add(LOWER_HALF), higher::SLOT - LOWER_HALF);
+        asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _);
+    }
+}
+
 /// Maps device memory write-combining while the system runs (a display card's memory beyond the firmware's
 /// framebuffer). Nothing of it was cached; other CPUs may keep their uncached entries for a while, which is only slow.
 pub fn map_write_combining(start: u64, size: u64) {
@@ -147,10 +183,7 @@ pub fn map_write_combining(start: u64, size: u64) {
     unsafe {
         let identity = phys::ptr::<u64>(identity_root());
         map(identity, start, start.saturating_add(size), PAT_HUGE);
-        // a PML4 slot of the physical map that was new has to be in the kernel's root too
-        let kernel = phys::ptr::<u64>(KERNEL.load(Ordering::Relaxed));
-        core::ptr::copy_nonoverlapping(identity.add(LOWER_HALF), kernel.add(LOWER_HALF), higher::SLOT - LOWER_HALF);
-        asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _);
+        share_new_slots();
     }
 }
 
@@ -301,9 +334,26 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
             }
             at += LARGE;
         }
-        // 64-bit PCI memory BARs may lie far above RAM; each is mapped whole, however large (a display card's memory
-        // behind a resizable BAR). Those below 4 GiB are mapped already.
-        pci::for_each_memory_bar(|_, _, start, size| {
+        // 64-bit PCI memory BARs may lie far above RAM. Their first 16 MiB cover the register blocks of the
+        // controllers DerpOS drives; then each is mapped whole, however large (those below 4 GiB are mapped already).
+        // Display cards follow when their driver asks for the size (`map_device`).
+        pci::for_each(|f| {
+            let count = if f.read(0x0C) >> 16 & 0x7F == 0 { 6 } else { 2 };
+            let mut i = 0;
+            while i < count {
+                let low = f.read(0x10 + 4 * i);
+                let wide = low & 7 == 4;
+                if low & 1 == 0 {
+                    let high = if wide && i + 1 < count { f.read(0x14 + 4 * i) as u64 } else { 0 };
+                    let base = high << 32 | (low & !0xF) as u64;
+                    if base >= 4 << 30 {
+                        map(root, base, base.saturating_add(16 << 20), UNCACHED);
+                    }
+                }
+                i += if wide { 2 } else { 1 };
+            }
+        });
+        pci::size_at_boot(|start, size| {
             if start >= 4 << 30 {
                 map(root, start, start.saturating_add(size.min(BAR_LIMIT)), UNCACHED);
             }
