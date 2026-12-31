@@ -20,6 +20,11 @@ fn inl(port: u16) -> u32 {
 pub struct Function(u32);
 
 impl Function {
+    /// The function at a fixed place, which need not be there (it then reads all ones).
+    pub const fn at(bus: u32, device: u32, function: u32) -> Function {
+        Function(0x8000_0000 | bus << 16 | device << 11 | function << 8)
+    }
+
     pub fn read(self, reg: u32) -> u32 {
         let _ports = PORTS.lock();
         outl(0xCF8, self.0 | (reg & 0xFC));

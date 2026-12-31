@@ -1,6 +1,7 @@
-//! The part of `/sys` that libdrm and Mesa read to find a graphics device, while Linux's DRM driver runs the display
-//! (docs/linux-drivers.md): the virtio-gpu as a PCI function with its two DRM nodes and its virtio device, laid out as
-//! Linux does it, with the symbolic links. Everything else of `/sys` is what the volume holds.
+//! The virtual part of `/sys`: processors and power (syspower.rs), and what libdrm and Mesa read to find a graphics
+//! device, while Linux's DRM driver runs the display (docs/linux-drivers.md): the virtio-gpu as a PCI function with its
+//! two DRM nodes and its virtio device, laid out as Linux does it, with the symbolic links. Everything else of `/sys`
+//! is what the volume holds.
 
 use super::*;
 use alloc::format;
@@ -154,8 +155,23 @@ impl Device {
     }
 }
 
+/// The node at `path` in either tree; a folder that both have holds the entries of both.
+fn node(graphics: Option<&Device>, path: &str) -> Option<Node> {
+    match (syspower::node(path), graphics.and_then(|d| d.node(path))) {
+        (Some(Node::Folder(mut entries)), Some(Node::Folder(others))) => {
+            for other in others {
+                if !entries.iter().any(|e| e.0 == other.0) {
+                    entries.push(other);
+                }
+            }
+            Some(Node::Folder(entries))
+        }
+        (power, graphics) => power.or(graphics),
+    }
+}
+
 /// The node `path` names, with the links on the way followed (the last one only if `follow`). None: not part of this
-/// tree, or no graphics device. ".." steps out of what the link before it leads to, as Linux walks a path.
+/// tree. ".." steps out of what the link before it leads to, as Linux walks a path.
 pub(super) fn lookup(path: &str, follow: bool) -> Option<Node> {
     resolve(path, follow).map(|found| found.1)
 }
@@ -165,7 +181,7 @@ pub(super) fn resolve(path: &str, follow: bool) -> Option<(String, Node)> {
     if path != "/sys" && !path.starts_with("/sys/") {
         return None;
     }
-    let device = device()?;
+    let graphics = device();
     let mut done = String::new();
     let mut rest: Vec<String> = path.split('/').rev().map(String::from).collect();
     let mut links = 0;
@@ -179,7 +195,7 @@ pub(super) fn resolve(path: &str, follow: bool) -> Option<(String, Node)> {
             _ => {}
         }
         let next = format!("{done}/{part}");
-        match device.node(&next)? {
+        match node(graphics.as_ref(), &next)? {
             Node::Link(target) if follow || rest.iter().any(|p| !p.is_empty()) => {
                 links += 1;
                 if links > LINKS {
@@ -194,6 +210,6 @@ pub(super) fn resolve(path: &str, follow: bool) -> Option<(String, Node)> {
     if done.is_empty() {
         return None;
     }
-    let node = device.node(&done)?;
-    Some((done, node))
+    let found = node(graphics.as_ref(), &done)?;
+    Some((done, found))
 }

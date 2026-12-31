@@ -15,6 +15,7 @@ mod mm;
 mod net;
 mod ping;
 mod poll;
+mod power;
 mod sample;
 mod sys;
 mod trace;
@@ -102,6 +103,7 @@ fn main() {
         Some("firmware") => hostile::firmware_folder(),
         Some("dri") => dri::run(args.get(2).map(String::as_str)),
         Some("isa") => isa::run(),
+        Some("power") => power::run(),
         Some("memfd") => memfd::run(),
         Some("perf-exec") => isa::perf::after_exec(),
         Some("avx") => {

@@ -4,11 +4,11 @@
 
 use crate::efi::{self, MemoryDescriptor};
 use crate::phys;
+use crate::power::cst;
 use crate::sync::Lock;
 use crate::{cpu, print, println};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::arch::asm;
 
 const HEADER: usize = 36;
 const MAX_TABLE: usize = 4 << 20;
@@ -75,6 +75,8 @@ pub struct Acpi {
     pub sleep_control: Option<Register>,
     /// SLP_TYPa and SLP_TYPb of the soft-off state.
     pub s5: Option<(u8, u8)>,
+    /// The processor's C-states as the first `_CST` in the AML has them.
+    pub cst: Option<([Option<cst::Cst>; cst::MAX_STATES], usize)>,
 }
 
 static ACPI: Lock<Option<&'static Acpi>> = Lock::new(None);
@@ -224,7 +226,10 @@ fn parse(read: &Read, rsdp: u64) -> Option<Acpi> {
         match &table[..4] {
             b"FACP" if fadt.is_none() => fadt = Some(table),
             b"APIC" if madt.is_none() => madt = Some(table),
-            b"SSDT" => ssdts.push(address),
+            b"SSDT" => {
+                acpi.cst = acpi.cst.or_else(|| cst::find(&table[HEADER..]));
+                ssdts.push(address);
+            }
             _ => {}
         }
     }
@@ -238,6 +243,7 @@ fn parse(read: &Read, rsdp: u64) -> Option<Acpi> {
         for address in pointers.into_iter().flatten().filter(|&a| a != 0) {
             if let Some(dsdt) = add(read, &mut acpi, address) {
                 acpi.s5 = find_s5(&dsdt);
+                acpi.cst = cst::find(&dsdt[HEADER..]).or(acpi.cst);
                 break;
             }
         }
@@ -366,26 +372,16 @@ fn s5_package(aml: &[u8]) -> Option<(u8, u8)> {
     Some((a as u8 & 7, b as u8 & 7))
 }
 
-fn inw(port: u16) -> u16 {
-    let value: u16;
-    unsafe { asm!("in ax, dx", out("ax") value, in("dx") port, options(nostack, preserves_flags)) }
-    value
-}
-
-fn outw(port: u16, value: u16) {
-    unsafe { asm!("out dx, ax", in("dx") port, in("ax") value, options(nostack, preserves_flags)) }
-}
-
 fn read16(register: Register) -> u16 {
     match register {
-        Register::Io(port) => inw(port),
+        Register::Io(port) => cpu::inw(port),
         Register::Memory(address) => unsafe { phys::ptr::<u16>(address).read_volatile() },
     }
 }
 
 fn write16(register: Register, value: u16) {
     match register {
-        Register::Io(port) => outw(port, value),
+        Register::Io(port) => cpu::outw(port, value),
         Register::Memory(address) => unsafe { phys::ptr::<u16>(address).write_volatile(value) },
     }
 }

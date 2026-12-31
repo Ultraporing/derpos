@@ -233,6 +233,8 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
             let level = lower.parse::<i8>().ok().filter(|l| (-1..=3).contains(l));
             level.map(|v| s.perf_paranoid = v).is_some()
         }
+        "power.profile" => crate::power::Profile::find(&lower).map(|v| s.power_profile = v).is_some(),
+        "power.boost" => flag(value).map(|v| s.power_boost = v).is_some(),
         "keyboard.repeat_delay" => {
             let ms = lower.trim_end_matches("ms").trim().parse::<u32>().ok().filter(|ms| (100..=2000).contains(ms));
             ms.map(|v| s.repeat_delay = crate::input::repeat::round_delay(v)).is_some()
