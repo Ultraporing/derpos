@@ -149,6 +149,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     for (name, program) in ["ZCHILD64.EXE", "ZCHILD32.EXE"].iter().zip(&children) {
         ne.push(format!("{name}={}", program.display()));
     }
+    let controls = crate::controls::build(root, work).unwrap_or_else(|e| fatal(&format!("cannot build controls: {e}")));
+    for (name, program) in ["ZCTL64.EXE", "ZCTL32.EXE"].iter().zip(&controls) {
+        ne.push(format!("{name}={}", program.display()));
+    }
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
     fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));
     fs::write(&bad_interpreter, crate::badelf::interpreter())

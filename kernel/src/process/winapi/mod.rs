@@ -82,6 +82,7 @@ pub(super) struct State {
     cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
     key_mods: u8,                       // Shift, Ctrl and Alt of the last key message the program took
     focus_window: u32,                  // the window of that message or of `SetFocus`, for `GetFocus`
+    notify: notifycalls::Ring,          // the structures of WM_NOTIFY (notifycalls.rs)
     monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
     waves: waveout::Waves,              // open sound devices (waveout.rs)
@@ -143,6 +144,7 @@ mod ioops;
 mod jobobj;
 mod layouts;
 mod legacypool;
+mod listcalls;
 mod locale;
 mod mapping;
 mod memapi;
@@ -152,6 +154,7 @@ pub(super) mod modulenames;
 mod msgbox;
 mod multimedia;
 mod namedpipes;
+mod notifycalls;
 mod ntpipes;
 mod ordinals;
 mod overlapped;
@@ -165,6 +168,9 @@ mod pool;
 mod poolapi;
 mod procattr;
 mod processes;
+mod scrollcalls;
+mod tabcalls;
+mod windowextra;
 pub(super) use processes::{Launch, Started};
 mod registry;
 mod regoverlay;
@@ -344,7 +350,7 @@ pub(super) fn installed_dsound(name: &str) -> bool {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 56] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 57] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -380,6 +386,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 56] = [
     dialogkeys::call,
     controls::call,
     commoncontrols::call,
+    scrollcalls::call,
     window::call,
     dib::call,
     memdc::call,

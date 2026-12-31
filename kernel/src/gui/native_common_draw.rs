@@ -3,6 +3,7 @@
 use super::draw::{Canvas, Rect};
 use super::native_children::{Child, LIST_ROW};
 use super::native_common::{FIELD, STATUS_HEIGHT, drop_list};
+use alloc::string::String;
 
 /// The closed field: the chosen text and the arrow.
 pub fn combo(canvas: &mut Canvas, r: Rect, child: &Child, focused: bool) {
@@ -15,9 +16,21 @@ pub fn combo(canvas: &mut Canvas, r: Rect, child: &Child, focused: bool) {
     for row in 0..4 {
         canvas.fill(Rect::new(button.x + side / 2 - 4 + row, button.y + side / 2 - 2 + row, 9 - 2 * row, 1), 0);
     }
-    if let Some(text) = child.selected.and_then(|at| child.items.get(at)) {
-        let ink = if child.enabled { 0x000000 } else { 0x808080 };
-        canvas.label(field.x + 4, field.y + (field.h - 16).max(0) / 2, text, field.w - side - 10, ink);
+    let ink = if child.enabled { 0x000000 } else { 0x808080 };
+    let y = field.y + (field.h - 16).max(0) / 2;
+    let room = field.w - side - 10;
+    if child.common.editable {
+        // the end of the text stays visible, with the caret behind it
+        let shown = (room / 8 - 1).max(0) as usize;
+        let skip = child.text.chars().count().saturating_sub(shown);
+        let visible: String = child.text.chars().skip(skip).collect();
+        canvas.label(field.x + 4, y, &visible, room, ink);
+        if focused {
+            let caret = field.x + 4 + super::native::columns(visible.chars()) * 8;
+            canvas.fill(Rect::new(caret.min(button.x - 2), field.y + 3, 1, (field.h - 6).max(1)), 0x000000);
+        }
+    } else if let Some(text) = child.selected.and_then(|at| child.items.get(at)) {
+        canvas.label(field.x + 4, y, text, room, ink);
     }
 }
 

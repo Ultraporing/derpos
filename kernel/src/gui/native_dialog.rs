@@ -4,7 +4,7 @@
 
 use super::native::{Native, WM_KEYDOWN, WM_SYSCHAR, with};
 use super::native_children::{BUTTON, CHECKBOX, Child, GROUP, RADIO, STATIC, click, note};
-use super::native_common::{self as common, PROGRESS, STATUS};
+use super::native_common::{PROGRESS, STATUS};
 use alloc::string::String;
 
 const VK_TAB: u64 = 0x09;
@@ -44,7 +44,7 @@ pub fn mnemonic(text: &str) -> Option<char> {
 
 /// Can the control take the focus?
 fn focusable(c: &Child) -> bool {
-    c.enabled && !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS)
+    c.enabled && !c.common.hidden && !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS)
 }
 
 /// The place `steps` after `from` in a ring of `length`.
@@ -76,8 +76,8 @@ pub fn next_in_group(children: &[Child], from: usize, backwards: bool) -> Option
 }
 
 fn focus(w: &mut Native, index: usize) {
-    common::close(w);
-    (w.focus, w.cues) = (Some(index), true);
+    super::native_focus::set(w, Some(index));
+    w.cues = true;
 }
 
 /// Presses the button with this id, or without such a button sends its command (`IDOK`, `IDCANCEL`).

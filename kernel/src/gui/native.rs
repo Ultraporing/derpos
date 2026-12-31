@@ -4,11 +4,14 @@
 //! (see `winapi.rs`) reads the events and draws.
 
 pub use super::native_children::*;
+pub use super::native_draw::columns;
+use super::native_ext::Ext;
+use super::native_focus as focus;
+use super::native_notify::Notify;
 use super::native_place::Place;
 /// Slots of extra bytes of a window: DWLP_MSGRESULT, DWLP_DLGPROC, DWLP_USER, then derpbase.dll's end flag and result.
 pub const DIALOG_SLOTS: usize = 5;
 use crate::sync::Lock;
-use crate::text;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -40,6 +43,8 @@ pub struct Event {
     pub lparam: u64,
     /// Shift, Ctrl and Alt (the bits of `input::Mods`) held when it happened: what `GetKeyState` answers about it.
     pub mods: u8,
+    /// A `WM_NOTIFY` of a control: what the structure it points to says (written when the program takes it).
+    pub notify: Option<Notify>,
 }
 
 /// The modifiers of the key event the desktop is working on, 0 between events.
@@ -49,9 +54,19 @@ pub fn set_key_mods(mods: u8) {
     KEY_MODS.store(mods, Relaxed);
 }
 
+impl Native {
+    /// Queues a message and wakes the program; a full queue loses it.
+    pub fn push(&mut self, message: u32, wparam: u64, lparam: u64) {
+        if self.events.len() < 256 {
+            self.events.push_back(Event::new(message, wparam, lparam));
+            crate::task::wake(crate::task::message_key(self.owner));
+        }
+    }
+}
+
 impl Event {
     pub fn new(message: u32, wparam: u64, lparam: u64) -> Event {
-        Event { message, wparam, lparam, mods: KEY_MODS.load(Relaxed) }
+        Event { message, wparam, lparam, mods: KEY_MODS.load(Relaxed), notify: None }
     }
 }
 
@@ -101,6 +116,7 @@ pub struct Native {
     pub menu: u64,                // the menu of the bar (native_menu.rs), 0 for none
     pub thread: u32,              // the thread that made the window: only it gets the messages
     pub dialog: [u64; DIALOG_SLOTS],
+    pub ext: Ext, // scroll bars and size limits (native_ext.rs)
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
@@ -190,6 +206,7 @@ fn make(
         cursor: (0, 0),
         menu: 0,
         dialog: [0; DIALOG_SLOTS],
+        ext: Ext::default(),
         thread: crate::task::current_tid(),
     };
     let mut table = TABLE.lock();
@@ -304,13 +321,16 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
         if message == WM_LBUTTONDOWN && super::native_common::press_dropped(w, x, y) {
             return true;
         }
+        if super::native_scroll::mouse(w, message, wparam, x, y) {
+            return true;
+        }
         match (message, over) {
             (WM_LBUTTONDOWN, Some(index)) => {
-                press_child(w, index, y);
+                press_child(w, index, x, y);
                 true
             }
             (WM_LBUTTONDOWN, None) => {
-                w.focus = None;
+                focus::set(w, None);
                 false
             }
             (WM_LBUTTONUP, _) if w.pressed.is_some() => {
@@ -399,80 +419,6 @@ pub fn next_message(owner: u32, filter: Option<u32>, now: u64) -> Option<(u32, E
         }
     }
     None
-}
-
-impl Native {
-    pub fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
-        let (x0, x1) = (x0.max(0), x1.min(self.width));
-        if x0 >= x1 {
-            return;
-        }
-        for y in y0.max(0)..y1.min(self.height) {
-            let row = (y * self.width) as usize;
-            self.pixels[row + x0 as usize..row + x1 as usize].fill(color);
-        }
-    }
-
-    pub fn pixel(&mut self, x: i32, y: i32, color: u32) {
-        if x >= 0 && y >= 0 && x < self.width && y < self.height {
-            self.pixels[(y * self.width + x) as usize] = color;
-        }
-    }
-
-    pub fn line(&mut self, from: (i32, i32), to: (i32, i32), color: u32) {
-        let (mut x, mut y) = (near(from.0), near(from.1));
-        let to = (near(to.0), near(to.1));
-        let (dx, dy) = ((to.0 - x).abs(), -(to.1 - y).abs());
-        let (sx, sy) = (if x < to.0 { 1 } else { -1 }, if y < to.1 { 1 } else { -1 });
-        let mut error = dx + dy;
-        // as on Windows, the end point is not drawn
-        for _ in 0..8192 {
-            if (x, y) == to {
-                break;
-            }
-            self.pixel(x, y, color);
-            let doubled = 2 * error;
-            if doubled >= dy {
-                error += dy;
-                x += sx;
-            }
-            if doubled <= dx {
-                error += dx;
-                y += sy;
-            }
-        }
-    }
-
-    /// Text in the 8x16 font; the background is painted unless the context is transparent.
-    pub fn text(&mut self, x: i32, y: i32, chars: impl IntoIterator<Item = char>) {
-        let context = self.context;
-        let (x, y) = (near(x), near(y));
-        let mut column = 0;
-        for c in chars {
-            let g = text::glyph(c);
-            if g.cells == 0 {
-                continue;
-            }
-            let left = x + column * 8;
-            let width = g.cells as i32 * 8;
-            if !context.transparent {
-                self.fill(left, y, left + width, y + 16, context.background);
-            }
-            for row in 0..16 {
-                for dx in 0..width as usize {
-                    if g.pixel(dx, row) {
-                        self.pixel(left + dx as i32, y + row as i32, context.text);
-                    }
-                }
-            }
-            column += g.cells as i32;
-        }
-    }
-}
-
-/// The columns a text takes in the 8x16 font.
-pub fn columns(chars: impl IntoIterator<Item = char>) -> i32 {
-    chars.into_iter().map(|c| text::glyph(c).cells as i32).sum()
 }
 
 /// A key typed in the window of program `id`: first the program's own key hook, then as the messages a Windows

@@ -187,8 +187,10 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,
   maximises or resizes a window with a sizing frame, `WM_ERASEBKGND` when a paint begins, and `WM_MOUSEWHEEL` with
   screen coordinates. Such a window
-  resizes at every edge and corner; windows without a sizing frame keep their size. Not yet: minimise messages, `WM_GETMINMAXINFO`,
-  `WM_WINDOWPOSCHANGED`, hiding windows, the order of windows
+  resizes at every edge and corner; windows without a sizing frame keep their size. Not yet: minimise messages,
+  `WM_WINDOWPOSCHANGED`, hiding top windows, the order of windows
+- Size limits (#240): a window with a sizing frame gets `WM_GETMINMAXINFO` once, when it is created (after `WM_CREATE`);
+  its `ptMinTrackSize` and `ptMaxTrackSize` bound sizing and maximising by the user. A later change is not asked for
 - Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
   `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
   `SetUnhandledExceptionFilter`; see below
@@ -217,13 +219,29 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   (16 tables of 128 entries a program). The command of a greyed menu item is not sent. `GetKeyState` of Shift, Ctrl and
   Alt answers as of the key message the program took
 - Controls: `BUTTON` (push, check box, radio, group box), `STATIC`, `EDIT` (one line), `LISTBOX` (one column, 256
-  rows, wheel and arrow keys). No scroll bars
+  rows, wheel and arrow keys). No scroll bars of their own. `ShowWindow`, `SetWindowPos` and `WS_VISIBLE` hide and show
+  a control
 - Combo boxes and common controls (#240): `COMBOBOX` as a drop-down list (`CB_` messages, `CBN_SELCHANGE`,
   `CBN_DROPDOWN`, `CBN_CLOSEUP`; click, wheel, arrows, Space, Enter and Escape), `msctls_progress32` (`PBM_`) and
-  `msctls_statusbar32` (parts and texts, always along the bottom); `InitCommonControlsEx` answers TRUE. No editable
-  combo boxes, list views, tabs or other common controls
+  `msctls_statusbar32` (parts and texts, always along the bottom); `InitCommonControlsEx` answers TRUE
+- Editable combo boxes (#240): without `CBS_DROPDOWNLIST` the field takes typing (at its end, Backspace; no caret moves
+  or selection), with `CBN_EDITCHANGE`, `CB_LIMITTEXT`, `CB_FINDSTRING`, `CB_FINDSTRINGEXACT` and `CB_SELECTSTRING`.
+  `CBS_SIMPLE` looks like a drop-down
+- Scroll bars (#240): `WS_HSCROLL` and `WS_VSCROLL` of a window (taken from its client area) and the `SCROLLBAR`
+  control, with `SetScrollInfo`, `GetScrollInfo`, `SetScrollPos`, `GetScrollPos`, `SetScrollRange`, `GetScrollRange`,
+  `ShowScrollBar`, and `WM_HSCROLL` or `WM_VSCROLL` for arrows, pages, the dragged thumb and keys. Arrows do not repeat
+  while held, a bar with nothing to scroll stays, no `SBM_` messages
+- Tab controls (#240): `SysTabControl32` with `TCM_` messages (W), one row of up to 32 captions, `TCN_SELCHANGING` (its
+  answer is ignored), `TCN_SELCHANGE`, `NM_CLICK` and `TCM_ADJUSTRECT`. No icons
+- List views (#240): `SysListView32` as a report with `LVM_` messages (W): columns, rows with a number each, one selected
+  row, `NM_CLICK`, `NM_DBLCLK`, `LVN_ITEMCHANGED`, `LVN_COLUMNCLICK`, wheel and keys. At most 16 columns and 512 KiB of
+  rows a window. No icons, check boxes, selection of several rows, sorting, editing of labels, scroll bars or custom
+  drawing; the other views show the first column
+- `WM_NOTIFY` is posted, not sent: it reaches the window procedure through the message loop and its answer is ignored
 
   ![Combo box, progress bar and status bar](screenshots/win-controls.png)
+
+  ![Tab control, list view, combo box and scroll bars](screenshots/win-controls-more.png)
 
 - Dialogs: `DialogBoxParam`, `DialogBoxIndirectParam`, `CreateDialog(Indirect)Param`, `EndDialog`, `IsDialogMessage`,
   the `DlgItem` helpers, standard and extended templates. A dialog unit is 2 pixels
@@ -232,7 +250,9 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   the default one (`BS_DEFPUSHBUTTON`, else OK), Escape Cancel, Alt and a letter the control with that mnemonic (a label:
   the control after it). `SetFocus`, `GetFocus`, `GetNextDlgTabItem`, `GetNextDlgGroupItem`, `WM_GETDLGCODE`,
   `BM_CLICK`, `DM_GETDEFID` and `DM_SETDEFID`. A message box moves its focus with Tab and the arrows too. No
-  `MapDialogRect`, `WM_SETFOCUS`, `EN_SETFOCUS` or `WM_GETMINMAXINFO`
+  `MapDialogRect`
+- Focus messages (#240): `WM_ACTIVATE`, `WM_SETFOCUS` and `WM_KILLFOCUS` of windows, `EN_`, `CBN_`, `LBN_` and (with
+  `BS_NOTIFY`) `BN_SETFOCUS`/`KILLFOCUS`, `NM_SETFOCUS`/`KILLFOCUS`. They are posted, after the change
 - Disabled windows (#240): `EnableWindow` and `IsWindowEnabled` for windows and controls. A modal dialog and a
   `MessageBox` with an owner disable it: it takes no keys and clicks, and they stay above it. `GWLP_HWNDPARENT` names
   the owner
@@ -242,7 +262,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 ## What does not work yet
 
 - 32-bit programs beyond simple console and window programs (see below), most 16-bit ones
-- Many programs with windows of their own (list views, tabs and other common controls, fonts), and 3D games
+- Many programs with windows of their own (tree views, toolbars and other common controls, fonts), and 3D games
 - Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 

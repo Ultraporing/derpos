@@ -92,6 +92,14 @@ pub(super) const MORE_API: &[&str] = &[
     // comctl32 (commoncontrols.rs)
     "InitCommonControls",
     "InitCommonControlsEx",
+    // scroll bars (scrollcalls.rs)
+    "SetScrollInfo",
+    "GetScrollInfo",
+    "SetScrollPos",
+    "GetScrollPos",
+    "SetScrollRange",
+    "GetScrollRange",
+    "ShowScrollBar",
     // the mixer channel of dsound.dll (derpaudio.rs)
     "DerpAudioOpen",
     "DerpAudioWrite",

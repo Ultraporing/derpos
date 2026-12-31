@@ -47,7 +47,7 @@ pub fn set_menu(id: u32, menu: u64) {
             w.place.y += change;
             w.place.moved = true;
         });
-        let (width, height) = native::peek(id, |w| (w.width, w.height)).unwrap_or((0, 0));
+        let (width, height) = native::peek(id, |w| w.client()).unwrap_or((0, 0));
         native::post_latest(id, WM_SIZE, 0, lparam_pair(width, height));
     }
 }
@@ -58,7 +58,7 @@ pub fn set_minimised(id: u32, minimised: bool, maximised: bool) {
     if changed != Some(true) {
         return;
     }
-    let (width, height) = native::peek(id, |w| (w.width, w.height)).unwrap_or((0, 0));
+    let (width, height) = native::peek(id, |w| w.client()).unwrap_or((0, 0));
     let (kind, size) = match (minimised, maximised) {
         (true, _) => (1, 0),
         (false, true) => (2, lparam_pair(width, height)),
@@ -127,7 +127,7 @@ pub fn user_size(id: u32, width: i32, height: i32, maximised: bool) {
     if before.is_none() || !resize(id, width, height) || before == native::peek(id, |w| (w.width, w.height)) {
         return;
     }
-    let (width, height) = native::peek(id, |w| (w.width, w.height)).unwrap_or((0, 0));
+    let (width, height) = native::peek(id, |w| w.client()).unwrap_or((0, 0));
     native::post_latest(id, WM_SIZE, if maximised { 2 } else { 0 }, lparam_pair(width, height));
 }
 
