@@ -15,16 +15,24 @@
 struct shmem {
 	struct file file;
 	struct inode inode;
+	unsigned long account; // the program that pays for the object's memory (dk_charge)
 };
 
 static const struct file_operations shmem_fops;
 
 struct file *shmem_file_setup(const char *name, loff_t size, unsigned long flags)
 {
-	struct shmem *own = kzalloc(sizeof(*own), GFP_KERNEL);
+	unsigned long account = dk_charge(size);
+	struct shmem *own;
 
-	if (!own)
+	if (account == ~0UL)
 		return ERR_PTR(-ENOMEM);
+	own = kzalloc(sizeof(*own), GFP_KERNEL);
+	if (!own) {
+		dk_uncharge(account, size);
+		return ERR_PTR(-ENOMEM);
+	}
+	own->account = account;
 	own->inode.i_size = size;
 	own->inode.i_mapping = &own->inode.i_data;
 	own->inode.i_data.host = &own->inode;
@@ -62,11 +70,14 @@ void shmem_truncate_range(struct inode *inode, loff_t start, loff_t end)
 // the last reference to a file is gone
 bool lx_shmem_release(struct file *file)
 {
+	struct shmem *own = container_of(file, struct shmem, file);
+
 	if (file->f_op != &shmem_fops)
 		return false;
 	drop(file->f_mapping, 0, ULONG_MAX);
 	xa_destroy(&file->f_mapping->i_pages);
-	kfree(container_of(file, struct shmem, file));
+	dk_uncharge(own->account, own->inode.i_size);
+	kfree(own);
 	return true;
 }
 
@@ -228,27 +239,12 @@ void kfree_const(const void *memory)
 	kfree(memory);
 }
 
-// no programs hand pointers in yet (no /dev/dri)
-void *memdup_user(const void __user *from, size_t length)
-{
-	return ERR_PTR(-EFAULT);
-}
-
-void *vmemdup_user(const void __user *from, size_t length)
-{
-	return ERR_PTR(-EFAULT);
-}
-
-// ---- mappings into programs: none yet
+// ---- mappings into programs (gpu/chardev.c has vmf_insert_pfn). Memory on the device itself (virtio blob "vram") is
+// not mapped into programs yet.
 int remap_pfn_range(struct vm_area_struct *vma, unsigned long address, unsigned long pfn, unsigned long size,
 		    pgprot_t prot)
 {
 	return -EINVAL;
-}
-
-vm_fault_t vmf_insert_pfn(struct vm_area_struct *vma, unsigned long address, unsigned long pfn)
-{
-	return VM_FAULT_SIGBUS;
 }
 
 void unmap_mapping_range(struct address_space *mapping, loff_t const start, loff_t const length, int even_cows)

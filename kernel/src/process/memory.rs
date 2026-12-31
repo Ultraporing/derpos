@@ -5,7 +5,7 @@ use crate::limits;
 
 impl Process {
     pub(super) fn page(&mut self) -> Result<u64, &'static str> {
-        if self.pages.len() >= limits::program_pages() || crate::mem::spare() < PAGE as usize {
+        if self.pages.len() + self.gpu_pages() >= limits::program_pages() || crate::mem::spare() < PAGE as usize {
             return Err("program uses too much memory");
         }
         let page = mem::alloc_frame().ok_or("out of memory")?;
@@ -14,10 +14,15 @@ impl Process {
         Ok(page)
     }
 
+    /// The pages of the GPU buffers it made.
+    fn gpu_pages(&self) -> usize {
+        (self.own.gpu.load(Ordering::Relaxed) / PAGE) as usize
+    }
+
     /// How many pages the program may still get.
     pub(super) fn page_budget(&self) -> u64 {
         let free = crate::mem::spare() as u64 / PAGE;
-        (limits::program_pages().saturating_sub(self.pages.len()) as u64).min(free)
+        (limits::program_pages().saturating_sub(self.pages.len() + self.gpu_pages()) as u64).min(free)
     }
 
     /// The page table entry for `address`; `None` if there is no table and
@@ -199,6 +204,13 @@ impl Process {
 
     /// A page of `child` at `address` with the content of the page `pte` and the same rights.
     fn inherit(child: &mut Process, address: u64, pte: u64) -> Result<(), &'static str> {
+        // a driver's memory is shared, as the mapping is (`Process::devices`)
+        if pte & DEVICE != 0 {
+            let entry = child.entry(address, true)?.ok_or("no page table")?;
+            // SAFETY: an entry of the child's tables
+            unsafe { *entry = pte }
+            return Ok(());
+        }
         let frame = child.page()?;
         let entry = child.entry(address, true)?.ok_or("no page table")?;
         // SAFETY: an entry of the child's tables, and two different frames

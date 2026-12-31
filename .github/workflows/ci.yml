@@ -211,6 +211,41 @@ jobs:
               'screen:smaller:1024x768:2A5A7A' 'key:ctrl-alt-q' 'wait:2' 'screen:text:1024x768:000000' \
               'cmd:display' 'expect:virtio-gpu (Linux) 1024x768' 'cmd:irq' 'expect:linux driver: '
           done
+      - name: Programs use Linux's DRM driver through /dev/dri (buffers, mmap, page flips, fences, hostile calls)
+        run: |
+          EFI="$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi"
+          "$DT" mkdisk "$RUNNER_TEMP/dri.img" \
+            MUSL.ELF=userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std
+          # the screen is the program's while it shows; a program of a desktop terminal may only render
+          "$DT" drive --efi "$EFI" --work "$RUNNER_TEMP/dri" --disk "$RUNNER_TEMP/dri.img" --gpu virtio-vga \
+            'cmd:display linux' 'expect:display: virtio-gpu (Linux) 1280x800' 'cmd:mount d0p1' \
+            'cmd:run MUSL.ELF dri' 'expect:dri: driver virtio_gpu' 'expect:dri: render node refuses modesetting true' \
+            'expect:dri: fence ready true, merged true status 1' 'expect:dri: /dev/dri has 2 nodes' \
+            'cmd:run MUSL.ELF dri card' 'expect:dri: mapped buffers hold true' 'expect:dri: mode set true' \
+            'expect:dri: page flips with events true' 'expect:dri: dma-buf size true, same memory true, imported true' \
+            'expect:dri: mapping shared with a child true' 'expect:dri: mapping outlives the file true' \
+            'cmd:run MUSL.ELF dri hostile' 'expect:dri: hostile argument pointers true' \
+            'expect:dri: hostile nested pointers true' 'expect:dri: hostile counts and numbers true' \
+            'expect:dri: hostile buffer sizes true' 'expect:dri: hostile mappings true' \
+            'expect:dri: hostile copies with a mapping true' \
+            'expect:dri: hostile second client true, master given and taken true' \
+            'expect:dri: hostile descriptors true' 'expect:dri: hostile out of memory comes back true' \
+            'expect:dri: hostile endless waits are interrupted true' 'expect:dri: hostile threads true' \
+            'expect:dri: hostile opens and closes true' \
+            'cmd:run MUSL.ELF dri security' 'expect:dri: security read-only stays so true' \
+            'expect:dri: security writable export true' 'expect:dri: security inode numbers true' \
+            'expect:dri: security reserved numbers true' \
+            'cmd:limits program 128' 'cmd:run MUSL.ELF dri budget' 'expect:dri: budget counts buffers true' \
+            'expect:dri: budget counts mappings true' 'expect:dri: budget given back true' \
+            'expect:dri: budget shared with a child true' 'expect:dri: budget lets a mapping be replaced true' \
+            'cmd:limits program default' \
+            'type:run MUSL.ELF dri hold' 'expect:dri: holding' 'wait:2' 'screen:held:1280x800:3070C0' \
+            'key:alt-f2' 'wait:3' 'screen:away:1280x800:000000' 'key:alt-f1' 'wait:2' \
+            'screen:again:1280x800:3070C0' 'expect:dri: hold lost true, refused while away true, back true' \
+            'expect:dri: hold done' 'wait:2' \
+            'type:run MUSL.ELF dri show' 'expect:dri: showing' 'wait:2' 'screen:program:1280x800:3070C0' \
+            'expect:dri: leaving' 'wait:2' 'screen:back:1280x800:000000' \
+            'type:gui' 'wait:4' 'type:run MUSL.ELF dri card' 'expect:dri: no screen, error 13'
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
           efi="$GITHUB_WORKSPACE/kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi"

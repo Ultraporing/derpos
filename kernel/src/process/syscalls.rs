@@ -44,6 +44,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
     if number == 60 || number == 231 {
         process.thread_exit(number == 231, a as i32 & 0xFF);
         own.unlock();
+        super::dri::drain();
         cpu::cli();
         task::exit_user();
         return true;
@@ -304,6 +305,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
     if !free {
         own.unlock();
     }
+    super::dri::drain(); // what this call closed or unmapped
     cpu::cli();
     frame.saved[14] = result as u64;
     if restart {

@@ -124,6 +124,7 @@ fn run(layer: Layer, symbols: Symbols, modules: Vec<(&'static str, Module)>) -> 
     if (kms.ready)() == 0 {
         return Err(String::from("no display device was registered"));
     }
+    super::dri::connect(layer, &symbols)?;
     Ok(kms)
 }
 

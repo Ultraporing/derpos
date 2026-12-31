@@ -13,6 +13,10 @@
 mod alarm;
 mod archstate;
 mod devfs;
+mod devmap;
+mod dri;
+#[cfg(feature = "linux-drivers")]
+mod dri_calls;
 mod elf32;
 mod environ;
 mod epoll;
@@ -37,6 +41,7 @@ mod maphint;
 mod memory;
 mod named;
 mod native;
+mod own;
 mod perf;
 mod pipe;
 mod poll;
@@ -69,6 +74,9 @@ pub fn winapi_selftest() -> bool {
     winapi::selftest() && win16::selftest()
 }
 
+pub(crate) use dri::{screen_changing, screen_lost};
+#[cfg(feature = "linux-drivers")]
+pub use dri_calls::address as dri_address;
 pub use i386::syscall32;
 pub use jobs::{
     answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,
@@ -95,6 +103,7 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use devmap::{DEVICE, DEVICE_RO};
 use pipe::{Pipe, PipeEnd};
 
 const PAGE: u64 = 4096;
@@ -249,6 +258,8 @@ pub struct Process {
     cloexec: BTreeSet<u64>,              // the descriptors that execve closes
     perf_mapped: Vec<Arc<perf::PerfFd>>, // events whose metadata page is mapped
     passed: Option<sock::Passed>, // the descriptors the last read of a socket brought, until `recvmsg` takes them
+    devices: Vec<devmap::Device>, // driver memory it has mapped (dri.rs)
+    screen: bool,                 // it was started in the foreground of a text console: it may set display modes
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -296,6 +307,7 @@ struct Own {
     alarm_interval: AtomicU64,
     image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,         // pages of memory it holds (its `pages`), for the task manager
+    gpu: Arc<AtomicU64>,        // bytes of GPU buffers it made (dri_calls.rs); the buffers may outlive it
     address: AtomicUsize,       // where its `Process` lies: the `process` of its threads in `task::threads`
     about: Lock<procdir::About>, // for /proc (procdir.rs)
 }
@@ -331,18 +343,6 @@ struct Child {
     reaped: bool,
     #[allow(dead_code)]
     process: Box<Process>,
-}
-
-impl Own {
-    fn lock(&self) {
-        while self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            task::yield_now();
-        }
-    }
-
-    fn unlock(&self) {
-        self.busy.store(false, Ordering::Release);
-    }
 }
 
 const EROFS: i64 = -30;
@@ -392,6 +392,8 @@ impl Process {
             cloexec: BTreeSet::new(),
             passed: None,
             perf_mapped: Vec::new(),
+            devices: Vec::new(),
+            screen: false,
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private

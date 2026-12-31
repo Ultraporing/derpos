@@ -3,6 +3,7 @@
 //! prints a file's size.
 
 mod distro;
+mod dri;
 mod epoll;
 mod faults;
 mod hostile;
@@ -90,6 +91,7 @@ fn main() {
         Some("epoll") => epoll::run(),
         Some("mm") => mm::run(),
         Some("hostile") => hostile::run(),
+        Some("dri") => dri::run(args.get(2).map(String::as_str)),
         Some("isa") => isa::run(),
         Some("perf-exec") => isa::perf::after_exec(),
         Some("avx") => {

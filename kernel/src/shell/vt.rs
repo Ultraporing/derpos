@@ -43,7 +43,15 @@ pub fn switch_console(vt: u8) {
 }
 
 fn switch(vt: u8) -> Result<(), &'static str> {
-    console::switch_to(vt)?;
+    let leaving = vt != console::shown();
+    if leaving {
+        process::screen_changing();
+    }
+    let switched = console::switch_to(vt);
+    if leaving {
+        process::screen_lost();
+    }
+    switched?;
     input::set_focus(super::mux::target_of(vt)); // the focused pane while a mux is attached there
     start(vt);
     process::wake_background(); // the shell of the console shown now looks at its keys

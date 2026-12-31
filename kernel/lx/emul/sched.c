@@ -3,6 +3,7 @@
 #include <linux/delay.h>
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
+#include <linux/signal.h>
 #include <linux/sched/task.h>
 #include <linux/sched/wake_q.h>
 #include <linux/sched/debug.h>
@@ -82,6 +83,9 @@ void *lx_enter(void)
 	}
 	if (task) {
 		task->__state = TASK_RUNNING;
+		// no signal left over from the caller before
+		clear_tsk_thread_flag(task, TIF_SIGPENDING);
+		sigemptyset(&task->pending.signal);
 		lx_task_run(task);
 	}
 	return task;
@@ -93,16 +97,38 @@ void lx_leave(void *task)
 		list_add(&container_of((struct task_struct *)task, struct lx_task, task)->idle, &idle_tasks);
 }
 
+// ---- signals: a program waiting in a driver is woken as in Linux when it has a signal or is being ended
+#define SIGNAL_LOOK_US 100000UL
+
+// true if the wait is over: the program has a signal (or is being ended) and the sleep allows that
+static bool signalled(struct task_struct *task)
+{
+	unsigned int how = dk_interrupted(), state = READ_ONCE(task->__state);
+
+	if (!how)
+		return false;
+	set_tsk_thread_flag(task, TIF_SIGPENDING);
+	if (how > 1)
+		sigaddset(&task->pending.signal, SIGKILL);
+	if (!(state & TASK_INTERRUPTIBLE) && !(how > 1 && (state & TASK_WAKEKILL)))
+		return false;
+	WRITE_ONCE(task->__state, TASK_RUNNING);
+	return true;
+}
+
 // ---- giving the processor away. `current` and the preempt count are the sleeper's again afterwards.
 void lx_sleep_us(unsigned long microseconds)
 {
 	struct task_struct *me = derp_current_task;
 	int count = __preempt_count;
 
-	dk_sleep((unsigned long)me, microseconds);
+	if (signalled(me))
+		return;
+	dk_sleep((unsigned long)me, min(microseconds, SIGNAL_LOOK_US));
 	derp_current_task = me;
 	__preempt_count = count;
 	lx_tick();
+	signalled(me);
 }
 
 void lx_irq_wait(unsigned long seen, unsigned long microseconds)
@@ -344,15 +370,22 @@ int set_cpus_allowed_ptr(struct task_struct *task, const struct cpumask *mask)
 }
 
 // ---- sleeping and waiting a time
-static void sleep_at_least(unsigned long microseconds, unsigned int state)
+// the microseconds left if a signal ended an interruptible sleep, else 0
+static unsigned long sleep_at_least(unsigned long microseconds, unsigned int state)
 {
-	unsigned long end = dk_time_us() + microseconds, now;
+	unsigned long end = dk_time_us() + microseconds, now, left = 0;
 
 	while ((now = dk_time_us()) < end) {
 		__set_current_state(state);
 		lx_sleep_us(min(end - now, LONG_SLEEP_US));
+		if (state == TASK_INTERRUPTIBLE && signal_pending(derp_current_task)) {
+			now = dk_time_us();
+			left = now < end ? end - now : 0;
+			break;
+		}
 	}
 	__set_current_state(TASK_RUNNING);
+	return left;
 }
 
 void msleep(unsigned int milliseconds)
@@ -362,8 +395,7 @@ void msleep(unsigned int milliseconds)
 
 unsigned long msleep_interruptible(unsigned int milliseconds)
 {
-	sleep_at_least((unsigned long)milliseconds * 1000, TASK_INTERRUPTIBLE);
-	return 0;
+	return DIV_ROUND_UP(sleep_at_least((unsigned long)milliseconds * 1000, TASK_INTERRUPTIBLE), 1000);
 }
 
 // below this, a switch to another thread and back costs more than the wait

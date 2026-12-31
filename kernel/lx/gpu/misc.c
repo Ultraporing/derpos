@@ -1,5 +1,5 @@
 // The rest of what DRM and virtio import: facts about a machine without firmware display drivers, VGA arbitration or
-// I2C, a few string helpers, and what only a program's ioctl would reach.
+// I2C, and a few string helpers.
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/kernel.h>
@@ -174,11 +174,6 @@ long simple_strtol(const char *text, char **end, unsigned int base)
 	return simple_strtoul(text, end, base);
 }
 
-long strncpy_from_user(char *to, const char __user *from, long count)
-{
-	return -EFAULT;
-}
-
 int seq_buf_printf(struct seq_buf *buffer, const char *format, ...)
 {
 	return -EOVERFLOW;
@@ -205,19 +200,3 @@ int is_vmalloc_or_module_addr(const void *address)
 {
 	return 0;
 }
-
-char *strndup_user(const char __user *text, long length)
-{
-	return ERR_PTR(-EFAULT);
-}
-
-// called only with a program's pointers, which nothing hands in yet
-#define NO_PROGRAMS(name)                            \
-	void derp_##name(void) __asm__(#name);       \
-	void derp_##name(void)                       \
-	{                                            \
-		panic("derp: " #name);               \
-	}
-NO_PROGRAMS(__get_user_4)
-NO_PROGRAMS(__put_user_4)
-NO_PROGRAMS(__put_user_8)

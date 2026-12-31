@@ -3,6 +3,7 @@
 //! (`exports`). The first full driver is the network driver e1000 (`net`).
 
 mod disk;
+pub mod dri;
 mod emulation;
 mod exports;
 pub mod gpu;
@@ -13,6 +14,7 @@ mod threads;
 mod usbdk;
 
 pub use disk::update as update_drivers;
+pub use threads::released;
 
 /// `selftest`: the matching of device names.
 pub fn selftest() -> bool {

@@ -54,6 +54,21 @@ unsigned long dk_time_us(void);
 unsigned long dk_vmap(const unsigned long *pages, unsigned long count);
 void dk_vunmap(unsigned long address, unsigned long count);
 
+// Programs that use a driver (src/process/dri_calls.rs): the calling thread's program. A thread without one gets
+// failures. The first five may give up the processor while they wait for the program.
+unsigned long dk_copy_in(void *to, unsigned long from, unsigned long length);   // bytes not copied
+unsigned long dk_copy_out(unsigned long to, const void *from, unsigned long length);
+struct file;
+int dk_fd_reserve(unsigned int flags);                // a free descriptor, or -errno
+// `writable`: the file may be mapped writable; `ino`: what fstat tells
+int dk_fd_install(unsigned int fd, void *file, int writable, unsigned long ino);
+// GPU memory of the calling program, counted against its memory limit: 0 without a program, ~0 if it is too much
+unsigned long dk_charge(unsigned long bytes);
+void dk_uncharge(unsigned long account, unsigned long bytes);
+void dk_fd_release(unsigned int fd);                  // a reserved one that is not used
+struct file *dk_fd_file(unsigned int fd);             // the driver file of a descriptor, or NULL
+unsigned int dk_interrupted(void);                    // 0, 1: a signal waits, 2: the program is being ended
+
 // The other direction: what DerpOS calls.
 void lx_run(void);                          // interrupts, due work and received packets
 void *lx_enter(void);                       // the calling thread is inside: it gets a task of its own
@@ -78,6 +93,19 @@ int lx_kms_modes(unsigned int *pairs, int capacity);
 // the screens as triples (width, height, 1: on); how many there are
 int lx_kms_screens(unsigned int *triples, int capacity);
 void lx_kms_selftest(void); // fences, reservations and page flips, reported on the console
+void lx_kms_restore(void);  // puts DerpOS's picture back after a program had the screen
+
+// Files of drivers for programs (gpu/chardev.c): pointers as numbers, negative: -errno.
+long lx_dri_open(unsigned int minor); // a struct file of /dev/dri (0: card0, 128: renderD128)
+void lx_file_put(struct file *file);
+long lx_file_ioctl(struct file *file, unsigned int command, unsigned long argument);
+long lx_file_read(struct file *file, unsigned long buffer, unsigned long length); // never waits
+unsigned int lx_file_poll(struct file *file);                                     // EPOLL* bits
+long lx_file_seek(struct file *file, long offset, int whence);
+// maps `length` bytes (a multiple of the page) at page `pgoff`: a mapping, whose frames lx_map_frames gives
+long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, int writable);
+const unsigned long *lx_map_frames(void *mapping); // the physical address of each page
+void lx_map_close(void *mapping);
 
 // Between the files of the emulation layer.
 void lx_netdev_poll(void);

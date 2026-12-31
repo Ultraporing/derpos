@@ -1,5 +1,6 @@
 //! Opening, stat, seek and close, and the file server requests.
 
+use super::dri::EBUSY;
 use super::*;
 
 impl Process {
@@ -75,6 +76,7 @@ impl Process {
                 return EINVAL;
             }
             let listing = self.proc_folder(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
+            let listing = listing.or_else(|| dri::listing(&path));
             let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
@@ -120,6 +122,9 @@ impl Process {
             return result;
         }
         if let Some(result) = self.open_device(&path, flags, free) {
+            return result;
+        }
+        if let Some(result) = self.open_dri(&path, flags, free) {
             return result;
         }
         // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
@@ -309,8 +314,15 @@ impl Process {
         out.len() as i64
     }
 
+    /// A number a call into a driver holds for a file that is not there yet (dri_calls.rs): no file to any call,
+    /// and not to be closed or replaced.
+    pub(super) fn reserved_descriptor(&self, descriptor: u64) -> bool {
+        let slot = descriptor.checked_sub(3).and_then(|i| self.files.get(usize::try_from(i).ok()?)?.as_ref());
+        slot.is_some_and(OpenFile::is_reserved)
+    }
+
     pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
-        if self.no_standard(descriptor) {
+        if self.no_standard(descriptor) || self.reserved_descriptor(descriptor) {
             return None;
         }
         let file = if descriptor < 3 {
@@ -451,6 +463,9 @@ impl Process {
     /// lseek. Seeking past the end of a written file fills it with zeros on the
     /// next write.
     pub(super) fn seek(&mut self, descriptor: u64, offset: u64, whence: u64) -> i64 {
+        if let Some(file) = self.dri_of(descriptor) {
+            return self.dri_seek(&file, offset, whence);
+        }
         let Some(file) = self.file(descriptor) else { return EBADF };
         let base = match whence {
             0 => 0,
@@ -475,6 +490,9 @@ impl Process {
             }
             self.stdio[descriptor as usize] = None;
             return 0;
+        }
+        if self.reserved_descriptor(descriptor) {
+            return EBUSY;
         }
         let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
         let Some(file) = slot.and_then(Option::take) else { return EBADF };

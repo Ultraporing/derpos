@@ -207,7 +207,6 @@ LX(int, device_create_bin_file, (void *dev, const void *attr)) { return 0; }
 LX(void, device_remove_bin_file, (void *dev, const void *attr)) { }
 LX(void, debugfs_create_bool, (const char *name, unsigned short mode, void *parent, bool *value)) { }
 LX(long long, fixed_size_llseek, (void *file, long long offset, int whence, long long size)) { return -ESPIPE; }
-LX(void *, memdup_user_nul, (const void *src, size_t len)) { return ERR_PTR(-EFAULT); }
 LX(void, _dev_alert, (const void *dev, const char *fmt, ...)) { }
 LX(void, _raw_read_lock, (void *lock)) { }
 LX(unsigned long, _raw_write_lock_irqsave, (void *lock)) { return 0; }
