@@ -241,7 +241,7 @@ jobs:
             'type:run MUSL.ELF dri hold' 'expect:dri: holding' 'wait:2' 'screen:held:1280x800:3070C0' \
             'key:alt-f2' 'wait:3' 'screen:away:1280x800:000000' 'key:alt-f1' 'wait:2' \
             'screen:again:1280x800:3070C0' 'expect:dri: hold lost true, refused while away true, back true' \
-            'expect:dri: leaving' 'wait:2' \
+            'expect:dri: hold done' 'wait:2' \
             'type:run MUSL.ELF dri show' 'expect:dri: showing' 'wait:2' 'screen:program:1280x800:3070C0' \
             'expect:dri: leaving' 'wait:2' 'screen:back:1280x800:000000' \
             'type:gui' 'wait:4' 'type:run MUSL.ELF dri card' 'expect:dri: no screen, error 13'

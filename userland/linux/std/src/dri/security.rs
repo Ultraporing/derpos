@@ -218,5 +218,6 @@ pub fn hold() {
     let back = wait(&|| master()) && card::set(&screen, picture.framebuffer) == 0;
     println!("dri: hold lost {lost}, refused while away {refused}, back {back}");
     sleep(3000);
-    println!("dri: leaving");
+    // not the words of `show`: a test waits for each
+    println!("dri: hold done");
 }
