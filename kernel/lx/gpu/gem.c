@@ -16,6 +16,7 @@ struct shmem {
 	struct file file;
 	struct inode inode;
 	unsigned long account; // the program that pays for the object's memory (dk_charge)
+	unsigned long charged; // bytes it pays for
 };
 
 static const struct file_operations shmem_fops;
@@ -33,6 +34,7 @@ struct file *shmem_file_setup(const char *name, loff_t size, unsigned long flags
 		return ERR_PTR(-ENOMEM);
 	}
 	own->account = account;
+	own->charged = size;
 	own->inode.i_size = size;
 	own->inode.i_mapping = &own->inode.i_data;
 	own->inode.i_data.host = &own->inode;
@@ -76,10 +78,62 @@ bool lx_shmem_release(struct file *file)
 		return false;
 	drop(file->f_mapping, 0, ULONG_MAX);
 	xa_destroy(&file->f_mapping->i_pages);
-	dk_uncharge(own->account, own->inode.i_size);
+	dk_uncharge(own->account, own->charged);
 	kfree(own);
 	return true;
 }
+
+// the object grows: its program pays for the new size
+int lx_shmem_resize(struct file *file, loff_t size)
+{
+	struct shmem *own = container_of(file, struct shmem, file);
+	unsigned long account;
+
+	if (file->f_op != &shmem_fops || size < own->inode.i_size)
+		return -EOPNOTSUPP;
+	account = dk_charge(size);
+	if (account == ~0UL)
+		return -ENOMEM;
+	dk_uncharge(own->account, own->charged);
+	own->account = account;
+	own->charged = size;
+	own->inode.i_size = size;
+	return 0;
+}
+EXPORT_SYMBOL(lx_shmem_resize);
+
+ssize_t lx_shmem_copy(struct file *file, void *data, size_t length, loff_t *at, bool write)
+{
+	struct inode *inode = file->f_inode;
+	size_t done = 0;
+
+	if (file->f_op != &shmem_fops)
+		return -EOPNOTSUPP;
+	if (write && *at + length > inode->i_size) {
+		int error = lx_shmem_resize(file, *at + length);
+
+		if (error)
+			return error;
+	}
+	if (*at >= inode->i_size)
+		return 0;
+	length = min_t(u64, length, inode->i_size - *at);
+	while (done < length) {
+		size_t offset = offset_in_page(*at), part = min(length - done, PAGE_SIZE - offset);
+		struct folio *folio = shmem_read_folio_gfp(file->f_mapping, *at >> PAGE_SHIFT, GFP_KERNEL);
+		void *page;
+
+		if (IS_ERR(folio))
+			return done ? done : PTR_ERR(folio);
+		page = (void *)page_to_phys(folio_page(folio, 0)) + offset;
+		memcpy(write ? page : data + done, write ? data + done : page, part);
+		folio_put(folio);
+		done += part;
+		*at += part;
+	}
+	return done;
+}
+EXPORT_SYMBOL(lx_shmem_copy);
 
 // the page `index` of the object, zeroed when new, with a reference for the caller
 struct folio *shmem_read_folio_gfp(struct address_space *mapping, pgoff_t index, gfp_t gfp)
@@ -240,13 +294,7 @@ void kfree_const(const void *memory)
 }
 
 // ---- mappings into programs (gpu/chardev.c has vmf_insert_pfn and pins what could move, so no mapping ever has to be
-// taken back). Memory on the device itself that a driver maps with remap_pfn_range (virtio blob "vram") is refused.
-int remap_pfn_range(struct vm_area_struct *vma, unsigned long address, unsigned long pfn, unsigned long size,
-		    pgprot_t prot)
-{
-	return -EINVAL;
-}
-
+// taken back).
 void unmap_mapping_range(struct address_space *mapping, loff_t const start, loff_t const length, int even_cows)
 {
 }

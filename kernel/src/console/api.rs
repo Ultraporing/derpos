@@ -69,6 +69,13 @@ pub fn firmware_framebuffer() -> u64 {
     CONSOLE.lock().firmware.0 as u64
 }
 
+/// (video memory, width, height, stride in pixels) of the firmware's framebuffer.
+#[cfg(feature = "linux-drivers")]
+pub fn firmware_screen() -> Option<(u64, usize, usize, usize)> {
+    let (fb, width, height, stride, _) = CONSOLE.lock().firmware;
+    (!fb.is_null() && width != 0).then_some((fb as u64, width, height, stride))
+}
+
 /// Back to the firmware's framebuffer (after a display device failed).
 pub fn use_firmware_framebuffer() {
     let mut c = CONSOLE.lock();

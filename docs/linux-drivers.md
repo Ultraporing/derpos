@@ -426,52 +426,51 @@ Not done yet: CI does not build Mesa (nor run the test programs); venus has neve
 All acceleration drivers come from Linux: AMD, Intel and NVIDIA (its open kernel modules, #328). Device firmware is
 not shipped with them; it is downloaded on request, after the user was shown its licence and accepted it (#321, #323).
 
-## NVIDIA's open kernel modules (#328): stage 1, measured
+## NVIDIA's open kernel modules (#328): built, linked and loaded without a card
 
 `derptool lxbuild nvidia` downloads the source of
 [open-gpu-kernel-modules](https://github.com/NVIDIA/open-gpu-kernel-modules) 620.85.02 (MIT/GPL, Turing and later; the
 newest release on GitHub not marked as a pre-release, pinned by SHA-256) and builds `nvidia`, `nvidia-modeset`,
-`nvidia-drm` and `nvidia-uvm` against Linux 6.18.67, with the DRM modules above. No firmware, binaries or user-space
-libraries are fetched. The result is `.scratch/lxbuild/extra/nvidia.lacks` and `nvidia.summary`. Nothing has been
-loaded yet.
+`nvidia-drm` and `nvidia-uvm` against Linux 6.18.67 into `.scratch/lxbuild/extra`, with the DRM modules above. No
+firmware, binaries or user-space libraries are fetched for it. One line is changed in the script's copy of the source:
+`nvidia/nv-vm.c` tests `percpu_counter.counters`, which Linux has only with SMP, and DerpOS builds Linux for one
+processor (stripped: `nvidia.ko` 19.6 MB, `nvidia-modeset` 2.0 MB, `nvidia-uvm` 1.8 MB, `nvidia-drm` 0.15 MB).
 
-One line is changed in the script's copy of the source: `nvidia/nv-vm.c` tests `percpu_counter.counters`, which Linux
-has only with SMP, and DerpOS builds Linux for one processor. Everything else is unchanged. All four modules build and
-have none of the sections the loader refuses (stripped: `nvidia.ko` 19.6 MB, `nvidia-modeset` 2.0 MB, `nvidia-uvm`
-1.8 MB, `nvidia-drm` 0.15 MB).
+**No symbol is missing** (`nvidia.summary`; 72 were after amdgpu came, 172 at the start). What the four ask beyond the
+layer and DRM is in `lxnv.ko` (`kernel/lx/gpu/nv_*.c`, DerpOS's own code, part of the normal driver build, so CI checks
+that it links): character devices, a `/proc` tree, files by path and without a name, the calling program's driver
+descriptors, pinning its pages (a held frame is not reused until the driver lets go), caching attributes,
+`pfn_valid` and `NODE_DATA`, a few PCI functions (function level reset, DVSEC) and library helpers. `seq_file` and
+`remap_pfn_range` are real now.
 
-The numbers below were measured before the layer got sleeping threads and the DRM support, so most of the "Threads and
-locks", "dma-buf" and memory rows are there now.
+**Nothing of NVIDIA's is in the repository or in an image.** A kernel embeds the four modules only if it is built with
+`DERP_LX_NVIDIA=<folder of the .ko files>` (for one's own machine and for tests); else they come from a signed driver
+set on the boot volume. The firmware is taken out of NVIDIA's own driver package, on request:
 
-**172 symbols are missing**, 62 of them also in the DRM list above, so 110 are new.
-Per module (they overlap): `nvidia` 126 of 276 imports, `nvidia-modeset` 22 of 72, `nvidia-drm` 33 of 236,
-`nvidia-uvm` 77 of 253. Symbols that `drm.ko` and the other DRM modules export count as present.
+    derptool lxbuild nvidia-firmware --accept-licence   # downloads 550 MB from NVIDIA, result in .scratch/nvfirmware/out
+    firmware get nvidia <folder>                        # in DerpOS: shows NVIDIA's licence, checks size and SHA-256
 
-| Group | Symbols | of them for `nvidia-uvm` |
-|---|---|---|
-| Memory: `vmap`, page tables and mapping to programs, pinning user pages, caching attributes, slab, shrinkers | 46 | 25 |
-| Files and procfs: character devices, `fd`s, `filp_open`, `/proc` entries | 28 | 12 |
-| Threads and locks: kthreads, `ww_mutex`, rwsem, bit waits, PIDs | 23 | 13 |
-| dma-buf, fences, reservations, sync files | 20 | 9 |
-| PCI: BAR resize, FLR, DVSEC, atomics, host bridge | 13 | 0 |
-| Library: rbtree, radix tree, bitmap, idr, strings | 12 | 8 |
-| Rest: page clearing, console lock, `panic`, `screen_info`, random | 11 | 2 |
-| DMA mapping of scatter lists | 10 | 7 |
-| Driver core: classes, devices | 6 | 0 |
-| Time, I2C | 3 | 1 |
+**Test without a card.** `lxmod nvidia` loads the DRM modules, `lxnv` (which checks itself) and NVIDIA's four. No
+NVIDIA function of the machine is given to them, so `nvidia` answers "No NVIDIA GPU found" and does not start, and the
+other three, which sit on it, are not started either. This proves loading, relocation and the start of the first
+module, not that it drives a card.
 
-As for DRM, the count is a lower bound: what resolves but does nothing is not in it, and `nvidia` also runs its own kernel threads and interrupt bottom halves.
+    DERP_LX_NVIDIA=../.scratch/lxbuild/extra   # for the build of the test kernel
+    derptool drive --efi <that kernel> --mem 2048 'cmd:lxmod nvidia' 'expect:nvidia layer:' 'expect:No NVIDIA GPU'
 
-**What `nvidia-uvm` needs** (the module CUDA programs depend on; a display works without it):
+**With a card (hardware test, #329), never tried:** `lxmod nvidia card` lets the modules probe the card and then opens
+`nvidiactl` and `nvidia0`, which starts the GPU System Processor with its firmware. It does not set a mode and does not
+change what the screen shows on purpose, but the driver takes the card: the picture may stop until a restart. Programs
+do not see the devices yet (that is the driver capsule), and `display linux` does not take NVIDIA cards.
 
-- its character device with `ioctl` and `mmap`, the memory of a program as a `mm_struct` with VMAs, `find_vma`,
-  `handle_mm_fault` and a lock on it;
-- VMAs whose page faults come into the module (`vm_ops`), pages inserted and removed there later (`vm_insert_page`,
-  `vmf_insert_pfn`, `unmap_mapping_range`), and pinned program pages (`pin_user_pages`, `get_user_pages_remote`) to
-  move data between the card and main memory;
-- kthreads, rwsems with trylock and downgrade, and waiting on bits (the layer has these now).
+Test steps for an RTX 40 card (no release blocker):
 
-Its optional parts are compiled out, as this configuration has none of them: HMM (ordinary `malloc` memory usable on
-the card) needs `CONFIG_HMM_MIRROR` and `CONFIG_DEVICE_PRIVATE`, and ATS needs an IOMMU with shared virtual addresses.
-CUDA's managed memory does not depend on either. The build also has no ACPI (laptop power and displays), no DRM fbdev
-console and no peer-to-peer DMA.
+1. On the build computer: `derptool lxbuild`, `derptool lxbuild nvidia`, `derptool lxbuild nvidia-firmware
+   --accept-licence`; build the kernel with `DERP_LX_NVIDIA` set, serial log or boot log to the stick on.
+2. In DerpOS: `firmware get nvidia <folder>`, then `lxmod nvidia card`.
+3. Report the whole log (the card's PCI ID, every `NVRM:` line, whether `nvidiactl` and `nvidia0` opened, the line of
+   `/proc/driver/nvidia/version`, `irq` afterwards) and whether the screen still showed text.
+
+Not done: programs' `ioctl`/`mmap` on `/dev/nvidia*`, `nvidia-uvm`'s view of a program's memory (there is no
+`mm_struct` for the drivers, so what needs one gets errors), a display through `nvidia-drm`, and suspend. The build has
+no ACPI, no HMM and no peer-to-peer DMA.

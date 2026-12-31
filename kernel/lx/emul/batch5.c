@@ -138,8 +138,6 @@ const void *derp_udp_tunnel_nic_ops __asm__("udp_tunnel_nic_ops");
 const void *derp_udp_tunnel_nic_ops;
 
 // ---- seq files (debugfs), text scanning
-LX(void, seq_putc, (void *m, char c)) { }
-LX(void, seq_write, (void *m, const void *data, size_t len)) { }
 LX(int, sscanf, (const char *buf, const char *fmt, ...)) { return 0; }
 LX(void *, ioremap_wc, (unsigned long long phys, unsigned long size))
 {

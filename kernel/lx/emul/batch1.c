@@ -358,30 +358,6 @@ void derp_debugfs_remove(struct dentry *dentry)
 {
 }
 
-int single_open(struct file *file, int (*show)(struct seq_file *, void *), void *data)
-{
-	return -ENODEV;
-}
-
-int single_release(struct inode *inode, struct file *file)
-{
-	return 0;
-}
-
-ssize_t seq_read(struct file *file, char __user *buffer, size_t size, loff_t *offset)
-{
-	return -ENODEV;
-}
-
-loff_t seq_lseek(struct file *file, loff_t offset, int whence)
-{
-	return -ENODEV;
-}
-
-void seq_printf(struct seq_file *file, const char *format, ...)
-{
-}
-
 struct devlink_stub {
 	char private[0] __aligned(64);
 };

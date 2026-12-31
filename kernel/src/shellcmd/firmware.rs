@@ -79,7 +79,13 @@ fn at_the_console() -> bool {
 /// Shows the licence and asks. Only an answer typed at the keyboard counts.
 fn agreed(group: &Group, licences: &[Vec<u8>]) -> bool {
     show(&licence_text(group, licences));
-    println!("{} files, {}, from {} (release {})", group.files.len(), size(group.size()), get::source(), group.release);
+    println!(
+        "{} files, {}, from {} (release {})",
+        group.files.len(),
+        size(group.size()),
+        group.folder.map_or_else(get::source, |_| String::from("the folder you named")),
+        group.release
+    );
     shell::ask("Type yes to accept these terms and load the files: ").is_some_and(|a| a.trim() == "yes")
 }
 
@@ -89,6 +95,13 @@ fn install(files: &mut Files, group: &Group, folder: Option<&str>) -> Result<(),
             "the licence has to be accepted at a text console, not in a script, pipe, mux pane or desktop terminal",
         ));
     }
+    if let (Some(command), None) = (group.folder, folder) {
+        return Err(format!(
+            "these files come only from a folder: make it with `{command}` on the build computer, then `firmware get \
+             {} <folder>`",
+            group.name
+        ));
+    }
     store::writable().map_err(String::from)?;
     // before anything is fetched or asked: half a set of firmware on a full boot volume helps nobody
     if let Some((need, free)) = store::missing_room(group) {
@@ -96,7 +109,11 @@ fn install(files: &mut Files, group: &Group, folder: Option<&str>) -> Result<(),
     }
     let licences = {
         let _watch = script::watch();
-        group.licences.iter().map(|l| get::fetch(files, folder, l, group.release)).collect::<Result<Vec<_>, _>>()?
+        group
+            .licences
+            .iter()
+            .map(|l| get::fetch(files, folder, l, group.release, group.folder.is_none()))
+            .collect::<Result<Vec<_>, _>>()?
     };
     if !agreed(group, &licences) {
         return Err(String::from("not accepted, nothing installed"));
@@ -111,9 +128,11 @@ fn install(files: &mut Files, group: &Group, folder: Option<&str>) -> Result<(),
             return Err(String::from("stopped; what was loaded stays, `firmware get` goes on from there"));
         }
         if store::installed(item).is_none() {
-            let data = get::fetch(files, folder, item, group.release).map_err(|e| match e.as_str() {
-                "stopped" => String::from("stopped; what was loaded stays, `firmware get` goes on from there"),
-                _ => e,
+            let data = get::fetch(files, folder, item, group.release, group.folder.is_none()).map_err(|e| {
+                match e.as_str() {
+                    "stopped" => String::from("stopped; what was loaded stays, `firmware get` goes on from there"),
+                    _ => e,
+                }
             })?;
             store::write(&store::path(item.path), &data)?;
         }

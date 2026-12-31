@@ -7,7 +7,6 @@
 #include <linux/module.h>
 #include <linux/mount.h>
 #include <linux/pseudo_fs.h>
-#include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
 #include <drm/drm_ioctl.h>
@@ -250,8 +249,4 @@ void iput(struct inode *inode)
 loff_t noop_llseek(struct file *file, loff_t offset, int whence)
 {
 	return file->f_pos;
-}
-
-void __seq_puts(struct seq_file *seq, const char *text)
-{
 }

@@ -50,9 +50,38 @@ fn check_emul(out: &Path) -> Result<(), String> {
     if open.is_empty() { Ok(()) } else { Err(format!("emul.ko lacks: {}", open.join(" "))) }
 }
 
+const NVIDIA_LICENCE: &str = "https://www.nvidia.com/en-us/drivers/nvidia-license/linux/";
+
+/// `lxbuild nvidia-firmware`: NVIDIA's firmware out of NVIDIA's own driver package (550 MB), only when the user says
+/// that its licence is accepted; DerpOS shows that licence again before it uses the files.
+fn nvidia_firmware(accepted: bool) -> Result<(), String> {
+    if !accepted {
+        return Err(format!(
+            "this downloads NVIDIA's driver package from NVIDIA under NVIDIA's licence ({NVIDIA_LICENCE}).\n\
+             Read it, then run `derptool lxbuild nvidia-firmware --accept-licence`."
+        ));
+    }
+    let build = vmbuild::Build {
+        sources: &["kernel", "lx"],
+        script: "nvfirmware.sh",
+        arguments: "",
+        scratch: "nvfirmware",
+        folder: "out",
+        work_gib: 4,
+        transfer_mib: 256,
+        packages: "e2fsprogs,zstd,xz,tar,coreutils",
+        memory_mib: 4096,
+    };
+    let out = vmbuild::run(&build)?;
+    println!("put this folder on a volume DerpOS can read and run `firmware get nvidia <folder>`: {}", out.display());
+    Ok(())
+}
+
 /// `derptool lxbuild`; with `ids` (vendor:device, hex) the drivers for these PCI devices into `.scratch/lxbuild/extra`.
 pub fn run(ids: &[String]) -> i32 {
-    let result = if ids == ["all"] {
+    let result = if ids.first().is_some_and(|i| i == "nvidia-firmware") {
+        nvidia_firmware(ids[1..] == ["--accept-licence"])
+    } else if ids == ["all"] {
         build("buildall.sh", "", "all")
     } else if ids == ["nvidia"] {
         // NVIDIA's open kernel modules (#328) and the DRM modules they sit on
@@ -62,7 +91,7 @@ pub fn run(ids: &[String]) -> i32 {
     } else if ids.iter().all(|i| valid_id(i)) {
         build("buildid.sh", &ids.join(" "), "extra")
     } else {
-        Err(String::from("an id is vendor:device in hex, e.g. 8086:10d3, or gpu, or nvidia alone"))
+        Err(String::from("an id is vendor:device in hex, e.g. 8086:10d3, or gpu, or nvidia or nvidia-firmware alone"))
     };
     match result {
         Ok(()) => 0,

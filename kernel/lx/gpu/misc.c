@@ -8,6 +8,7 @@
 #include <linux/pid.h>
 #include <linux/refcount.h>
 #include <linux/sched.h>
+#include <linux/slab.h>
 #include <linux/seq_buf.h>
 #include <linux/string_helpers.h>
 #include <linux/uio.h>
@@ -20,6 +21,7 @@
 #include <asm/fpu/api.h>
 #include <asm/pgtable.h>
 #include <asm/set_memory.h>
+#include "derp.h"
 
 // as drivers/virtio/virtio_anchor.c without a hypervisor that restricts the memory a device reaches
 static bool no_restricted_access(struct virtio_device *dev)
@@ -80,8 +82,11 @@ struct task_struct *pid_task(struct pid *pid, enum pid_type type)
 	return NULL;
 }
 
+// made by get_task_pid (nv_core.c)
 void put_pid(struct pid *pid)
 {
+	if (pid && refcount_dec_and_test(&pid->count))
+		kfree(pid);
 }
 
 u64 nsecs_to_jiffies64(u64 nanoseconds)
@@ -151,8 +156,10 @@ ssize_t iov_iter_extract_pages(struct iov_iter *iter, struct page ***pages, size
 	return -EFAULT;
 }
 
+// the page came from pin_user_pages (nv_memory.c)
 void unpin_user_page(struct page *page)
 {
+	put_page(page);
 }
 
 int is_vmalloc_or_module_addr(const void *address)

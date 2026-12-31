@@ -32,7 +32,9 @@ pub fn run(b: &Build) -> Result<std::path::PathBuf, String> {
     // (the files only: a shell may stand in the folder)
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     for entry in fs::read_dir(&out).map_err(|e| e.to_string())? {
-        fs::remove_file(entry.map_err(|e| e.to_string())?.path()).map_err(|e| e.to_string())?;
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let removed = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        removed.map_err(|e| e.to_string())?;
     }
     let (work, xfer) = (dir.join("work.img"), dir.join("xfer.img"));
     let new = !work.exists();
