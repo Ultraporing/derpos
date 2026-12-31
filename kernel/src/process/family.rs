@@ -29,6 +29,7 @@ impl Process {
         child.handlers = self.handlers;
         (child.signal_stack, child.name) = (self.signal_stack, self.name);
         child.cwd = self.cwd.clone();
+        child.native = self.native;
         (child.command, child.exe) = (self.command.clone(), self.exe.clone());
         child.cloexec = self.cloexec.clone();
         child.shared = self.shared.clone();

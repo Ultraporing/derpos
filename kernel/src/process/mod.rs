@@ -70,7 +70,7 @@ pub use jobs::{
     job_info, job_list, job_running, kill_job, next_background_request, start_background, start_interactive,
     take_finished, wake_background,
 };
-pub use native::{ABI as NATIVE_ABI, Check, accept as accept_native, mark as native_mark, report_name};
+pub use native::{ABI as NATIVE_ABI, Check, Results, accept as accept_native, mark as native_mark, report_name};
 pub use request::{NOT_OF_SYSTEM, Request, Response, encode_listing};
 pub use run::{run, run_checked};
 use sigfault::exit_code_of;
@@ -250,7 +250,7 @@ struct Shared {
     loopback: sock::Table,             // the ports of this run's loopback (sock/loopback.rs)
     inet: Arc<sock::Count>,            // how many internet sockets this run holds
     console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll
-    checks: Lock<Vec<Check>>,          // what a native program's tests reported (native.rs)
+    results: Lock<Results>,            // what a native program's tests reported (native.rs)
 }
 
 /// What belongs to one process (the first and the ones made by fork).

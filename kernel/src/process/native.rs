@@ -20,6 +20,14 @@ pub struct Check {
     pub passed: bool,
 }
 
+/// What one run of a test program reported.
+#[derive(Default)]
+pub struct Results {
+    pub checks: Vec<Check>,
+    /// Results that came after the first `CHECKS_MAX` and were not kept.
+    pub dropped: usize,
+}
+
 /// The ABI version the file is marked with, `None` if it is no 64-bit ELF with a DerpOS mark. The file is
 /// untrusted: every offset is checked and the work is bounded.
 pub fn mark(file: &[u8]) -> Option<u32> {
@@ -83,11 +91,12 @@ impl Process {
         let mut name = [0u8; NAME_MAX];
         let name = &mut name[..length as usize];
         usercopy::read_slice(address, name);
-        let mut checks = self.shared.checks.lock();
-        if checks.len() >= CHECKS_MAX {
+        let mut results = self.shared.results.lock();
+        if results.checks.len() >= CHECKS_MAX {
+            results.dropped = results.dropped.saturating_add(1);
             return ENOSPC;
         }
-        checks.push(Check { name: report_name(name), passed: passed != 0 });
+        results.checks.push(Check { name: report_name(name), passed: passed != 0 });
         0
     }
 }

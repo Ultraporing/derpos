@@ -1,5 +1,6 @@
 //! Files and folders. Paths are those of the DerpOS shell; relative ones start in its current folder. A written file
-//! is stored when it is closed (dropped) or at the latest when the program ends.
+//! is stored when it is closed (dropped) or when the program ends through `main` returning, `exit` or a panic. A
+//! program that faults or is stopped (Ctrl+C, `kill`) loses what it had not closed.
 
 use crate::alloc::vec::Vec;
 use crate::io::{read, write_all};

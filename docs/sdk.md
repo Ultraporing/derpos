@@ -60,6 +60,9 @@ A copy that lies elsewhere changes the path of `derpos` in `Cargo.toml`. There i
 | `test` | `check(name, passed)` and `finish()` |
 | `sys` | the raw system calls |
 
+A written file is stored when it is closed. `main` returning, `exit` and a panic close what is still open; a program
+that faults or is stopped (Ctrl+C, `kill`) loses what it had not closed. `File::close` says whether storing worked.
+
 Windows, drawing and sound are not part of this version.
 
 ## testreport
@@ -68,7 +71,9 @@ Windows, drawing and sound are not part of this version.
 
 runs each program (of a folder: the `*.elf` files with the DerpOS mark, at most 32) and writes `report.txt` (or
 `<file>`) into the current folder, so the volume has to be mounted with `-w`, or give `-o` a path on one that is.
-Ctrl+C ends the run. A report looks like this:
+Ctrl+C ends the run. Whatever is left out (more than 32 programs, a file over 16 MiB or unreadable, a folder that
+cannot be listed, programs after Ctrl+C) and results beyond 256 of one program are counted in the report, and the run
+fails. A program that did not start is numbered (`program #2`) instead of named. A report looks like this:
 
     DerpOS test report 1
     derpos 0.23.0 (native ABI 1)
@@ -80,7 +85,7 @@ Ctrl+C ends the run. A report looks like this:
       ok   memory
       ok   files
 
-    summary: 2 passed, 0 failed, 0 programs broken
+    summary: 2 passed, 0 failed, 0 programs broken, 0 results dropped, 0 omissions
 
 The report is built from an allow list. It holds what is shown above and nothing else: **no** user names, paths,
 volume names, serial numbers or network addresses, and nothing your program prints. Two texts are yours: the program's

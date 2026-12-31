@@ -334,7 +334,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "schedbench" => crate::schedbench::run(),
         "run" => run_program(args, runtime, files),
         "linux" => linux::run_linux(args, files),
-        "native" => native::run_native(args, runtime, files),
+        "native" => native::run_native(args, files),
         "testreport" => native::testreport(args, files),
         "int3" => {
             unsafe { core::arch::asm!("int3") }

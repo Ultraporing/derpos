@@ -45,8 +45,22 @@ pub fn args() -> Args {
     unsafe { Args { next: stack.add(1).cast(), left: *stack } }
 }
 
-/// Ends the program with all its threads.
+/// The kernel keeps at most this many files open besides the terminal.
+const FILES_MAX: u64 = 64;
+
+/// DerpOS stores a written file when it is closed, not when the program ends: close what is still open.
+fn close_files() {
+    for descriptor in 3..3 + FILES_MAX {
+        let result = sys::call(number::CLOSE, [descriptor, 0, 0, 0, 0, 0]);
+        if result < 0 && result != -9 {
+            crate::eprintln!("exit: a written file could not be stored: {}", sys::Error(-result as i32));
+        }
+    }
+}
+
+/// Ends the program with all its threads; open files are stored first.
 pub fn exit(code: i32) -> ! {
+    close_files();
     loop {
         sys::call(number::EXIT_GROUP, [code as u64, 0, 0, 0, 0, 0]);
     }

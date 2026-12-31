@@ -74,8 +74,8 @@ type Task = Box<dyn FnOnce() + Send>;
 
 extern "C" fn run(task: *mut Task) -> ! {
     // SAFETY: `spawn` made it with `Box::into_raw` and gave it to this thread only.
-    let task = unsafe { Box::from_raw(task) };
-    (*task)();
+    let task: Task = *unsafe { Box::from_raw(task) }; // the outer box is freed here: this function does not return
+    task();
     loop {
         sys::call(number::EXIT, [0; 6]); // this thread only
     }

@@ -125,21 +125,33 @@ pub(super) fn interpreter(files: &mut Files, path: &str, on: &dyn Fn(&str) -> St
     Ok([program, option.trim()].iter().filter(|w| !w.is_empty()).map(|w| String::from(*w)).collect())
 }
 
-/// `run <file> [arguments]`: a program in user mode, with the keyboard as its
-/// input (not inside the desktop, which needs the keyboard itself).
-pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
-    let all = crate::pipe::words(args); // "double" and 'single' quotes group words
+/// The options in front of the program of `run` and `native`.
+pub(super) struct Options<'a> {
+    run_as: Option<String>,
+    listen: bool,
+    /// The program and its arguments (and `&`).
+    pub words: Vec<&'a str>,
+}
+
+pub(super) fn options(all: &[String]) -> Options<'_> {
     // `run --as <user> <file>`: a Windows program gets that user folder of its installation (files/installs.rs)
     let (run_as, owned) = match all.first().map(String::as_str) {
         Some("--as") if all.len() >= 3 => (Some(all[1].clone()), &all[2..]),
-        _ => (None, &all[..]),
+        _ => (None, all),
     };
     // `--listen`: a Linux program may be reached from the network
     let (listen, owned) = match owned.first().map(String::as_str) {
         Some("--listen") => (true, &owned[1..]),
         _ => (false, owned),
     };
-    let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+    Options { run_as, listen, words: owned.iter().map(String::as_str).collect() }
+}
+
+/// `run <file> [arguments]`: a program in user mode, with the keyboard as its
+/// input (not inside the desktop, which needs the keyboard itself).
+pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    let all = crate::pipe::words(args); // "double" and 'single' quotes group words
+    let Options { run_as, listen, words } = options(&all);
     let Some(&path) = words.first() else {
         println!("usage: run [--as <user>] [--listen] <file> [arguments]");
         script::fail();
@@ -157,7 +169,8 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
             script::fail();
             return;
         }
-        shellcmd::run_script_command(path, &owned[1..], runtime, files);
+        let arguments: Vec<String> = words[1..].iter().map(|w| String::from(*w)).collect();
+        shellcmd::run_script_command(path, &arguments, runtime, files);
         return;
     }
     // a DOS program (.COM, MZ without PE) runs in the DOS machine; PE, ELF and 16 bit Windows (NE) programs run natively
@@ -168,7 +181,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
             return;
         }
         shellcmd::Kind::Dos => {
-            let quoted: Vec<String> = owned.iter().map(|w| alloc::format!("\"{w}\"")).collect();
+            let quoted: Vec<String> = words.iter().map(|w| alloc::format!("\"{w}\"")).collect();
             shellcmd::run("dos", &quoted.join(" "), runtime, files);
             return;
         }
@@ -185,11 +198,19 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
     };
     let words: Vec<&str> = interpreted.iter().map(String::as_str).chain(words).collect();
     let path = words[0];
+    start(None, Options { run_as, listen, words }, files);
+}
+
+/// Starts a program that runs natively (PE, ELF, NE). `loaded` is the file of the first word, if it was read already.
+pub(super) fn start(loaded: Option<Vec<u8>>, options: Options<'_>, files: &mut Files) {
+    let Options { run_as, listen, words } = options;
+    let path = words[0];
+    let read = |files: &mut Files| loaded.map_or_else(|| files.read(path).map_err(String::from), Ok);
     // a desktop terminal collects its output too, but its keys reach the program (its own slot)
     let foreground = !console::capturing() || console::in_terminal();
     if words.last() == Some(&"&") {
         let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
-        match files.read(path) {
+        match read(files) {
             Ok(file) => match process::start_background(path, file, arguments, listen) {
                 Ok(id) => println!("[{id}] started {path}"),
                 Err(e) => {
@@ -205,7 +226,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         return;
     }
     files.set_run_as(run_as);
-    let result = files.read(path).map_err(String::from).and_then(|file| {
+    let result = read(files).and_then(|file| {
         let serve = |request| serve_request(files, request);
         let keys = foreground.then_some(input::console_target());
         process::run(&file, &words, serve, keys, listen)

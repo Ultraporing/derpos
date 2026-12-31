@@ -20,15 +20,15 @@ pub fn run(
     run_with(None, console::NO_TERMINAL, file, arguments, serve, keys, listen, None)
 }
 
-/// `run` for a native test program: what it reported through `REPORT` is put into `checks`.
+/// `run` for a native test program: what it reported through `REPORT` is put into `results`.
 pub fn run_checked(
     file: &[u8],
     arguments: &[&str],
     serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
-    checks: &mut Vec<Check>,
+    results: &mut Results,
 ) -> Result<i32, String> {
-    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys, false, Some(checks))
+    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys, false, Some(results))
 }
 
 pub(super) fn run_with(
@@ -39,7 +39,7 @@ pub(super) fn run_with(
     mut serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
     listen: bool,
-    checks: Option<&mut Vec<Check>>,
+    results: Option<&mut Results>,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
@@ -156,8 +156,8 @@ pub(super) fn run_with(
     shared.table.lock().clear();
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);
-    if let Some(checks) = checks {
-        checks.append(&mut shared.checks.lock());
+    if let Some(results) = results {
+        *results = core::mem::take(&mut *shared.results.lock());
     }
     crate::net::reap(); // connections of its sockets
     Ok(own.exit_code.load(Ordering::Acquire))

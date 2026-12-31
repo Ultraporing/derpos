@@ -14,7 +14,7 @@ pub fn g_native(r: &mut R) {
             "native MUSL.ELF",
             "native NEWABI.ELF",
             "run NEWABI.ELF",
-            "testreport /DERPTEST.ELF NEWABI.ELF MUSL.ELF",
+            "testreport /DERPTEST.ELF NEWABI.ELF MUSL.ELF -o report.txt",
             "cat report.txt",
             "mkdir tdir",
             "cp DERPTEST.ELF tdir/a.elf",
@@ -43,15 +43,15 @@ pub fn g_native(r: &mut R) {
             && report.contains("native ABI 1")
             && report.contains("program DERPTEST.ELF: exit code 0")
             && report.contains("ok   sockets")
-            && report.contains("program NEWABI.ELF: not run: this program needs a newer DerpOS")
-            && report.contains("program MUSL.ELF: not run: not a DerpOS program")
-            && report.contains("summary: 5 passed, 0 failed, 2 programs broken")
+            && report.contains("program #2: not run: this program needs a newer DerpOS")
+            && report.contains("program #3: not run: not a DerpOS program")
+            && report.contains("summary: 5 passed, 0 failed, 2 programs broken, 0 results dropped, 0 omissions")
             && !report.lines().filter(|l| !l.contains("cat report.txt") && !l.contains('`')).any(|l| l.contains('/')),
     );
     r.check(
         "native: testreport runs the DerpOS programs of a folder",
         o[13].contains("program a.elf: exit code 0")
             && !o[13].contains("demo.elf")
-            && o[13].contains("summary: 5 passed, 0 failed, 0 programs broken"),
+            && o[13].contains("summary: 5 passed, 0 failed, 0 programs broken, 0 results dropped, 0 omissions"),
     );
 }

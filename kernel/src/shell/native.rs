@@ -3,9 +3,9 @@
 //! processor kind and count, memory size, and per program its file name (not the path), exit code and the
 //! results it reported; nothing it printed, no user, volume, serial number or address. Nothing is sent.
 
-use super::program::{run_program, serve_request};
+use super::program::{options, serve_request, start};
 use crate::files::Files;
-use crate::{console, efi, fs, input, mem, println, process, script, task};
+use crate::{console, fs, input, mem, println, process, script, task};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -27,16 +27,18 @@ fn load(files: &mut Files, path: &str) -> Result<Vec<u8>, &'static str> {
     Ok(file)
 }
 
-/// `native <program> [arguments]`: `run` for a program that carries the DerpOS mark.
-pub(super) fn run_native(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
-    let words = crate::pipe::words(args);
-    let Some(path) = words.iter().find(|w| !w.starts_with("--") && w.as_str() != "&") else {
-        println!("usage: native <program> [arguments]");
+/// `native <program> [arguments]`: `run` for a program that carries the DerpOS mark. What was checked is what starts:
+/// no dispatch by the file's name or first line in between.
+pub(super) fn run_native(args: &str, files: &mut Files) {
+    let all = crate::pipe::words(args);
+    let options = options(&all);
+    let Some(&path) = options.words.first() else {
+        println!("usage: native [--listen] <program> [arguments]");
         script::fail();
         return;
     };
     match load(files, path) {
-        Ok(_) => run_program(args, runtime, files),
+        Ok(file) => start(Some(file), options, files),
         Err(e) => {
             println!("error: {path}: {e}");
             script::fail();
@@ -44,56 +46,104 @@ pub(super) fn run_native(args: &str, runtime: &efi::RuntimeServices, files: &mut
     }
 }
 
+/// The programs of one report, and what was left out: fixed texts, no names.
+#[derive(Default)]
+struct Selection {
+    programs: Vec<String>,
+    omitted: Vec<&'static str>,
+}
+
+impl Selection {
+    fn add(&mut self, path: String) {
+        if self.programs.len() < PROGRAMS_MAX {
+            self.programs.push(path);
+        } else {
+            self.omitted.push("a program over the limit of 32");
+        }
+    }
+}
+
+/// `-o <file>` anywhere; the other words are the programs and folders.
+fn arguments(words: &[String]) -> Option<(&str, Vec<&str>)> {
+    let (mut output, mut targets) = (None, Vec::new());
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "-o" if output.is_none() => output = Some(words.next()?.as_str()),
+            "-o" => return None,
+            target => targets.push(target),
+        }
+    }
+    (!targets.is_empty()).then_some((output.unwrap_or("report.txt"), targets))
+}
+
 /// `testreport [-o <file>] <program or folder>...`
 pub(super) fn testreport(args: &str, files: &mut Files) {
     let words = crate::pipe::words(args);
-    let (output, targets) = match words.first().map(String::as_str) {
-        Some("-o") if words.len() >= 2 => (words[1].as_str(), &words[2..]),
-        _ => ("report.txt", &words[..]),
-    };
-    if targets.is_empty() {
+    let Some((output, targets)) = arguments(&words) else {
         println!("usage: testreport [-o <file>] <program or folder>...   (writes report.txt; docs/sdk.md)");
         script::fail();
         return;
-    }
-    let programs = programs(files, targets);
-    let mut report = head();
-    let (mut passed, mut failed, mut broken) = (0, 0, 0);
-    for path in &programs {
-        let name = process::report_name(path.rsplit('/').next().unwrap_or(path).as_bytes());
-        println!("testreport: running {path}");
-        let mut checks = Vec::new();
-        let outcome = load(files, path).map_err(String::from).and_then(|file| {
-            let serve = |request| serve_request(files, request);
-            // a desktop terminal collects the output too, but its keys reach the program (as with `run`)
-            let keys = (!console::capturing() || console::in_terminal()).then_some(input::console_target());
-            process::run_checked(&file, &[path.as_str()], serve, keys, &mut checks)
-        });
-        // every error here is one of the kernel's fixed texts: none of them holds a path or a name
-        let result = match &outcome {
-            Ok(code) => format!("exit code {code}"),
-            Err(e) => format!("not run: {e}"),
-        };
-        println!("testreport: {name}: {result}");
-        let _ = writeln!(report, "\nprogram {name}: {result}");
-        for check in &checks {
-            let _ = writeln!(report, "  {} {}", if check.passed { "ok  " } else { "FAIL" }, check.name);
-        }
-        let failures = checks.iter().filter(|c| !c.passed).count();
-        passed += checks.len() - failures;
-        failed += failures;
-        // a program that did not end well without saying which check failed (a crash, a refusal)
-        broken += usize::from(outcome != Ok(0) && failures == 0);
-        if outcome == Ok(130) {
-            break; // Ctrl+C ends the whole run
-        }
-    }
-    if programs.is_empty() {
+    };
+    let Selection { programs, mut omitted } = select(files, &targets);
+    if programs.is_empty() && omitted.is_empty() {
         println!("testreport: no DerpOS program found");
         script::fail();
         return;
     }
-    let summary = format!("summary: {passed} passed, {failed} failed, {broken} programs broken");
+    let mut report = head();
+    let (mut passed, mut failed, mut broken, mut dropped) = (0, 0, 0, 0);
+    for (index, path) in programs.iter().enumerate() {
+        println!("testreport: running {path}");
+        let mut results = process::Results::default();
+        let outcome = load(files, path).map_err(String::from).and_then(|file| {
+            let serve = |request| serve_request(files, request);
+            // a desktop terminal collects the output too, but its keys reach the program (as with `run`)
+            let keys = (!console::capturing() || console::in_terminal()).then_some(input::console_target());
+            process::run_checked(&file, &[path.as_str()], serve, keys, &mut results)
+        });
+        // every error here is one of the kernel's fixed texts: none of them holds a path or a name. What did not load
+        // is numbered: the word typed for it may be anything, also a path
+        let (name, result) = match &outcome {
+            Ok(code) => {
+                let file = path.rsplit(['/', '\\']).next().unwrap_or("");
+                (process::report_name(file.as_bytes()), format!("exit code {code}"))
+            }
+            Err(e) => (format!("#{}", index + 1), format!("not run: {e}")),
+        };
+        println!("testreport: {name}: {result}");
+        let _ = writeln!(report, "\nprogram {name}: {result}");
+        for check in &results.checks {
+            let _ = writeln!(report, "  {} {}", if check.passed { "ok  " } else { "FAIL" }, check.name);
+        }
+        if results.dropped > 0 {
+            let _ = writeln!(report, "  {} more results not recorded", results.dropped);
+        }
+        let failures = results.checks.iter().filter(|c| !c.passed).count();
+        passed += results.checks.len() - failures;
+        failed += failures;
+        dropped += results.dropped;
+        // a program that did not end well without saying which check failed (a crash, a refusal)
+        broken += usize::from(outcome != Ok(0) && failures == 0);
+        if outcome == Ok(130) {
+            // Ctrl+C ends the whole run
+            omitted.push("the run was ended with Ctrl+C");
+            omitted.extend(programs[index + 1..].iter().map(|_| "a program not run after Ctrl+C"));
+            break;
+        }
+    }
+    let mut reasons = omitted.clone();
+    reasons.sort_unstable();
+    reasons.dedup();
+    for reason in reasons {
+        let line = format!("omitted: {} x {reason}", omitted.iter().filter(|&&o| o == reason).count());
+        println!("testreport: {line}");
+        let _ = writeln!(report, "\n{line}");
+    }
+    let summary = format!(
+        "summary: {passed} passed, {failed} failed, {broken} programs broken, {dropped} results dropped, {} omissions",
+        omitted.len()
+    );
     let _ = writeln!(report, "\n{summary}");
     println!("{summary}");
     match files.write(output, report.as_bytes()) {
@@ -104,40 +154,42 @@ pub(super) fn testreport(args: &str, files: &mut Files) {
             return;
         }
     }
-    if failed + broken > 0 {
+    if failed + broken + dropped + omitted.len() > 0 {
         script::fail();
     }
 }
 
 /// The programs to run: those named, and the DerpOS programs (`*.elf`) of the folders named.
-fn programs(files: &mut Files, targets: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    for target in targets {
+fn select(files: &mut Files, targets: &[&str]) -> Selection {
+    let mut selection = Selection::default();
+    for &target in targets {
         if !matches!(files.stat(target), Ok(fs::DirEntry { kind: fs::Kind::Directory, .. })) {
-            found.push(target.clone()); // what is wrong with it goes into the report
+            selection.add(String::from(target)); // what is wrong with it goes into the report
             continue;
         }
-        let mut names: Vec<String> = match files.list_dir(target) {
-            Ok(entries) => entries
-                .into_iter()
-                .filter(|e| e.name.to_ascii_lowercase().ends_with(".elf") && e.size <= SIZE_MAX)
-                .map(|e| e.name)
-                .collect(),
+        let mut entries = match files.list_dir(target) {
+            Ok(entries) => entries,
             Err(e) => {
                 println!("testreport: {target}: {e}");
+                selection.omitted.push("a folder that cannot be listed");
                 continue;
             }
         };
-        names.sort();
-        for name in names {
-            let path = format!("{}/{name}", target.trim_end_matches('/'));
-            if found.len() < PROGRAMS_MAX && files.read(&path).is_ok_and(|f| process::native_mark(&f).is_some()) {
-                found.push(path);
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        for entry in entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".elf")) {
+            let path = format!("{}/{}", target.trim_end_matches('/'), entry.name);
+            if entry.size > SIZE_MAX {
+                selection.omitted.push("a file larger than 16 MiB");
+                continue;
+            }
+            match files.read(&path) {
+                Ok(file) if process::native_mark(&file).is_some() => selection.add(path),
+                Ok(_) => {} // a program of another system
+                Err(_) => selection.omitted.push("a file that cannot be read"),
             }
         }
     }
-    found.truncate(PROGRAMS_MAX);
-    found
+    selection
 }
 
 /// What the report says about DerpOS and the machine.
