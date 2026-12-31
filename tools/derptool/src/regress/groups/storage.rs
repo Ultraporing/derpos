@@ -155,6 +155,7 @@ pub const FS_USB: Group = Group {
         "usb: FAT32 structure",
         "usb: transfer interrupts arrive",
         "usb: a key press raises the input interrupt",
+        "usb: a write-back the drive refuses is an error",
     ],
     run: g_fs_usb,
 };
@@ -232,6 +233,7 @@ pub const APFS: Group = Group {
         "apfs ignoring case: a sparse file",
         "apfs ignoring case: symbolic and hard link",
         "apfs ignoring case: case of names as on the volume",
+        "apfs ignoring case: stat follows a link at the end of a path",
         "apfs ignoring case: nothing is written",
         "apfs case-sensitive: mounted read-only",
         "apfs case-sensitive: names listed",
@@ -241,6 +243,7 @@ pub const APFS: Group = Group {
         "apfs case-sensitive: a sparse file",
         "apfs case-sensitive: symbolic and hard link",
         "apfs case-sensitive: case of names as on the volume",
+        "apfs case-sensitive: stat follows a link at the end of a path",
         "apfs case-sensitive: nothing is written",
         "apfs: a compressed file is refused",
         "apfs: an encrypted volume is refused",

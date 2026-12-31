@@ -1,7 +1,7 @@
 //! `fshost suite`: the bounded run of the regress group and of CI, on the volumes of tools/fixtures. The same seed
 //! gives the same damage. One PASS or FAIL line per check, details below a failure.
 
-use crate::{crafted, hostile, ops, powercut, sparse, walk};
+use crate::{crafted, hostile, ops, pieces, powercut, sparse, walk};
 use std::path::Path;
 
 /// (name of the check, driver, fixture); `xfs-1k` and `xfs-2k` have directory blocks of several filesystem blocks,
@@ -49,6 +49,8 @@ pub fn run() -> Result<bool, String> {
         let found = powercut::run(fs, walk::driver(fs), &fixture(image)?, &settings)?;
         ok &= report(format!("fs robustness: {name} survives power cuts"), &found.failures);
     }
+    let failures = pieces::run(walk::driver("btrfs"), &fixture("fshost/btrfs")?);
+    ok &= report("fs robustness: btrfs reads a long file in pieces".into(), &failures);
     for fs in ["xfs", "hfsplus"] {
         let failures = crafted::run(fs, walk::driver(fs), &fixture(&format!("fshost/{fs}"))?, None);
         ok &= report(format!("fs robustness: {fs} refuses crafted volumes"), &failures);

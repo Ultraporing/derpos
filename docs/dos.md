@@ -48,7 +48,9 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
 - Drive A: `dos -a <volume> program` gives the program a second volume (a floppy image or any volume from `lsblk`,
   FAT12/16 or anything else DerpOS reads) as A: (and B:), read only: open, read, find files. INT 13h reads its
   sectors (CHS of the standard floppy sizes; reset, status, read, parameters, change line); writes fail as write
-  protected. INT 25h and disk changes are still to come.
+  protected. INT 25h and disk changes are still to come. While the program runs, no other console can mount the
+  volume of A: or D: read-write, and a volume another console has mounted read-write is refused. If it is the volume
+  the program writes to (C:), the drive is read anew after each write.
 - Directories: mkdir, rmdir, chdir and the current directory (47h) work on the program's volume; relative names
   start in the current directory, ".." is resolved.
 - Drive D: `dos -d <volume> program` gives the program a CD or its image (ISO 9660, Joliet) as D:, read only;

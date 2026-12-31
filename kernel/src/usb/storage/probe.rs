@@ -32,6 +32,7 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
             strikes: 0,
             cooling: None,
             got: 0,
+            lost: false,
             io: Dma::new(4096)?,
             bounce: Dma::aligned(BOUNCE, BOUNCE)?,
         })

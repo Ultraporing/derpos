@@ -5,6 +5,7 @@ mod claims;
 mod commands;
 mod copyfile;
 mod drivemap;
+mod fresh;
 mod fstab;
 mod guard;
 mod guestboot;
@@ -321,6 +322,8 @@ pub fn selftest() -> bool {
         && route::selftest()
         && mounttab::selftest()
         && tree::selftest()
+        && fresh::selftest()
+        && claims::selftest()
         && winver::selftest()
         && fstab::selftest()
         && installs::selftest()
