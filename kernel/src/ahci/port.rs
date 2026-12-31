@@ -1,7 +1,7 @@
 //! One AHCI port: commands in several command slots at once, behind one write of the command issue register.
 //! Reads use native command queueing (READ FPDMA QUEUED, a tag per slot) when the controller and the drive have it;
 //! otherwise, and for writes, the slots hold ordinary DMA commands that the controller runs one after the other.
-//! The device moves the data straight to and from the caller's buffer when it is heap memory (identity mapped) that
+//! The device moves the data straight to and from the caller's buffer when it is heap memory (physically contiguous) that
 //! the controller can address; other buffers go through the bounce buffer.
 
 use super::{Hba, Regs};

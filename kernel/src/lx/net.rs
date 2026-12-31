@@ -1,6 +1,6 @@
-//! A network card run by a Linux driver. Every call into module code holds `super::CODE`.
+//! A network card run by a Linux driver. Every call into module code goes through `super::code`.
 
-use super::CODE;
+use super::code;
 use super::exports::{NET_DEVICES, RECEIVED};
 use super::load::{Module, Symbols};
 use crate::sync::Mutex;
@@ -59,7 +59,7 @@ fn entry() -> Result<Entry, &'static str> {
     // the drivers of the image, then those of the boot volume that the owner's key signed; of both only those for
     // hardware that is here (`disk`)
     {
-        let _code = CODE.lock();
+        let _code = code();
         for (name, file) in super::disk::builtin() {
             add_named(name, file, &symbols);
         }
@@ -89,7 +89,7 @@ fn entry() -> Result<Entry, &'static str> {
 /// The drivers of the boot volume that serve a device here and are not in `loaded` yet.
 fn add_signed(symbols: &Symbols, loaded: &mut Vec<alloc::string::String>) {
     let found = super::disk::verified(loaded);
-    let _code = CODE.lock();
+    let _code = code();
     for (name, file) in found {
         crate::println!("drivers: {name} from the boot volume");
         add_named(&name, &file, symbols);
@@ -98,14 +98,14 @@ fn add_signed(symbols: &Symbols, loaded: &mut Vec<alloc::string::String>) {
     }
 }
 
-/// One driver that fails must not take the network away from the cards of the others; `CODE` is held.
+/// One driver that fails must not take the network away from the cards of the others; the turn of `code` is held.
 fn add_named(name: &str, file: &[u8], symbols: &Symbols) {
     if let Err(e) = add(file, symbols) {
         crate::println!("drivers: {name}: {e}, left out");
     }
 }
 
-/// Loads one driver and lets it register; `CODE` is held.
+/// Loads one driver and lets it register; the turn of `code` is held.
 fn add(file: &[u8], emulation: &Symbols) -> Result<(), &'static str> {
     // each driver against the emulation layer only: they share names such as init_module
     let driver = Module::load(file, &mut emulation.clone())?;
@@ -125,7 +125,7 @@ fn load() -> Result<Vec<Card>, &'static str> {
     let entry = entry()?;
     let mut cards = Vec::new();
     {
-        let _code = CODE.lock();
+        let _code = code();
         // devices that appeared since the modules were loaded (USB adapters)
         (entry.scan)();
         let count = ((entry.count)().max(0) as usize).min(NET_DEVICES);
@@ -165,31 +165,31 @@ pub fn start() -> Vec<Card> {
 }
 
 impl Card {
-    /// Is the device still there? `CODE` is held.
+    /// Is the device still there? the turn of `code` is held.
     fn here(&self) -> bool {
         (self.current)(self.device) == self.serial
     }
 
     /// The device was unplugged; this card stays dead.
     pub fn gone(&self) -> bool {
-        let _code = CODE.lock();
+        let _code = code();
         !self.here()
     }
 
     pub fn link_up(&self) -> bool {
-        let _code = CODE.lock();
+        let _code = code();
         (self.run)();
         self.here() && (self.link)(self.device) != 0
     }
 
     pub fn send(&mut self, frame: &[u8]) -> bool {
-        let _code = CODE.lock();
+        let _code = code();
         (self.run)();
         self.here() && (self.send)(self.device, frame.as_ptr(), frame.len()) != 0
     }
 
     pub fn receive(&mut self) -> Option<Vec<u8>> {
-        let _code = CODE.lock();
+        let _code = code();
         (self.run)();
         if !self.here() {
             return None;
