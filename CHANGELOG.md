@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read-only drives of `dos -a`/`-d` (#200): they hold a claim, so no other console mounts their volume read-write meanwhile (and a volume mounted so elsewhere is refused); a volume opened read-only beside a writable mount is read anew after writes, so no old FAT, exFAT or btrfs data is served (also #202).
 - USB sticks and drives (#204): a write-back the drive refuses is reported instead of success; what a transfer left unmoved (the residue) counts as not transferred; an incomplete or stale sense reply no longer drops a mounted volume; a long read or write stops when the medium is changed or the device pulled out between two of its pieces.
 - XFS writing (#271): volumes as `mkfs.xfs` 7 makes them by default, with parent pointers and the metadata directory, are written. Names are kept in the parent pointers of each file; a file whose names or attributes no longer fit into its inode (many hard links, large attributes) cannot be renamed or lose one of several names. Checked with `xfs_repair -n` and Linux mounts, also after sampled power cuts.
 - Linux programs: `ping` works (ICMP and ICMPv6 ping sockets, datagram and raw; only echo requests leave the machine), `alarm`, `setitimer` and `getitimer` send `SIGALRM`, `setuid`/`setgid`/`capget` answer, and 32-bit programs get an environment and as many arguments as 64-bit ones (#254).

@@ -87,6 +87,44 @@ fn disk_held(claims: &[(String, u8, bool)], name: &str) -> bool {
 /// that reads a whole disk.
 pub struct ReadOnly(String);
 
+/// Added to the console number in the claim of a reader, so that the console's own `release` does not drop it.
+const READER: u8 = 0x80;
+
+/// Keeps other drivers from mounting a volume read-write while a read-only drive of it is open (`dos -a`, `-d`);
+/// read-only mounts stay possible. Dropped with this.
+pub struct Reader(String, u8);
+
+/// Claims `name` for reading; refused while another console has it mounted read-write or in use.
+pub fn reader(name: &str) -> Result<Reader, &'static str> {
+    let vt = crate::task::console();
+    let mut claims = CLAIMS.lock();
+    if claims.iter().any(|(n, owner, writable)| n == name && *writable && *owner != vt) || disk_held(&claims, name) {
+        return Err("mounted read-write on another console or in use: unmount it there first");
+    }
+    claims.push((String::from(name), vt | READER, false));
+    Ok(Reader(String::from(name), vt | READER))
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let mut claims = CLAIMS.lock();
+        if let Some(at) = claims.iter().position(|(n, owner, w)| *owner == self.1 && !*w && *n == self.0) {
+            claims.remove(at);
+        }
+    }
+}
+
+/// A reader keeps others from writing and from taking the volume, until it is gone.
+pub fn selftest() -> bool {
+    let name = "d99p1";
+    let Ok(open) = reader(name) else { return false };
+    release_one(name); // the console's own claims go, the reader's stays
+    let held = exclusive(name).is_err() && claim(name, true).is_err() && claim(name, false).is_ok();
+    release_one(name);
+    drop(open);
+    held && exclusive(name).is_ok()
+}
+
 /// The disk of a volume: `d0` for `d0p1`.
 fn disk_of(name: &str) -> &str {
     name.split_once('p').map_or(name, |(disk, _)| disk)

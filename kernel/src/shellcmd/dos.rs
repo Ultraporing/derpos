@@ -303,6 +303,7 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     }
     // `dos -a <volume> program`: the volume (a floppy image or disk from lsblk) is drive A:, read only
     let mut floppy = None;
+    let mut claims = Vec::new(); // of the drives, until the program ends
     let mut raw = None;
     let mut cd = None;
     let mut dpmi = false;
@@ -319,12 +320,16 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     }
     // `-d <volume>`: a CD or its image is drive D:
     while words.len() >= 3 && (words[0] == "-a" || words[0] == "-d") {
-        match files.open_read_only(&words[1]) {
-            Ok(fs) if words[0] == "-a" => {
+        match files.open_drive(&words[1]) {
+            Ok((fs, claim)) if words[0] == "-a" => {
+                claims.push(claim);
                 floppy = Some(fs);
                 raw = files.volume_named(&words[1]);
             }
-            Ok(fs) => cd = Some(fs),
+            Ok((fs, claim)) => {
+                claims.push(claim);
+                cd = Some(fs);
+            }
             Err(e) => {
                 println!("dos: {}: {e}", words[1]);
                 script::fail();

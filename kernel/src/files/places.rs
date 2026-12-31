@@ -46,7 +46,7 @@ pub struct Place {
 
 /// APFS is told by an exact magic in the first sector: when its driver refuses such a volume, no later one may mount
 /// what an older file system left on it.
-fn refusal_is_final(driver: &str) -> bool {
+pub(super) fn refusal_is_final(driver: &str) -> bool {
     driver == "APFS"
 }
 
@@ -189,24 +189,6 @@ impl Files {
     pub fn volume_named(&mut self, name: &str) -> Option<crate::part::Volume> {
         self.sync_volumes();
         self.find_volume(name).ok().map(|at| self.volumes[at].clone())
-    }
-
-    /// Opens a volume of `lsblk` read-only next to the mounted one (the DOS machine's drive A:). Nothing is mounted.
-    pub fn open_read_only(&mut self, name: &str) -> Result<alloc::boxed::Box<dyn crate::fs::FileSystem>, &'static str> {
-        self.sync_volumes();
-        let at = self.find_volume(name)?;
-        let volume = self.volumes[at].clone();
-        if volume.foreign().is_some() {
-            return Err("no supported filesystem");
-        }
-        for (driver, mount) in DRIVERS {
-            match mount(&volume, false) {
-                Ok(Some(fs)) => return Ok(fs),
-                Err(reason) if refusal_is_final(driver) => return Err(reason),
-                _ => {}
-            }
-        }
-        Err("no supported filesystem")
     }
 
     /// One directory listing for the shell's Tab completion (relative to the current directory): no symbolic link is

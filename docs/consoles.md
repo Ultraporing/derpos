@@ -35,7 +35,7 @@ panes; see [terminals.md](terminals.md).
   script of the console you type on) and foreground program.
 - **Files:** its own current folder and its own mounted volume. Two drivers writing one volume would destroy it, so
   a volume mounted read-write on one console cannot be mounted on another. A volume mounted anywhere cannot be
-  mounted read-write on another console. Read-only mounts on several consoles at once are allowed.
+  mounted read-write on another console. Read-only mounts on several consoles at once are allowed. The drives of `dos -a`/`-d` hold a claim as a read-only mount does.
 - **Login:** `login` and `logout` hold for their own console. A login on console 1 does not open console 2, and a
   logout or a locked console leaves the others as they are. `logout` ends only the programs started on that console.
   Removing an account logs it out everywhere. The backoff after wrong passwords is shared by all consoles, so
