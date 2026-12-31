@@ -60,6 +60,7 @@ mod part;
 mod pci;
 mod phys;
 mod pipe;
+mod power;
 mod process;
 mod procfs;
 mod registry;
@@ -251,6 +252,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     task::init();
     cpu::sti();
     smp::init(boot.low_page);
+    power::init();
     ahci::init();
     nvme::init();
     net::init();

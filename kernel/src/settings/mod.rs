@@ -106,6 +106,9 @@ pub struct Settings {
     pub desktop_theme: u8,
     /// Linux's `kernel.perf_event_paranoid`: who may count what (`process/perf.rs`).
     pub perf_paranoid: i8,
+    /// How the processors trade speed for power, and whether they may use turbo/boost (`power`).
+    pub power_profile: crate::power::Profile,
+    pub power_boost: bool,
     /// Volume aliases: (stable key, name), see `volumes`.
     pub aliases: Vec<(String, String)>,
 }
@@ -142,6 +145,8 @@ impl Default for Settings {
             color_theme: 0,
             desktop_theme: 0,
             perf_paranoid: 2,
+            power_profile: crate::power::Profile::Balanced,
+            power_boost: true,
             aliases: Vec::new(),
         }
     }
@@ -179,6 +184,7 @@ impl Settings {
         crate::screen::set(self.display);
         crate::highlight::configure(self.colors, self.color_theme);
         crate::gui::theme::set(self.desktop_theme);
+        crate::power::set(self.power_profile, self.power_boost);
         crate::i18n::set_language(LANGUAGES[self.language.min(LANGUAGES.len() - 1)].0);
     }
 }

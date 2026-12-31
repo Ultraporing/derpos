@@ -369,6 +369,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
         "cpuinfo" => crate::shellcmd::cpuinfo(),
+        "power" => crate::shellcmd::power(args),
         "firmware" => crate::shellcmd::firmware(args, files),
         "virt" => crate::shellcmd::virt(),
         "display" => crate::shellcmd::display(args),

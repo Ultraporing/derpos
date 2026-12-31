@@ -60,7 +60,7 @@ pub use spawn::{
     Handle, exit_user, reserve, reserve_tid, spawn, spawn_thread, spawn_thread32, spawn_user, spawn_user16,
     spawn_user32, spawn_win32, spawn_win64,
 };
-pub use stats::{Kind, ThreadInfo, cpu_ticks, steals, thread_list, threads};
+pub use stats::{Kind, ThreadInfo, cpu_ticks, steals, thread_list, threads, ticks_of};
 pub use switch::{charge, switch};
 pub use thread::new_stack;
 pub use user::{
@@ -154,7 +154,7 @@ pub fn init() {
 
 extern "win64" fn boot_idle() -> ! {
     loop {
-        cpu::halt();
+        crate::power::idle();
     }
 }
 

@@ -9,6 +9,7 @@ pub use entry::SYSCALL_MARK;
 pub mod features;
 pub mod flags;
 pub mod ldt;
+pub mod msr;
 pub mod pmu;
 mod syscall;
 pub mod tlb;
@@ -244,8 +245,8 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
         let ended = crate::process::syscall(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
     }
-    // a counter register that the processor refused: the writer is told (`pmu`)
-    if vector == 13 && !from_user && pmu::recover(unsafe { &mut *pointer }) {
+    // a model specific register that the processor refused: the caller is told (`msr`)
+    if vector == 13 && !from_user && msr::recover(unsafe { &mut *pointer }) {
         return pointer;
     }
     // a read that may miss (`usercopy::try_read`)
@@ -322,6 +323,8 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if vector == YIELD_VECTOR {
         return crate::task::switch(pointer); // software interrupt: no EOI
     }
+    // whatever woke an idle processor ends its sleep, the TLB message included
+    crate::power::woke();
     if vector == tlb::VECTOR {
         tlb::answer();
         return pointer;
@@ -332,6 +335,7 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if vector == TIMER_VECTOR {
         // one-shot: a full period again; the scheduler shortens it for a sleeper that is due earlier
         apic_write(0x380, TIMER_COUNT.load(Ordering::Relaxed));
+        crate::power::tick();
     }
     if crate::irq::handles(vector) {
         // a device: the handler runs after the EOI (edge triggered messages), and a woken thread may get the CPU

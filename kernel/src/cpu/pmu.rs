@@ -2,9 +2,10 @@
 //! general counters are programmed, one thread's at a time (`task/perf.rs`), and only for user mode. Every other
 //! counter RDPMC can reach is zeroed and left off, so that a program that may execute RDPMC learns nothing of others.
 
-use super::{Frame, features::leaf, rdmsr};
+use super::msr::write as wrmsr;
+use super::{features::leaf, rdmsr};
 use crate::task::MAX_CPUS;
-use core::arch::{asm, naked_asm};
+use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Bits of an event select register.
@@ -26,36 +27,10 @@ const MOST: u32 = 8;
 static INFO: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 static PCE: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
 
-/// WRMSR of a value that the processor may refuse; 0 in rax. `recover` turns its #GP into 1.
-#[unsafe(naked)]
-extern "sysv64" fn guarded_wrmsr(_low: u32, _high: u32, _msr: u32) -> u32 {
-    naked_asm!("mov ecx, edx", "mov eax, edi", "mov edx, esi", "wrmsr", "xor eax, eax", "ret")
-}
-/// The bytes before and of `wrmsr` in `guarded_wrmsr`, and of the `xor` behind it.
-const BEFORE: u64 = 6;
-const SKIP: u64 = 4;
-
-/// Writes a counter register; false if the processor refused the value (#GP), and nothing happened.
-fn wrmsr(msr: u32, value: u64) -> bool {
-    guarded_wrmsr(value as u32, (value >> 32) as u32, msr) == 0
-}
-
-/// A #GP of kernel mode: was it `guarded_wrmsr`'s? Then it returns that it failed.
-pub fn recover(frame: &mut Frame) -> bool {
-    if frame.rip != guarded_wrmsr as *const () as u64 + BEFORE {
-        return false;
-    }
-    frame.rip += SKIP;
-    frame.saved[14] = 1;
-    frame.error = 0;
-    true
-}
-
-/// For `selftest`: a refused write comes back (the x2APIC's read only id register), and a raw event of a program holds
-/// no bit that this processor reserves.
+/// For `selftest`: a raw event of a program holds no bit that this processor reserves.
 pub fn selftest() -> bool {
     let reserved = if wide_events() { 0 } else { RAW_AMD_EVENT };
-    !wrmsr(0x802, 0) && raw(u64::MAX) & (reserved | 0xFFFF_FFF0_007B_0000) == 0
+    raw(u64::MAX) & (reserved | 0xFFFF_FFF0_007B_0000) == 0
 }
 
 fn info(cpu: usize) -> (u32, u32, u32) {
