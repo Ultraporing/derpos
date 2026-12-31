@@ -78,32 +78,49 @@ build_gpu() {
     grep -E '^CONFIG_(SMP|MMU|VIRTIO[A-Z_]*|DRM[A-Z_]*|DMA_SHARED_BUFFER|SYNC_FILE)=' .config | tr '\n' ' '
     echo
     make -s LLVM=1 -j"$jobs" modules_prepare
+    # modules of an earlier build must not stand in for ones this build did not make
+    find drivers/virtio drivers/gpu/drm -name '*.ko' -delete || return 1
     for dir in drivers/virtio drivers/gpu/drm; do
         make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 ||
             { grep -m20 -E 'error' "$work/make.log"; echo "the build of $dir failed"; return 1; }
     done
+    for name in drm drm_kms_helper drm_shmem_helper drm_panel_orientation_quirks virtio-gpu virtio virtio_ring \
+        virtio_dma_buf virtio_pci virtio_pci_modern_dev virtio_pci_legacy_dev; do
+        [ -n "$(find drivers/virtio drivers/gpu/drm -name "$name.ko")" ] || { echo "$name.ko was not built"; return 1; }
+    done
+    : >"$work/gpu.defined"
+    : >"$work/gpu.modules"
     for module in $(find drivers/virtio drivers/gpu/drm -name '*.ko'); do
-        name=$(basename "$module")
-        cp "$module" "$out/$name"
-        llvm-strip --strip-debug "$out/$name"
-        llvm-nm -u "$out/$name" | awk '{print $2}' | sort -u >"$out/${name%.ko}.undefined"
-        llvm-nm --defined-only --extern-only "$out/$name" | awk '{print $3}'
-    done | sort -u >"$work/gpu.defined"
+        name=$(basename "$module" .ko)
+        cp "$module" "$out/$name.ko" || return 1
+        llvm-strip --strip-debug "$out/$name.ko" || return 1
+        llvm-nm -u "$out/$name.ko" >"$work/nm" || return 1
+        awk '{print $2}' "$work/nm" | sort -u >"$out/$name.undefined"
+        llvm-nm --defined-only --extern-only "$out/$name.ko" >"$work/nm" || return 1
+        awk '{print $3}' "$work/nm" >>"$work/gpu.defined"
+        echo "$name" >>"$work/gpu.modules"
+    done
     sort -u "$work/gpu.defined" "$emul_symbols" >"$work/gpu.have"
     # symbol, exporting file
-    find arch/x86 block crypto drivers fs init ipc kernel lib mm net -name '*.[ch]' |
+    # nommu.c is not built (the MMU is on) and would be named instead of vmalloc.c. A tracepoint is exported under
+    # the names of its parts.
+    find arch/x86 block crypto drivers fs init ipc kernel lib mm net -name '*.[ch]' ! -path mm/nommu.c |
         xargs grep -HE '^EXPORT_(SYMBOL|TRACEPOINT)[A-Z_]*\(' |
-        sed -E 's/^([^:]+):EXPORT_[A-Z_]*\([[:space:]]*([A-Za-z0-9_]+).*/\2 \1/' | sort -k1,1 -u >"$work/exports"
-    for f in "$out"/*.undefined; do
-        comm -23 "$f" "$work/gpu.have" | sed "s/$/ $(basename "${f%.undefined}")/"
-    done | sort >"$work/gpu.users"
+        sed -E 's/^([^:]+):(EXPORT_[A-Z_]*)\([[:space:]]*([A-Za-z0-9_]+).*/\3 \1 \2/' |
+        awk '$3 ~ /TRACEPOINT/ {print "__tracepoint_" $1, $2; print "__traceiter_" $1, $2
+                print "__SCK__tp_func_" $1, $2; next}
+            {print $1, $2}' | sort -k1,1 -u >"$work/exports"
+    while read -r name; do
+        comm -23 "$out/$name.undefined" "$work/gpu.have" | sed "s/$/ $name/"
+    done <"$work/gpu.modules" | sort >"$work/gpu.users"
     awk 'FILENAME == ARGV[1] {file[$1] = $2; next}
         {n[$1]++; who[$1] = who[$1] " " $2}
         END {for (s in n) print s, (s in file ? file[s] : "?"), n[s], who[s]}' "$work/exports" "$work/gpu.users" |
         sort -k2,2 -k1,1 >"$out/gpu.lacks"
-    for f in "$out"/*.undefined; do
-        echo "$(basename "${f%.undefined}"): $(wc -l <"$f") imports, $(comm -23 "$f" "$work/gpu.have" | wc -l) missing"
-    done | tee "$out/gpu.summary"
+    while read -r name; do
+        f=$out/$name.undefined
+        echo "$name: $(wc -l <"$f") imports, $(comm -23 "$f" "$work/gpu.have" | wc -l) missing"
+    done <"$work/gpu.modules" | tee "$out/gpu.summary"
     echo "missing in total: $(wc -l <"$out/gpu.lacks")"
 }
 

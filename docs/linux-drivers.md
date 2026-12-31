@@ -284,3 +284,8 @@ sleeps, so spinlocks, atomics and RCU readers may stay empty.
    grows; `vmap` needs its own window in the identity tables.
 8. Test: the existing network and USB checks, and a `lxmod` self test where two threads pass a mutex, a completion and
    delayed work, with a time limit.
+
+### Scope (owner's decision)
+
+All acceleration drivers come from Linux: AMD, Intel and NVIDIA (nouveau). Device firmware is not shipped with them;
+it is downloaded on request, after the user was shown its licence and accepted it (#321, #323).
