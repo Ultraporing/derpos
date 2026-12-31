@@ -3,7 +3,9 @@
 //! (`exports`). The first full driver is the network driver e1000 (`net`).
 
 mod disk;
+mod emulation;
 mod exports;
+pub mod gpu;
 mod load;
 pub mod net;
 mod pages;

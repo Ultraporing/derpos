@@ -70,7 +70,6 @@ LX(void, fs_reclaim_acquire, (gfp_t gfp)) { }
 LX(void, fs_reclaim_release, (gfp_t gfp)) { }
 LX(int, sysfs_emit, (char *buf, const char *fmt, ...)) { return 0; }
 LX(int, request_firmware_direct, (const void **fw, const char *name, void *device)) { return -ENOENT; }
-LX(void, ida_destroy, (void *ida)) { }
 LX(int, devm_request_threaded_irq, (void *dev, unsigned int irq, irq_handler_t handler, irq_handler_t thread_fn, unsigned long irqflags, const char *devname, void *dev_id))
 {
 	return request_threaded_irq(irq, handler, thread_fn, irqflags, devname, dev_id);

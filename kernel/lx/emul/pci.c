@@ -9,7 +9,10 @@
 struct lx_pci {
 	unsigned int index; // for DerpOS
 	u64 dma_mask;
+	struct device_dma_parameters dma_parms;
 	char name[16]; // "0000:00:03.0"
+	int *msix;     // the interrupt numbers of its MSI-X vectors
+	unsigned int vectors;
 	struct pci_dev dev;
 };
 
@@ -69,6 +72,8 @@ static struct lx_pci *new_device(unsigned int index, const struct dk_pci *found)
 	dev = &own->dev;
 	name_of(own->name, found);
 	dev->dev.kobj.name = own->name;
+	dev->dev.bus = &pci_bus_type; // dev_is_pci
+	INIT_LIST_HEAD(&dev->dev.devres_head);
 	mutex_init(&dev->dev.mutex);
 	bus->number = found->bus;
 	dev->bus = bus;
@@ -85,6 +90,7 @@ static struct lx_pci *new_device(unsigned int index, const struct dk_pci *found)
 	dev->irq = index + 1;
 	own->dma_mask = DMA_BIT_MASK(32);
 	dev->dev.dma_mask = &own->dma_mask;
+	dev->dev.dma_parms = &own->dma_parms;
 	dev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	for (bar = 0; bar < 6; bar++) {
 		unsigned long start = 0, size;
@@ -116,6 +122,9 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 
 			if (!matches(id, &found))
 				continue;
+			// a device DerpOS drives itself stays with it
+			if (dk_pci_taken(index))
+				break;
 			own = new_device(index, &found);
 			if (!own)
 				return -ENOMEM;
@@ -332,9 +341,41 @@ int pci_write_config_byte(const struct pci_dev *dev, int where, u8 value)
 	return 0;
 }
 
-// one MSI message, or the interrupt line DerpOS asks the handler for anyway
+// Up to `max` MSI-X vectors, one DerpOS interrupt each; how many there are, or -ENOSPC if fewer than `min`.
+static int enable_msix(struct pci_dev *dev, unsigned int min, unsigned int max)
+{
+	struct lx_pci *own = container_of(dev, struct lx_pci, dev);
+	u8 at = capability(own->index, PCI_CAP_ID_MSIX);
+	unsigned int count, n;
+
+	if (!at)
+		return -ENOSPC;
+	count = min(max, (dk_pci_read(own->index, at) >> 16 & 0x7ff) + 1);
+	kfree(own->msix);
+	own->msix = kcalloc(count, sizeof(int), GFP_KERNEL);
+	if (!own->msix)
+		return -ENOMEM;
+	for (n = 0; n < count; n++) {
+		int slot = dk_pci_msix(own->index, n);
+
+		if (slot < 0)
+			break;
+		own->msix[n] = slot + 1;
+		lx_irq_msix(own->msix[n]);
+	}
+	if (n < min)
+		return -ENOSPC;
+	own->vectors = n;
+	dev->msix_enabled = 1;
+	return n;
+}
+
+// MSI-X for a driver that takes nothing less, else one MSI message or the interrupt line DerpOS asks the handler
+// for anyway
 int pci_alloc_irq_vectors(struct pci_dev *dev, unsigned int min, unsigned int max, unsigned int flags)
 {
+	if ((flags & (PCI_IRQ_MSIX | PCI_IRQ_MSI)) == PCI_IRQ_MSIX)
+		return enable_msix(dev, min, max);
 	if (flags & PCI_IRQ_MSI)
 		pci_enable_msi(dev);
 	return min > 1 ? -ENOSPC : 1;
@@ -342,7 +383,34 @@ int pci_alloc_irq_vectors(struct pci_dev *dev, unsigned int min, unsigned int ma
 
 int pci_irq_vector(struct pci_dev *dev, unsigned int nr)
 {
+	struct lx_pci *own = container_of(dev, struct lx_pci, dev);
+
+	if (dev->msix_enabled)
+		return nr < own->vectors ? own->msix[nr] : -EINVAL;
 	return nr ? -EINVAL : dev->irq;
+}
+
+u8 pci_find_next_capability(struct pci_dev *dev, u8 pos, int cap)
+{
+	unsigned int index = index_of(dev), left = 48, at;
+
+	for (at = dk_pci_read(index, pos & 0xfc) >> 8 & 0xfc; at >= 0x40 && left--;) {
+		u32 header = dk_pci_read(index, at);
+
+		if ((header & 0xff) == cap)
+			return at;
+		at = header >> 8 & 0xfc;
+	}
+	return 0;
+}
+
+void __iomem *pci_iomap_range(struct pci_dev *dev, int bar, unsigned long offset, unsigned long max)
+{
+	void __iomem *start = pci_iomap(dev, bar, 0);
+
+	if (!start || offset >= pci_resource_len(dev, bar))
+		return NULL;
+	return start + offset;
 }
 
 int pcim_enable_device(struct pci_dev *dev)

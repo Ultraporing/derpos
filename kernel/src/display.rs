@@ -4,8 +4,12 @@
 //! reports each frame's changed rectangle (`flush`); only those reach the host. The size can then change at any time
 //! (`set_mode`). Without a device, or after an error of the virtio-gpu, the firmware's framebuffer is used as before
 //! and nothing here costs more than a load or two.
+//!
+//! With Linux drivers in the kernel the virtio-gpu can be handed to Linux's (`display linux`, `linux`): the same
+//! framebuffer, damage and flushes, on a DRM dumb buffer. The native driver is the default.
 
 mod bochs;
+pub mod linux;
 pub mod trial;
 
 use crate::sync::Mutex;
@@ -22,7 +26,14 @@ struct Device {
     retired: Vec<(Picture, u64)>,
 }
 
-static DEVICE: Mutex<Option<Device>> = Mutex::new(None);
+/// Who drives the display device.
+enum Driver {
+    Native(Device),
+    /// Linux's virtio-gpu, with the picture it shows.
+    Linux(linux::Picture),
+}
+
+static DEVICE: Mutex<Option<Driver>> = Mutex::new(None);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Rows written since the last flush: the first in the high half, one past the last in the low half.
 static DAMAGE: AtomicU64 = AtomicU64::new(EMPTY);
@@ -59,7 +70,9 @@ pub fn active() -> bool {
 
 /// What drives the screen, for `display` and the settings.
 pub fn driver() -> &'static str {
-    if ACTIVE.load(Ordering::Relaxed) {
+    if linux::active() {
+        "virtio-gpu (Linux)"
+    } else if ACTIVE.load(Ordering::Relaxed) {
         "virtio-gpu"
     } else if bochs::active() {
         "standard VGA"
@@ -71,15 +84,9 @@ pub fn driver() -> &'static str {
 /// Looks for a display device and moves the screen to it, at the size the firmware used (or the host's choice
 /// when the firmware had no framebuffer). Call once the scheduler runs.
 pub fn init() {
-    let mut found = None;
-    pci::for_each(|f| {
-        if found.is_none() && Gpu::matches(f) {
-            found = Some(f);
-        }
-    });
-    let Some(f) = found else {
+    let Some(f) = virtio_gpu() else {
         if bochs::init() {
-            task::spawn(flusher); // for the sizes on trial
+            start_flusher(); // for the sizes on trial
         }
         return;
     };
@@ -95,12 +102,29 @@ pub fn init() {
         return;
     };
     let fb = picture.memory.ptr() as *mut u32;
-    *DEVICE.lock() = Some(Device { gpu, picture, retired: Vec::new() });
+    *DEVICE.lock() = Some(Driver::Native(Device { gpu, picture, retired: Vec::new() }));
     ACTIVE.store(true, Ordering::Release);
     console::use_framebuffer(fb, width as usize, height as usize, width as usize, true);
     screen::resized();
-    task::spawn(flusher);
+    start_flusher();
     println!("display: virtio-gpu {width}x{height}");
+}
+
+fn virtio_gpu() -> Option<pci::Function> {
+    let mut found = None;
+    pci::for_each(|f| {
+        if found.is_none() && Gpu::matches(f) {
+            found = Some(f);
+        }
+    });
+    found
+}
+
+fn start_flusher() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if !STARTED.swap(true, Ordering::AcqRel) {
+        task::spawn(flusher);
+    }
 }
 
 /// Rows `top..bottom` of the screen were written (by anything but the render thread).
@@ -153,22 +177,31 @@ pub fn flush(fb: *const u32, x: usize, y: usize, width: usize, height: usize, co
 
 fn send(fb: Option<*const u32>, x: u32, y: u32, width: u32, height: u32) {
     let mut device = DEVICE.lock();
-    let Some(d) = device.as_mut() else { return };
-    if fb.is_some_and(|fb| fb as usize != d.picture.memory.ptr() as usize) {
-        return; // a frame of the size before
-    }
-    if d.gpu.update(&d.picture, x, y, width, height).is_none() {
+    let sent = match device.as_mut() {
+        None => return,
+        // a frame of the size before is not sent
+        Some(Driver::Native(d)) if fb.is_some_and(|fb| fb as usize != d.picture.memory.ptr() as usize) => return,
+        Some(Driver::Linux(picture)) if fb.is_some_and(|fb| fb as u64 != picture.pixels) => return,
+        Some(Driver::Native(d)) => d.gpu.update(&d.picture, x, y, width, height).is_some(),
+        Some(Driver::Linux(_)) => linux::flush(x, y, width, height),
+    };
+    if !sent {
         give_up(&mut device);
     }
 }
 
 /// After an error of the device: back to the firmware's framebuffer, if there is one. The device's pictures stay
 /// allocated (the host may still read them).
-fn give_up(device: &mut Option<Device>) {
+fn give_up(device: &mut Option<Driver>) {
     ACTIVE.store(false, Ordering::Release);
-    if let Some(d) = device.take() {
-        d.gpu.stop();
-        core::mem::forget(d);
+    match device.take() {
+        Some(Driver::Native(d)) => {
+            d.gpu.stop();
+            core::mem::forget(d);
+        }
+        // Linux's driver stays loaded, but the device no longer shows its picture
+        Some(Driver::Linux(_)) => linux::abandon(),
+        None => {}
     }
     console::use_firmware_framebuffer();
     screen::resized();
@@ -184,8 +217,12 @@ pub fn modes() -> Vec<(u32, u32)> {
         list.sort_unstable();
         return list;
     }
-    let Some(preferred) = DEVICE.lock().as_ref().map(|d| d.gpu.preferred) else { return Vec::new() };
-    let mut list: Vec<(u32, u32)> = SIZES.iter().copied().chain([preferred]).collect();
+    let offered = match DEVICE.lock().as_ref() {
+        Some(Driver::Native(d)) => alloc::vec![d.gpu.preferred],
+        Some(Driver::Linux(_)) => linux::modes(),
+        None => return Vec::new(),
+    };
+    let mut list: Vec<(u32, u32)> = SIZES.iter().copied().chain(offered).filter(|&(w, h)| gpu::usable(w, h)).collect();
     list.sort_unstable();
     list.dedup();
     list
@@ -195,7 +232,11 @@ pub fn modes() -> Vec<(u32, u32)> {
 /// picture is made for). Empty without a device. The others that are on mirror the picture.
 pub fn monitors() -> Vec<(u32, u32, bool, bool)> {
     let device = DEVICE.lock();
-    let Some(d) = device.as_ref() else { return Vec::new() };
+    let d = match device.as_ref() {
+        Some(Driver::Native(d)) => d,
+        Some(Driver::Linux(_)) => return linux::monitors(),
+        None => return Vec::new(),
+    };
     let primary = d.gpu.primary() as usize;
     d.gpu.monitors[..d.gpu.monitor_count]
         .iter()
@@ -213,8 +254,15 @@ pub fn set_mode(width: u32, height: u32) -> Result<(), &'static str> {
         return bochs::set_mode(width, height);
     }
     let mut device = DEVICE.lock();
-    let Some(d) = device.as_mut() else {
-        return Err("only a display device (virtio-gpu, standard VGA) can change the mode now");
+    let d = match device.as_mut() {
+        Some(Driver::Native(d)) => d,
+        Some(Driver::Linux(picture)) => {
+            linux::set_mode(picture, width, height)?;
+            drop(device);
+            damage_all();
+            return Ok(());
+        }
+        None => return Err("only a display device (virtio-gpu, standard VGA) can change the mode now"),
     };
     if (d.picture.width, d.picture.height) == (width, height) {
         return Ok(());
@@ -264,8 +312,12 @@ pub fn panic_flush() {
     if !ACTIVE.load(Ordering::Relaxed) {
         return;
     }
+    if linux::active() {
+        linux::panic_reset();
+        return;
+    }
     if let Some(mut device) = DEVICE.try_lock() {
-        if let Some(d) = device.as_mut() {
+        if let Some(Driver::Native(d)) = device.as_mut() {
             let (width, height) = (d.picture.width, d.picture.height);
             let _ = d.gpu.update(&d.picture, 0, 0, width, height);
         }

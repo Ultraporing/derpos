@@ -31,6 +31,16 @@ done | sort -u >"$work/driver-dirs"
 while read -r dir; do
     modules "$dir" || exit 1
 done <"$work/driver-dirs"
+# The GPU drivers (#321), in the order the kernel loads them (kernel/src/lx/gpu.rs names the same ones): what Linux
+# builds, then DerpOS's support module and its display client.
+for dir in drivers/virtio drivers/gpu/drm; do
+    # objects of a build with another configuration would be taken over (`derptool lxbuild gpu`, nvidia.sh)
+    make -s LLVM=1 M="$dir" clean || exit 1
+    modules "$dir" || exit 1
+done
+modules "$work/gpu" || exit 1
+gpu="lxgpu virtio_ring virtio virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci virtio_dma_buf
+drm_panel_orientation_quirks drm drm_shmem_helper drm_kms_helper derpkms virtio-gpu"
 cp "$work/emul/emul.ko" "$work/probe/probe.ko" "$out/"
 for driver in $drivers; do
     cp "drivers/net/$driver.ko" "$out/" || exit 1
@@ -39,12 +49,23 @@ done
 # would be found out at the start on someone's machine, so it stops the build here.
 llvm-nm --defined-only --extern-only "$out/emul.ko" | awk '{print $3}' | sort -u >"$work/emul.symbols"
 open=0
+for name in $gpu; do
+    cp "$(find "$work/gpu" drivers/virtio drivers/gpu/drm -name "$name.ko" | head -1)" "$out/" || exit 1
+done
 for module in "$out"/*.ko; do
+    case " $(echo $gpu) " in *" $(basename "$module" .ko) "*) continue ;; esac
     case $module in
         */emul.ko) lacks=$(llvm-nm -u "$module" | awk '$2 !~ /^dk_/ {print $2}') ;;
         *) lacks=$(llvm-nm -u "$module" | awk '{print $2}' | sort -u | comm -23 - "$work/emul.symbols") ;;
     esac
     [ -z "$lacks" ] || { echo "$(basename "$module") lacks:" $lacks; open=1; }
+done
+# each GPU module against the layer and the GPU modules before it
+cp "$work/emul.symbols" "$work/gpu.symbols"
+for name in $gpu; do
+    lacks=$(llvm-nm -u "$out/$name.ko" | awk '$2 !~ /^dk_/ {print $2}' | sort -u | comm -23 - "$work/gpu.symbols")
+    [ -z "$lacks" ] || { echo "$name.ko lacks:" $lacks; open=1; }
+    llvm-nm --defined-only --extern-only "$out/$name.ko" | awk '{print $3}' | sort -u - "$work/gpu.symbols" -o "$work/gpu.symbols"
 done
 [ "$open" -eq 0 ] || exit 1
 for module in "$out"/*.ko; do

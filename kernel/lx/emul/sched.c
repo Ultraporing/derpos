@@ -34,6 +34,9 @@ void lx_tick(void)
 	jiffies = dk_time_ms() / (1000 / HZ);
 }
 
+// no signals, groups or process ids of their own: all tasks share one
+static struct signal_struct no_signals;
+
 struct task_struct *lx_task_new(const char *name)
 {
 	struct lx_task *t = dk_alloc(sizeof(*t), 128);
@@ -41,6 +44,7 @@ struct task_struct *lx_task_new(const char *name)
 	if (!t)
 		return NULL;
 	t->task.__state = TASK_RUNNING;
+	t->task.signal = &no_signals;
 	refcount_set(&t->task.usage, 1 << 20); // tasks of DerpOS's callers stay; kthread_stop frees a kthread's
 	t->task.pid = t->task.tgid = ++last_pid;
 	t->task.prio = t->task.normal_prio = t->task.static_prio = DEFAULT_PRIO;

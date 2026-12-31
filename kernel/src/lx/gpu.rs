@@ -1,0 +1,192 @@
+//! Linux's DRM drivers as the display (#321): virtio-gpu with the DRM core, loaded as modules like the network
+//! drivers (from the image, else from the signed set of the boot volume), and DerpOS's in-kernel DRM client
+//! (lx/gpu/kms.c) that gives DerpOS a framebuffer. Loaded on request (`display linux`), never twice.
+
+use super::disk;
+use super::load::Module;
+use super::threads::Layer;
+use crate::println;
+use crate::sync::Mutex;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// The modules in the order they are loaded: each needs only the layer and those before it (lx/build.sh checks).
+const MODULES: [&str; 13] = [
+    "lxgpu",
+    "virtio_ring",
+    "virtio",
+    "virtio_pci_modern_dev",
+    "virtio_pci_legacy_dev",
+    "virtio_pci",
+    "virtio_dma_buf",
+    "drm_panel_orientation_quirks",
+    "drm",
+    "drm_shmem_helper",
+    "drm_kms_helper",
+    "derpkms",
+    "virtio-gpu",
+];
+/// The device the set drives, as the start of its PCI name.
+pub const DEVICE: &str = "pci:v00001AF4d00001050";
+/// Screens and sizes a display reports that are looked at.
+const MAX_SCREENS: usize = 16;
+const MAX_MODES: usize = 256;
+
+/// Is the module `name` (with or without `.ko`) one of this set?
+pub fn owns(name: &str) -> bool {
+    MODULES.contains(&name.strip_suffix(".ko").unwrap_or(name))
+}
+
+/// `struct lx_kms_mode` (lx/derp.h).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Picture {
+    /// The pixels (XRGB8888), an address every address space of the kernel shows.
+    pub pixels: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Bytes of a row.
+    pub pitch: u32,
+}
+
+/// The display client's entry points.
+#[derive(Clone, Copy)]
+struct Kms {
+    layer: Layer,
+    ready: extern "sysv64" fn() -> i32,
+    show: extern "sysv64" fn(u32, u32, *mut Picture) -> i32,
+    flush: extern "sysv64" fn(u32, u32, u32, u32) -> i32,
+    modes: extern "sysv64" fn(*mut u32, i32) -> i32,
+    screens: extern "sysv64" fn(*mut u32, i32) -> i32,
+    selftest: extern "sysv64" fn(),
+}
+
+enum State {
+    Unloaded,
+    /// A module set that failed half way may have left pointers to itself behind: it is not tried again.
+    Failed,
+    Loaded(Kms),
+}
+
+static STATE: Mutex<State> = Mutex::new(State::Unloaded);
+
+fn load() -> Result<Kms, String> {
+    let mut found = disk::verified_named(&MODULES);
+    let mut files = Vec::new();
+    for name in MODULES {
+        let signed = found.iter().position(|(n, _)| n.strip_suffix(".ko") == Some(name)).map(|i| found.swap_remove(i));
+        match (disk::image(name), signed) {
+            (Some(file), _) => files.push((name, file.to_vec())),
+            (None, Some((_, file))) => files.push((name, file)),
+            (None, None) => return Err(alloc::format!("{name}.ko is neither in the image nor in a signed set")),
+        }
+    }
+    let (layer, mut symbols) = super::emulation::get()?;
+    let _code = layer.code();
+    for (name, file) in &files {
+        let module = Module::load(file, &mut symbols).map_err(|e| alloc::format!("{name}: {e}"))?;
+        // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
+        // `init_module` takes nothing
+        let result = if module.has("init_module") { unsafe { module.run("init_module") } } else { Ok(0) };
+        core::mem::forget(module);
+        match result {
+            Ok(0) => {}
+            Ok(e) => return Err(alloc::format!("{name} did not start ({e})")),
+            Err(e) => return Err(alloc::format!("{name}: {e}")),
+        }
+    }
+    let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the display client is incomplete");
+    // SAFETY: lx/derp.h declares these functions with these signatures
+    let kms = unsafe {
+        use core::mem::transmute;
+        Kms {
+            layer,
+            ready: transmute::<usize, extern "sysv64" fn() -> i32>(address("lx_kms_ready")?),
+            show: transmute::<usize, extern "sysv64" fn(u32, u32, *mut Picture) -> i32>(address("lx_kms_show")?),
+            flush: transmute::<usize, extern "sysv64" fn(u32, u32, u32, u32) -> i32>(address("lx_kms_flush")?),
+            modes: transmute::<usize, extern "sysv64" fn(*mut u32, i32) -> i32>(address("lx_kms_modes")?),
+            screens: transmute::<usize, extern "sysv64" fn(*mut u32, i32) -> i32>(address("lx_kms_screens")?),
+            selftest: transmute::<usize, extern "sysv64" fn()>(address("lx_kms_selftest")?),
+        }
+    };
+    if (kms.ready)() == 0 {
+        return Err(String::from("no display device was registered"));
+    }
+    Ok(kms)
+}
+
+fn kms() -> Option<Kms> {
+    match *STATE.lock() {
+        State::Loaded(kms) => Some(kms),
+        _ => None,
+    }
+}
+
+/// Loads the drivers (once); afterwards `show` gives a framebuffer.
+pub fn start() -> Result<(), String> {
+    let mut state = STATE.lock();
+    match *state {
+        State::Loaded(_) => Ok(()),
+        State::Failed => Err(String::from("the drivers failed before; they are not loaded twice")),
+        State::Unloaded => match load() {
+            Ok(kms) => {
+                *state = State::Loaded(kms);
+                Ok(())
+            }
+            Err(e) => {
+                *state = State::Failed;
+                Err(e)
+            }
+        },
+    }
+}
+
+/// A new picture of this size (0, 0: the display's own) on the screens.
+pub fn show(width: u32, height: u32) -> Option<Picture> {
+    let kms = kms()?;
+    let mut picture = Picture::default();
+    let _code = kms.layer.code();
+    let result = (kms.show)(width, height, &mut picture);
+    if result != 0 {
+        println!("display: the Linux driver did not take {width}x{height} ({result})");
+        return None;
+    }
+    let row = picture.width.checked_mul(4)?;
+    (picture.pixels != 0 && picture.pitch >= row && picture.pitch % 4 == 0).then_some(picture)
+}
+
+/// Sends a rectangle of the picture to the screens.
+pub fn flush(x: u32, y: u32, width: u32, height: u32) -> bool {
+    kms().is_some_and(|kms| {
+        let _code = kms.layer.code();
+        (kms.flush)(x, y, width, height) == 0
+    })
+}
+
+/// The sizes the screens offer.
+pub fn modes() -> Vec<(u32, u32)> {
+    let Some(kms) = kms() else { return Vec::new() };
+    let mut pairs = vec![0u32; 2 * MAX_MODES];
+    let _code = kms.layer.code();
+    let count = ((kms.modes)(pairs.as_mut_ptr(), MAX_MODES as i32).max(0) as usize).min(MAX_MODES);
+    pairs.chunks_exact(2).take(count).map(|p| (p[0], p[1])).collect()
+}
+
+/// The screens: (width, height, connected).
+pub fn screens() -> Vec<(u32, u32, bool)> {
+    let Some(kms) = kms() else { return Vec::new() };
+    let mut triples = [0u32; 3 * MAX_SCREENS];
+    let _code = kms.layer.code();
+    let count = ((kms.screens)(triples.as_mut_ptr(), MAX_SCREENS as i32).max(0) as usize).min(MAX_SCREENS);
+    triples.chunks_exact(3).take(count).map(|t| (t[0], t[1], t[2] != 0)).collect()
+}
+
+/// Fences, reservations and page flips; the results are printed by the drivers. False without loaded drivers.
+pub fn selftest() -> bool {
+    kms().is_some_and(|kms| {
+        let _code = kms.layer.code();
+        (kms.selftest)();
+        true
+    })
+}

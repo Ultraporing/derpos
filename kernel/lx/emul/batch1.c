@@ -118,6 +118,7 @@ void pci_release_regions(struct pci_dev *dev)
 
 void pci_free_irq_vectors(struct pci_dev *dev)
 {
+	dev->msix_enabled = 0;
 }
 
 struct pci_dev *pci_dev_get(struct pci_dev *dev)

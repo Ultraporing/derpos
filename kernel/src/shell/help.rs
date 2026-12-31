@@ -40,6 +40,7 @@ truncate  truncate <file> <length>: cut or extend a file
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
 display   screen driver and size; display modes, display mode <W>x<H> (virtio-gpu, standard VGA: at once)
+          display linux (virtio-gpu under Linux's DRM driver), display selftest
 lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 chvt <1-6>  switch to another text console (also Alt+F1..F6; Shift+PgUp scrolls back); tty lists them, who shows logins

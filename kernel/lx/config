@@ -63,6 +63,14 @@ CONFIG_VMXNET3=m
 # CONFIG_RANDOMIZE_BASE is not set
 CONFIG_RANDSTRUCT_NONE=y
 CONFIG_DEBUG_INFO_NONE=y
+# DRM with virtio-gpu (#321). DRM_CLIENT_LOG is what selects the in-kernel client interface (DRM_CLIENT); its
+# log client is built but not loaded: DerpOS is the client (gpu/kms.c).
+CONFIG_VIRTIO_MENU=y
+CONFIG_VIRTIO_PCI=m
+CONFIG_DRM=m
+CONFIG_DRM_VIRTIO_GPU=m
+CONFIG_DRM_VIRTIO_GPU_KMS=y
+CONFIG_DRM_CLIENT_LOG=y
 CONFIG_USB_SUPPORT=y
 CONFIG_USB=y
 CONFIG_USB_NET_DRIVERS=m

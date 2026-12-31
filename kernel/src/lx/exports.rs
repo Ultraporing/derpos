@@ -142,8 +142,47 @@ fn lx_message(index: u64) -> crate::irq::Claim {
     crate::net::arrived()
 }
 
-/// MSIs so far, per device index: the layer asks a driver's one-shot interrupt again only if one came meanwhile.
-static MSIS: [core::sync::atomic::AtomicU64; 64] = [const { core::sync::atomic::AtomicU64::new(0) }; 64];
+/// The counters of messages: the first `DEVICES` are a device's MSI (by its index), the others one MSI-X vector each.
+static MSIS: [core::sync::atomic::AtomicU64; DEVICES + VECTORS] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; DEVICES + VECTORS];
+const DEVICES: usize = 64;
+/// MSI-X vectors the drivers may route: more than DerpOS has interrupt vectors for them.
+const VECTORS: usize = 192;
+/// The routed MSI-X entries, in the order of their counters: (device, entry).
+static ROUTED_VECTORS: Lock<Vec<(u32, u32)>> = Lock::new(Vec::new());
+
+/// A vector of MSI-X: only the layer's interrupt thread is woken.
+fn lx_vector(slot: u64) -> crate::irq::Claim {
+    if let Some(count) = MSIS.get(slot as usize) {
+        count.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    }
+    super::threads::interrupt();
+    crate::irq::Claim::Woke
+}
+
+extern "sysv64" fn dk_pci_msix(index: u32, entry: u32) -> i32 {
+    let Some(f) = function(index) else { return -1 };
+    let mut routed = ROUTED_VECTORS.lock();
+    // enabled again after a driver gave the vectors back: the routing stays
+    if let Some(n) = routed.iter().position(|&v| v == (index, entry)) {
+        return (DEVICES + n) as i32;
+    }
+    let slot = DEVICES + routed.len();
+    if slot >= DEVICES + VECTORS || f.capability(0x11).is_none() {
+        return -1;
+    }
+    if f.message_interrupt_at(entry, "linux driver", lx_vector, slot as u64).is_none() {
+        return -1;
+    }
+    routed.push((index, entry));
+    slot as i32
+}
+
+extern "sysv64" fn dk_pci_taken(index: u32) -> i32 {
+    // of the virtio devices only the GPU is for the Linux drivers: DerpOS drives the others
+    let id = function(index).map_or(!0, |f| f.read(0));
+    i32::from(id & 0xFFFF == 0x1AF4 && id >> 16 != 0x1050)
+}
 
 extern "sysv64" fn dk_msi_count(index: u32) -> u64 {
     MSIS.get(index as usize).map_or(0, |count| count.load(core::sync::atomic::Ordering::SeqCst))
@@ -230,6 +269,8 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_pages" => super::pages::dk_pages as *const () as u64,
         "dk_pages_head" => super::pages::dk_pages_head as *const () as u64,
         "dk_pages_free" => super::pages::dk_pages_free as *const () as u64,
+        "dk_vmap" => super::pages::dk_vmap as *const () as u64,
+        "dk_vunmap" => super::pages::dk_vunmap as *const () as u64,
         "dk_time_ms" => dk_time_ms as *const () as u64,
         "dk_delay_us" => dk_delay_us as *const () as u64,
         "dk_pci_read" => dk_pci_read as *const () as u64,
@@ -239,6 +280,8 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_pci_bar" => dk_pci_bar as *const () as u64,
         "dk_pci_msi" => dk_pci_msi as *const () as u64,
         "dk_msi_count" => dk_msi_count as *const () as u64,
+        "dk_pci_msix" => dk_pci_msix as *const () as u64,
+        "dk_pci_taken" => dk_pci_taken as *const () as u64,
         _ => return super::threads::address(name).or_else(|| super::usbdk::address(name)),
     })
 }

@@ -1,4 +1,4 @@
-// Batch 14: the id map (idr) on the xarray, big-endian register access, small helpers, interrupt domain and MTD
+// Batch 14: big-endian register access, small helpers, interrupt domain and MTD
 // "not there" answers, and the CDC NCM driver of Linux as part of the layer (other USB drivers call its functions).
 #include <linux/module.h>
 #include <linux/idr.h>
@@ -19,23 +19,6 @@ const struct usb_device_id *lx_usb_match(struct usb_interface *intf, const struc
 #define LX(ret, name, args) \
 	ret derp_##name args __asm__(#name); \
 	ret derp_##name args
-
-// ---- idr: a map from small numbers to pointers
-LX(int, idr_alloc, (struct idr *idr, void *ptr, int start, int end, gfp_t gfp))
-{
-	int limit = end > 0 ? end : INT_MAX;
-
-	for (int id = start; id < limit; id++)
-		if (!xa_load(&idr->idr_rt, id)) {
-			if (xa_err(xa_store(&idr->idr_rt, id, ptr, gfp)))
-				return -ENOMEM;
-			return id;
-		}
-	return -ENOSPC;
-}
-LX(void *, idr_find, (const struct idr *idr, unsigned long id)) { return xa_load((struct xarray *)&idr->idr_rt, id); }
-LX(void *, idr_remove, (struct idr *idr, unsigned long id)) { return xa_erase(&idr->idr_rt, id); }
-LX(void, idr_destroy, (struct idr *idr)) { xa_destroy(&idr->idr_rt); }
 
 LX(u32, ioread32be, (const void __iomem *addr)) { return swab32(ioread32((void __iomem *)addr)); }
 LX(void, iowrite32be, (u32 value, void __iomem *addr)) { iowrite32(swab32(value), addr); }

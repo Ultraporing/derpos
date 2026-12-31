@@ -106,6 +106,16 @@ static void format(struct line *line, const char *f, va_list args)
 			break;
 		}
 		case 'p':
+			if (f[1] == 'V') { // struct va_format: a format with its arguments (DRM's messages)
+				struct va_format *inner = va_arg(args, struct va_format *);
+				va_list copy;
+
+				va_copy(copy, *inner->va);
+				format(line, inner->fmt, copy);
+				va_end(copy);
+				f++;
+				break;
+			}
 			if (f[1] == 'M') {
 				const unsigned char *mac = va_arg(args, const unsigned char *);
 				int i;
@@ -289,6 +299,44 @@ int vsnprintf(char *to, size_t room, const char *text, va_list args)
 		to[copied] = 0;
 	}
 	return line.length;
+}
+
+// a text longer than the line vsnprintf formats in is cut there
+char *kvasprintf(gfp_t flags, const char *text, va_list args)
+{
+	va_list again;
+	int length;
+	char *copy;
+
+	va_copy(again, args);
+	length = vsnprintf(NULL, 0, text, again);
+	va_end(again);
+	copy = kmalloc(length + 1, flags);
+	if (copy)
+		vsnprintf(copy, length + 1, text, args);
+	return copy;
+}
+
+char *kasprintf(gfp_t flags, const char *text, ...)
+{
+	va_list args;
+	char *copy;
+
+	va_start(args, text);
+	copy = kvasprintf(flags, text, args);
+	va_end(args);
+	return copy;
+}
+
+char *devm_kasprintf(struct device *dev, gfp_t flags, const char *text, ...)
+{
+	va_list args;
+	char *copy;
+
+	va_start(args, text);
+	copy = kvasprintf(flags, text, args);
+	va_end(args);
+	return copy;
 }
 
 void _dev_printk(const char *level, const struct device *dev, const char *text, ...)

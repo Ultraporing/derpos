@@ -17,18 +17,4 @@ u32 derp_get_random_u32(void)
 	return value;
 }
 
-// the tree nodes of lib/radix-tree.c, which is not compiled in: plain allocations
-struct kmem_cache *radix_tree_node_cachep;
-
-void radix_tree_node_rcu_free(struct rcu_head *head)
-{
-	kfree(container_of(head, struct radix_tree_node, rcu_head));
-}
-
-void *derp_kmem_cache_alloc_lru_noprof(struct kmem_cache *cache, struct list_lru *lru, gfp_t gfp) __asm__("kmem_cache_alloc_lru_noprof");
-void *derp_kmem_cache_alloc_lru_noprof(struct kmem_cache *cache, struct list_lru *lru, gfp_t gfp)
-{
-	return kzalloc(sizeof(struct radix_tree_node), gfp);
-}
-
 #include "lib/xarray.c"

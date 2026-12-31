@@ -28,3 +28,4 @@ void lx_irq_work_run(void);
 void lx_bh_run(void); // the work of the bottom half queues
 void lx_tasklets_run(void);
 void lx_irq_msi(unsigned int irq); // this interrupt raises itself: it need not be polled for
+void lx_irq_msix(unsigned int irq);

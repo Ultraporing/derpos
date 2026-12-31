@@ -25,8 +25,8 @@ grep '^CONFIG_' "$here/config" | while read -r line; do
 done
 make -s LLVM=1 -j"$jobs" modules_prepare
 # our own modules: copies, so that the sources stay free of build output
-rm -rf "$work/emul" "$work/probe"
-cp -r "$here/emul" "$here/probe" "$work/"
+rm -rf "$work/emul" "$work/probe" "$work/gpu"
+cp -r "$here/emul" "$here/probe" "$here/gpu" "$work/"
 cp "$here/derp.h" "$work/"
 for module in emul probe; do
     make -s LLVM=1 -j"$jobs" M="$work/$module" KBUILD_MODPOST_WARN=1 modules

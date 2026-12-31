@@ -262,6 +262,11 @@ impl Module {
         Ok(Module { image, names })
     }
 
+    /// Does the module define `name`? (A library module has no `init_module`.)
+    pub fn has(&self, name: &str) -> bool {
+        self.names.iter().any(|n| n.0 == name)
+    }
+
     /// Calls a function of the module that takes nothing and returns an int.
     ///
     /// # Safety
