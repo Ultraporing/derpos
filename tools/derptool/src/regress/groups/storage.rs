@@ -155,6 +155,7 @@ pub const FS_USB: Group = Group {
         "usb: FAT32 structure",
         "usb: transfer interrupts arrive",
         "usb: a key press raises the input interrupt",
+        "usb: a write-back the drive refuses is an error",
     ],
     run: g_fs_usb,
 };

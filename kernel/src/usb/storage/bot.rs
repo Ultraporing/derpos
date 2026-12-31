@@ -84,6 +84,6 @@ impl Bulk {
             self.reset_recovery(c, device);
             return Err("I/O error");
         }
-        Ok(if csw[12] == 0 { Reply::Passed(moved) } else { Reply::Failed(None) })
+        Ok(if csw[12] == 0 { Reply::Passed(moved.min(length - residue)) } else { Reply::Failed(None) })
     }
 }

@@ -17,12 +17,16 @@ use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 mod bot;
 mod probe;
 mod queued;
+mod sense;
 mod transport;
 mod uas;
 
 pub use probe::start;
 use transport::{Reply, Transport};
-pub use uas::selftest;
+
+pub fn selftest() -> bool {
+    uas::selftest() && sense::selftest()
+}
 
 const BOUNCE: usize = uas::PIECE;
 
@@ -127,14 +131,8 @@ impl Stick {
             }
             Reply::Failed(Some(sense)) => self.sense = sense,
             Reply::Failed(None) => {
-                let sense = self.io.phys() + 2048;
                 self.sense = [0xFF, 0, 0];
-                if matches!(self.command(c, &[0x03, 0, 0, 0, 18, 0], sense, 18, true), Ok(Reply::Passed(_))) {
-                    let d = &self.io.bytes()[2048..2062];
-                    if matches!(d[0] & 0x7F, 0x70 | 0x71) {
-                        self.sense = [d[2] & 0x0F, d[12], d[13]];
-                    }
-                }
+                self.sense = self.request_sense(c);
             }
         }
         Ok(false)
@@ -422,6 +420,8 @@ impl BlockDevice for Disk {
         );
     }
     fn read(&self, mut lba: u64, buf: &mut [u8]) -> Result<()> {
+        // the medium the caller means: taken before anything else
+        let epoch = self.shared.epoch.load(Ordering::SeqCst);
         self.check(lba, buf.len())?;
         if self.queued {
             let mut request = [Request::new(lba, buf)];
@@ -434,7 +434,8 @@ impl BlockDevice for Disk {
             task::yield_now();
             let mut usb = USB.lock();
             let c = &mut usb.controllers[stick.controller];
-            if stick.block != self.sector_size() || stick.absent {
+            // pulled out or changed between two pieces: the next one belongs elsewhere
+            if stick.epoch() != epoch || stick.block != self.sector_size() || stick.absent {
                 return Err("the medium was changed");
             }
             let block = stick.block;
@@ -464,7 +465,8 @@ impl BlockDevice for Disk {
             task::yield_now();
             let mut usb = USB.lock();
             let c = &mut usb.controllers[stick.controller];
-            if stick.block != self.sector_size() || stick.absent {
+            // pulled out or changed between two pieces: the next one belongs elsewhere
+            if stick.epoch() != epoch || stick.block != self.sector_size() || stick.absent {
                 return Err("the medium was changed");
             }
             let block = stick.block;
@@ -475,13 +477,6 @@ impl BlockDevice for Disk {
         Ok(())
     }
     fn flush(&self) -> Result<()> {
-        if self.gone() {
-            return Err("the USB device was removed");
-        }
-        let mut stick = self.stick.lock();
-        let mut usb = USB.lock();
-        let c = &mut usb.controllers[stick.controller];
-        // SYNCHRONIZE CACHE(10); sticks without a cache may reject it
-        stick.scsi(c, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0, false).map(|_| ())
+        self.synchronize_cache()
     }
 }

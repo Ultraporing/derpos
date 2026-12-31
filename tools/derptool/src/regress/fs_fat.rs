@@ -53,10 +53,23 @@ pub fn g_fs_usb(r: &mut R) {
     extra.extend(sv!["-device", "usb-kbd,bus=x.0"]);
     let mut steps = fat_basic_steps(0);
     steps.extend([Step::M("sendkey shift".into()), Step::W(0.5), Step::C("irq".into())]);
+    // a second stick whose cache cannot be written back (QEMU's blkdebug fails every flush)
+    let failing = r.new_disk("usbflush.img");
+    let broken = format!(
+        "driver=blkdebug,node-name=fl,image.driver=file,image.filename={},inject-error.0.event=none,\
+         inject-error.0.iotype=flush,inject-error.0.errno=5",
+        base(&failing)
+    );
+    extra.extend(sv!["-blockdev", broken, "-device", "usb-storage,bus=x.0,drive=fl"]);
+    steps.extend(steps!["mount d1p1 -w", "write unsynced.txt x"]);
     let o = r.boot(extra, steps);
     fat_basic_checks(r, "usb", &o, &disk);
     r.check("usb: transfer interrupts arrive", named_count(&o[12], "xhci") > 10);
     r.check("usb: a key press raises the input interrupt", named_count(&o[13], "xhci input") > 0);
+    r.check(
+        "usb: a write-back the drive refuses is an error",
+        o[14].contains("(FAT32) read-write") && o[15].contains("I/O error"),
+    );
 }
 
 /// Everything that runs on a stick on the AHCI controller shares one boot, each test with a disk of its own (the

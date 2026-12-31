@@ -66,8 +66,13 @@ DerpOS drives USB through xHCI controllers (`kernel/src/usb/xhci/`): keyboards, 
   failed are tried once more). A device that fails twice in a row, or
   that does not come back that way, is disabled.
 
+- The data is only counted as moved as far as the status block's residue says. Sense data is used only from a full
+  reply. A write-back (SYNCHRONIZE CACHE) that fails is an error, except when the drive does not know the command
+  (ILLEGAL REQUEST: no cache).
+
 ## Tests
 
+- Regress group `fs-usb`: FAT32 on a stick, and a stick whose cache cannot be written back reports an error.
 - Regress group `usb`: a keyboard and a stick behind a hub and a mouse behind a second hub are found, a held key
   repeats, a stick plugged in while running (`device_add`) appears and mounts, pulled out under its mounted volume
   (`device_del`) it is unmounted and listed as removed, another stick in the same port mounts.
