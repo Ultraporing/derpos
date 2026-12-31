@@ -64,3 +64,5 @@ userland/doom/target/
 userland/libc32/target/
 *.wad
 *.WAD
+userland/derpos/libderp/target/
+userland/derpos/template/target/

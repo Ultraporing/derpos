@@ -1,0 +1,15 @@
+[package]
+name = "derpos"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "libderp: the library of native DerpOS programs (DerpOS Native ABI 1)"
+
+[dependencies]
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[workspace]

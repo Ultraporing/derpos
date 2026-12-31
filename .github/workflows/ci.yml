@@ -58,6 +58,11 @@ jobs:
           mkdir "$RUNNER_TEMP/lxsigned"
           for m in e1000 e1000e igb igc r8169; do cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"; done
           "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxsigned" "$GITHUB_WORKSPACE/stage-drivers" 1
+      - name: The native SDK and its template build
+        working-directory: userland/derpos/template
+        run: |
+          rustup target add x86_64-unknown-none
+          cargo build --release
       - name: The test program also runs on Linux
         working-directory: userland/linux/demo
         run: |

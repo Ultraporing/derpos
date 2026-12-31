@@ -67,7 +67,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>, liste
                 task::wait(key(&BG_RESPONSES), 1);
             }
         };
-        let code = match run_with(Some(id), owner, &file, &words, serve, None, listen) {
+        let code = match run_with(Some(id), owner, &file, &words, serve, None, listen, None) {
             Ok(code) => code,
             Err(e) => {
                 console::print_for(
@@ -135,7 +135,7 @@ pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, St
         };
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let outcome = match serve(Request::Load(path.clone())) {
-            Ok(file) => run_with(Some(id), terminal, &file, &words, serve, Some(Target::job(id)), false),
+            Ok(file) => run_with(Some(id), terminal, &file, &words, serve, Some(Target::job(id)), false, None),
             Err(e) => Err(String::from(e)),
         };
         let (code, text) = match outcome {
