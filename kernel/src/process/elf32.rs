@@ -80,9 +80,7 @@ impl Process {
         if let Some(name) = program.interpreter {
             // the dynamic linker relocates the program and loads its libraries
             let name_only = name.rsplit('/').next().unwrap_or(&name);
-            let linker = fetch(&name)
-                .or_else(|| fetch(name_only))
-                .ok_or("the program's interpreter (dynamic linker) was not found")?;
+            let linker = fetch(&name).or_else(|| fetch(name_only)).ok_or(super::loader::NO_INTERPRETER)?;
             if linker.get(..6) != Some(b"\x7fELF\x01\x01")
                 || number(&linker, 16, 2)? != 3
                 || number(&linker, 18, 2)? != 3

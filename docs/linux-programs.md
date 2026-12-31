@@ -71,6 +71,13 @@ login, and `logout` ends the programs in the background.
 - `linux <program> &` runs in the background like `run <file> &`; its files are served at the prompt and while another program runs in the foreground there, `ps` and `kill` of
   DerpOS list and end it.
 
+## /bin/sh
+
+`system()`, `popen()`, `#!/bin/sh` scripts and a debugger that starts programs through `$SHELL` run `/bin/sh`.
+`linux <program>` has the one of the installed system. **For `run <file>` DerpOS brings no shell**: such a program
+finds one only if the volume it runs from has a `/bin/sh`, for example a statically linked BusyBox or dash copied to
+that name (then `system()` and `popen()` work; without it the command ends with status 127).
+
 ## Not yet
 
 - IPv6 on the network, raw sockets other than ping's (`traceroute`), `ip route get`, changing interfaces and routes.

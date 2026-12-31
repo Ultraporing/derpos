@@ -65,8 +65,8 @@ pub use switch::{charge, switch};
 pub use thread::new_stack;
 pub use user::{
     blocked_signals, clear_tid, current_process, current_tid, fs_base, grant_dynamic_state, gs_base, permit_state,
-    permitted_state, reset_vector_state, segments32, set_blocked_signals, set_clear_tid, set_fs_base, set_gs_base,
-    set_root, set_selectors, set_tls, set_views32, vector_state,
+    permitted_state, reset_vector_state, segments32, set_address_space, set_blocked_signals, set_clear_tid,
+    set_fs_base, set_gs_base, set_selectors, set_tls, take_id, vector_state,
 };
 pub use wait::{cancel_wait, prepare_wait, prepare_wait_us, sleep, sleep_us, wait, wait_us, wake};
 

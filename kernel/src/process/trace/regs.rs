@@ -53,24 +53,28 @@ pub(super) fn wide(control: &Control, stop: &Stop, compat: bool) -> Result<[u8; 
     words[20] = cpu::USER_DATA;
     (words[21], words[22]) = if compat { (0, 0) } else { (stop.fs, stop.gs) };
     if compat {
-        (words[23], words[24], words[26]) = (cpu::USER_DATA, cpu::USER_DATA, cpu::TLS_ENTRY as u64 * 8 + 3);
+        (words[23], words[24]) = (cpu::USER_DATA, cpu::USER_DATA);
+        (words[25], words[26]) = (stop.selectors[0].into(), stop.selectors[1].into());
     }
     let mut out = [0u8; WIDE];
     out.as_chunks_mut::<8>().0.iter_mut().zip(words).for_each(|(to, w)| *to = w.to_le_bytes());
     Ok(out)
 }
 
-pub(super) fn narrow(control: &Control, stop: &Stop) -> Result<[u8; NARROW], i64> {
+/// The i386 layout, which a 32 bit tracer also gets of a 64 bit program (`compat` false): the low halves.
+pub(super) fn narrow(control: &Control, stop: &Stop, compat: bool) -> Result<[u8; NARROW], i64> {
     let frame = frame_of(control)?;
     let data = cpu::USER_DATA as u32;
     let mut words = [0u32; 17];
     for (word, at) in words.iter_mut().zip(GENERAL32) {
         *word = frame.saved[at] as u32;
     }
-    words[7..11].copy_from_slice(&[data, data, 0, cpu::TLS_ENTRY as u32 * 8 + 3]);
+    if compat {
+        words[7..11].copy_from_slice(&[data, data, stop.selectors[0].into(), stop.selectors[1].into()]);
+    }
     words[11] = stop.orig_rax as u32;
     words[12] = frame.rip as u32;
-    words[13] = 0x23;
+    words[13] = if compat { 0x23 } else { cpu::USER_CODE as u32 };
     words[14] = frame.rflags as u32 & !(1 << 8);
     words[15] = frame.rsp as u32;
     words[16] = data;
@@ -146,7 +150,7 @@ fn shown() -> u64 {
 /// The bytes of a register set; None if the processor has none.
 pub(super) fn read(control: &Control, stop: &Stop, set: Set, compat: bool) -> Result<Vec<u8>, i64> {
     match set {
-        Set::General if compat => Ok(narrow(control, stop)?.to_vec()),
+        Set::General if compat => Ok(narrow(control, stop, true)?.to_vec()),
         Set::General => Ok(wide(control, stop, false)?.to_vec()),
         Set::Float if compat => Ok(fsave::from_fxsave(&state_of(control)?.legacy())[..108].to_vec()),
         Set::Float | Set::Extended => Ok(state_of(control)?.legacy().to_vec()),

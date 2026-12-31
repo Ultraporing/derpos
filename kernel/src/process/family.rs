@@ -103,16 +103,23 @@ impl Process {
         let Ok(mut new) = Process::new() else { return ENOMEM };
         new.exe = path;
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let Ok(entry) = new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) else { return ENOEXEC };
-        if (new.compat_root != 0) != (self.compat_root != 0) {
-            return ENOEXEC; // from 32 bit to 64 bit or back changes the code segment: not supported
-        }
+        let entry = match new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) {
+            Ok(entry) => entry,
+            Err(e) if e == super::loader::NO_INTERPRETER => return ENOENT,
+            Err(_) => return ENOEXEC,
+        };
         let Ok(stack) = new.build_stack(&refs, &env) else { return ENOMEM };
         let ended = self.end_other_threads();
         if ended != 0 {
             return ended;
         }
         let parent = self.parent_id();
+        // the program goes on in the first thread's id, whichever thread called
+        let former = task::current_tid();
+        if former != self.id && !self.windows {
+            self.own.targets.rename(former, self.id);
+            task::take_id(self.id);
+        }
         task::set_clear_tid(0); // the address was in the old program
         for descriptor in core::mem::take(&mut self.cloexec) {
             self.close(descriptor);
@@ -127,7 +134,6 @@ impl Process {
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
         (self.brk_limit, self.map_limit, self.compat_root) = (new.brk_limit, new.map_limit, new.compat_root);
         (self.windows, self.cmdline, self.gs_base) = (new.windows, new.cmdline, new.gs_base);
-        task::set_gs_base(new.gs_base);
         core::mem::swap(&mut self.win_names, &mut new.win_names);
         core::mem::swap(&mut self.winx, &mut new.winx);
         core::mem::swap(&mut self.exe, &mut new.exe);
@@ -143,21 +149,19 @@ impl Process {
                 *action = SigAction::default(); // caught signals go back to the default
             }
         }
-        if self.compat_root != 0 {
-            task::set_views32(self.root, self.compat_root); // before the old pages are freed
-        } else {
-            task::set_root(self.root); // before the old pages are freed
-            task::set_fs_base(0);
-        }
+        // 32 and 64 bit programs differ in the code segment, the page tables the CPU runs on and the segments
+        task::set_address_space(self.root, self.compat_root); // before the old pages are freed
         task::reset_vector_state();
         task::on_exec();
-        if self.compat_root == 0 {
-            task::set_gs_base(new.gs_base); // after the selectors, a null one clears the base
+        if self.gs_base != 0 {
+            task::set_gs_base(self.gs_base); // after the selectors, a null one clears the base
         }
-        frame.saved = [0; 15];
-        frame.rip = entry;
-        frame.rsp = stack;
-        trace::note_exec(self);
+        // all registers zero, and back by `iretq`, as after Linux's execve
+        *frame = match self.compat_root {
+            0 => Frame::user(entry, stack),
+            _ => Frame::user32(entry, stack),
+        };
+        trace::note_exec(self, former);
         drop(new);
         0
     }

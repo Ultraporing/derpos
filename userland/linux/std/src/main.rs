@@ -5,6 +5,7 @@
 mod distro;
 mod dri;
 mod epoll;
+mod exec;
 mod faults;
 mod hostile;
 mod isa;
@@ -79,6 +80,7 @@ fn main() {
             println!("fork: exec child finished {}, status {}", done == second, status >> 8);
         }
         Some("distro") => distro::run(),
+        Some("exec") => std::process::exit(exec::run(&args[2..])),
         Some("trace") if args.get(2).is_some() => std::process::exit(23),
         Some("trace") => trace::run(),
         Some("sample") => sample::run(args.get(2).is_some()),

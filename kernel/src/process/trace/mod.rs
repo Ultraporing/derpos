@@ -6,6 +6,7 @@
 //! `ptrace_scope` 1: a descendant, a child that asked for it (`PTRACE_TRACEME`), or one that allowed the tracer with
 //! `PR_SET_PTRACER`; never one that made itself undumpable, never a Windows program.
 
+mod exec;
 mod memory;
 mod regs;
 mod request;
@@ -15,7 +16,8 @@ mod wait;
 use super::*;
 use crate::sync::Lock;
 
-pub(super) use stop::{adopt, birth, note_exec, syscall_enter};
+pub(super) use exec::note_exec;
+pub(super) use stop::{adopt, birth, syscall_enter};
 
 /// PTRACE_O_*.
 pub(super) const SYSGOOD: u32 = 1;
@@ -67,6 +69,8 @@ pub(super) struct Stop {
     pub number: u64,
     /// A signal is about to act on the thread.
     pub signal: bool,
+    /// FS and GS of a 32 bit thread.
+    pub selectors: [u16; 2],
 }
 
 pub(super) struct State {
@@ -129,18 +133,33 @@ impl State {
 }
 
 pub(super) struct Tracee {
-    pub tid: u32,
+    /// Its thread id; `execve` of a thread that is not the first one changes it.
+    pub tid: AtomicU32,
     /// The process it belongs to.
     pub pid: u32,
     pub own: Arc<Own>,
-    pub compat: bool,
+    /// Is it a 32 bit program; `execve` may change that.
+    pub compat: AtomicBool,
     pub state: Lock<State>,
 }
 
 impl Tracee {
+    pub fn new(tid: u32, pid: u32, own: Arc<Own>, compat: bool, state: State) -> Tracee {
+        let (tid, compat) = (AtomicU32::new(tid), AtomicBool::new(compat));
+        Tracee { tid, pid, own, compat, state: Lock::new(state) }
+    }
+
+    pub fn tid(&self) -> u32 {
+        self.tid.load(Ordering::Acquire)
+    }
+
+    pub fn compat(&self) -> bool {
+        self.compat.load(Ordering::Acquire)
+    }
+
     /// Does `pid`, as a call names it, mean this thread?
     pub fn is(&self, pid: i64) -> bool {
-        pid == self.tid as i64 || pid == self.pid as i64 && self.own.first.load(Ordering::Acquire) == self.tid
+        pid == self.tid() as i64 || pid == self.pid as i64 && self.own.first.load(Ordering::Acquire) == self.tid()
     }
 }
 
@@ -153,16 +172,16 @@ pub(super) fn mine(p: &Process) -> Option<Arc<Tracee>> {
         return None;
     }
     let tid = task::current_tid();
-    p.shared.trace.lock().iter().find(|t| t.tid == tid && t.state.lock().exited.is_none()).cloned()
+    p.shared.trace.lock().iter().find(|t| t.tid() == tid && t.state.lock().exited.is_none()).cloned()
 }
 
 /// Enters a new record; false if the thread is traced already or the tracer is gone. A new thread's record (with
 /// where it is to start) is entered in that case too, as one that nobody traces.
 pub(super) fn enter(shared: &Shared, record: Tracee) -> bool {
-    let tid = record.tid;
+    let tid = record.tid();
     let record = Arc::new(record);
     let mut list = shared.trace.lock();
-    if list.iter().any(|t| t.tid == tid && t.state.lock().exited.is_none()) {
+    if list.iter().any(|t| t.tid() == tid && t.state.lock().exited.is_none()) {
         return false;
     }
     {
@@ -224,7 +243,7 @@ pub(super) fn thread_gone(p: &Process, last: bool, code: i32) {
     if let Some(record) = mine(p) {
         let tracer = record.state.lock().tracer;
         // the parent's own `wait4` reports the end of a child
-        let child = p.own.first.load(Ordering::Acquire) == record.tid && tracer == p.parent_id();
+        let child = p.own.first.load(Ordering::Acquire) == record.tid() && tracer == p.parent_id();
         if child {
             forget(&p.shared, &record);
         } else {
@@ -243,11 +262,11 @@ pub(super) fn thread_gone(p: &Process, last: bool, code: i32) {
     };
     for record in held {
         if record.state.lock().options & EXIT_KILL != 0 {
-            record.own.targets.send(record.tid, SIGKILL);
+            record.own.targets.send(record.tid(), SIGKILL);
         }
         // one that leaves before its own SIGSTOP has arrived takes it back (Linux would leave the program stopped)
         if core::mem::take(&mut record.state.lock().attaching) {
-            record.own.targets.drop_signal(record.tid, SIGSTOP);
+            record.own.targets.drop_signal(record.tid(), SIGSTOP);
         }
         let signal = left_over(&record);
         release(&p.shared, &record, signal);

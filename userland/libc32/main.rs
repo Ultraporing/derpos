@@ -6,6 +6,7 @@
 #![no_main]
 
 mod events;
+mod exec;
 mod faults;
 mod maps;
 mod signals;
@@ -262,6 +263,8 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
                 maps::run();
             } else if strcmp(mode, c"trace".as_ptr()) == 0 {
                 trace::run();
+            } else if strcmp(mode, c"exec".as_ptr()) == 0 {
+                return exec::run(argc, argv);
             } else if strcmp(mode, c"timers".as_ptr()) == 0 {
                 timers::run();
             }
