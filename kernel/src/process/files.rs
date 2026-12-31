@@ -249,6 +249,9 @@ impl Process {
 
     /// What `path` is, by looking in its directory: (kind, size).
     pub(super) fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
+        if let Some(sysfs::Node::Link(_)) = sysfs::lookup(path, false) {
+            return Ok((b'l', 0));
+        }
         if self.proc_folder(path).is_some() {
             return Ok((b'd', 0));
         }

@@ -24,6 +24,15 @@ impl Process {
         if devfs::is_device(&path) {
             return Ok((0o020666, 0, inode_of(&path)));
         }
+        // stat follows a link of the virtual /sys to what it names
+        if follow && let Some(node) = sysfs::lookup(&path, true) {
+            let (mode, size) = match node {
+                sysfs::Node::Folder(_) => (0o040755, 0),
+                sysfs::Node::File(data) => (0o100444, data.len() as u64),
+                sysfs::Node::Link(_) => return Err(ENOENT),
+            };
+            return Ok((mode, size, inode_of(&path)));
+        }
         let mut found = self.lookup(&path);
         if follow && matches!(found, Ok((b'l', _))) {
             // a folder if it can be listed, else a file of the size it has when read

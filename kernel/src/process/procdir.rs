@@ -46,8 +46,14 @@ impl Process {
         self.run_processes().into_iter().find(|p| p.0 == id)
     }
 
-    /// The entries of /proc or of one process folder; None if `path` is no folder of /proc.
+    /// The entries of /proc, of one process folder or of a virtual folder of /sys; None for everything else.
     pub(super) fn proc_folder(&self, path: &str) -> Option<Vec<(String, u8, u64)>> {
+        if let Some(node) = sysfs::lookup(path, true) {
+            return match node {
+                sysfs::Node::Folder(entries) => Some(entries),
+                _ => None,
+            };
+        }
         let path = path.trim_end_matches('/');
         let file = |name: &str| (String::from(name), b'f', 0);
         if path == "/proc" {
@@ -60,8 +66,14 @@ impl Process {
         Some(FILES.iter().map(|n| file(n)).collect())
     }
 
-    /// The content of a file under /proc.
+    /// The content of a file under /proc or of the virtual part of /sys.
     pub(super) fn proc_file(&self, path: &str) -> Option<Vec<u8>> {
+        if let Some(node) = sysfs::lookup(path, true) {
+            return match node {
+                sysfs::Node::File(data) => Some(data),
+                _ => None,
+            };
+        }
         let rest = path.strip_prefix("/proc/")?;
         let Some((process, name)) = rest.split_once('/') else { return procfs::file(path) };
         let (id, own) = self.process_named(process)?;
