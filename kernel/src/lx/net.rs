@@ -1,8 +1,8 @@
-//! A network card run by a Linux driver. Every call into module code goes through `super::code`.
+//! A network card run by a Linux driver. Every call into module code goes through `Layer::code`.
 
-use super::code;
 use super::exports::{NET_DEVICES, RECEIVED};
 use super::load::{Module, Symbols};
+use super::threads::Layer;
 use crate::sync::Mutex;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -12,6 +12,7 @@ pub struct Card {
     /// The layer's place of the device, and its serial number there: another one once the device is gone.
     device: u32,
     serial: u32,
+    layer: Layer,
     current: extern "sysv64" fn(u32) -> u32,
     run: extern "sysv64" fn(),
     send: extern "sysv64" fn(u32, *const u8, usize) -> i32,
@@ -21,6 +22,7 @@ pub struct Card {
 /// The entry points of the loaded modules.
 #[derive(Clone, Copy)]
 struct Entry {
+    layer: Layer,
     count: extern "sysv64" fn() -> i32,
     serial: extern "sysv64" fn(u32) -> u32,
     open: extern "sysv64" fn(u32, *mut u8) -> i32,
@@ -51,26 +53,28 @@ pub use super::exports::claimed;
 fn entry() -> Result<Entry, &'static str> {
     let mut slot = ENTRY.lock();
     if let Some(loaded) = slot.as_mut() {
-        add_signed(&loaded.symbols, &mut loaded.signed);
+        add_signed(loaded.entry.layer, &loaded.symbols, &mut loaded.signed);
         return Ok(loaded.entry);
     }
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
     // the drivers of the image, then those of the boot volume that the owner's key signed; of both only those for
     // hardware that is here (`disk`)
+    let layer = Layer::of(&symbols)?;
     {
-        let _code = code();
+        let _code = layer.code();
         for (name, file) in super::disk::builtin() {
             add_named(name, file, &symbols);
         }
     }
     let mut signed = Vec::new();
-    add_signed(&symbols, &mut signed);
+    add_signed(layer, &symbols, &mut signed);
     core::mem::forget(emulation);
     let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the emulation layer is incomplete");
     // SAFETY: lx/derp.h declares these functions with these signatures
     let entry = unsafe {
         Entry {
+            layer,
             count: core::mem::transmute::<usize, extern "sysv64" fn() -> i32>(address("lx_net_count")?),
             serial: core::mem::transmute::<usize, extern "sysv64" fn(u32) -> u32>(address("lx_net_serial")?),
             open: core::mem::transmute::<usize, extern "sysv64" fn(u32, *mut u8) -> i32>(address("lx_net_open")?),
@@ -87,9 +91,9 @@ fn entry() -> Result<Entry, &'static str> {
 }
 
 /// The drivers of the boot volume that serve a device here and are not in `loaded` yet.
-fn add_signed(symbols: &Symbols, loaded: &mut Vec<alloc::string::String>) {
+fn add_signed(layer: Layer, symbols: &Symbols, loaded: &mut Vec<alloc::string::String>) {
     let found = super::disk::verified(loaded);
-    let _code = code();
+    let _code = layer.code();
     for (name, file) in found {
         crate::println!("drivers: {name} from the boot volume");
         add_named(&name, &file, symbols);
@@ -125,7 +129,7 @@ fn load() -> Result<Vec<Card>, &'static str> {
     let entry = entry()?;
     let mut cards = Vec::new();
     {
-        let _code = code();
+        let _code = entry.layer.code();
         // devices that appeared since the modules were loaded (USB adapters)
         (entry.scan)();
         let count = ((entry.count)().max(0) as usize).min(NET_DEVICES);
@@ -138,8 +142,16 @@ fn load() -> Result<Vec<Card>, &'static str> {
             // nothing of the device that had the place before
             RECEIVED.lock()[place].clear();
             let current = entry.serial;
-            let mut card =
-                Card { mac: [0; 6], device, serial, current, run: entry.run, send: entry.send, link: entry.link };
+            let mut card = Card {
+                mac: [0; 6],
+                device,
+                serial,
+                layer: entry.layer,
+                current,
+                run: entry.run,
+                send: entry.send,
+                link: entry.link,
+            };
             match (entry.open)(device, card.mac.as_mut_ptr()) {
                 0 => cards.push(card),
                 e => crate::println!("Linux network driver: device {device} did not open ({e})"),
@@ -150,7 +162,7 @@ fn load() -> Result<Vec<Card>, &'static str> {
     if !cards.is_empty() {
         let end = crate::cpu::Deadline::after_ms(3000);
         while !cards.iter().any(Card::link_up) && !end.expired() {
-            core::hint::spin_loop();
+            crate::task::sleep(1); // the drivers' threads work meanwhile
         }
     }
     Ok(cards)
@@ -172,24 +184,24 @@ impl Card {
 
     /// The device was unplugged; this card stays dead.
     pub fn gone(&self) -> bool {
-        let _code = code();
+        let _code = self.layer.code();
         !self.here()
     }
 
     pub fn link_up(&self) -> bool {
-        let _code = code();
+        let _code = self.layer.code();
         (self.run)();
         self.here() && (self.link)(self.device) != 0
     }
 
     pub fn send(&mut self, frame: &[u8]) -> bool {
-        let _code = code();
+        let _code = self.layer.code();
         (self.run)();
         self.here() && (self.send)(self.device, frame.as_ptr(), frame.len()) != 0
     }
 
     pub fn receive(&mut self) -> Option<Vec<u8>> {
-        let _code = code();
+        let _code = self.layer.code();
         (self.run)();
         if !self.here() {
             return None;

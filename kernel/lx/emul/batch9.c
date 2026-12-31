@@ -8,13 +8,6 @@
 
 #include "lib/rhashtable.c"
 
-// no reader can be inside an RCU section when the one thread runs this: the callback may run at once
-void derp_call_rcu(struct rcu_head *head, rcu_callback_t func) __asm__("call_rcu");
-void derp_call_rcu(struct rcu_head *head, rcu_callback_t func)
-{
-	func(head);
-}
-
 u32 derp_get_random_u32(void) __asm__("get_random_u32");
 u32 derp_get_random_u32(void)
 {

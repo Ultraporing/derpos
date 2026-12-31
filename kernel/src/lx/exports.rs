@@ -132,10 +132,21 @@ extern "sysv64" fn dk_pci_bar(index: u32, bar: u32, start: *mut u64, io: *mut i3
 }
 
 /// A Linux driver's device sends one MSI message. It may come at any time, so the DerpOS handler only wakes the
-/// network's waiter (which then runs the driver's handler under `lx::code`); it cannot ask the device whether the
+/// layer's interrupt thread and the network's waiter (which run the driver's handler on the modules' processor); it cannot ask the device whether the
 /// message is its own, so it always claims it.
-fn lx_message(_: u64) -> crate::irq::Claim {
+fn lx_message(index: u64) -> crate::irq::Claim {
+    if let Some(count) = MSIS.get(index as usize) {
+        count.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    }
+    super::threads::interrupt(); // the layer's interrupt thread
     crate::net::arrived()
+}
+
+/// MSIs so far, per device index: the layer asks a driver's one-shot interrupt again only if one came meanwhile.
+static MSIS: [core::sync::atomic::AtomicU64; 64] = [const { core::sync::atomic::AtomicU64::new(0) }; 64];
+
+extern "sysv64" fn dk_msi_count(index: u32) -> u64 {
+    MSIS.get(index as usize).map_or(0, |count| count.load(core::sync::atomic::Ordering::SeqCst))
 }
 
 /// Devices whose MSI is routed already (bit per index): drivers enable it again after a self-test, which must not
@@ -149,7 +160,7 @@ extern "sysv64" fn dk_pci_msi(index: u32) -> i32 {
     if bit != 0 && MSI_ROUTED.load(Ordering::Acquire) & bit != 0 {
         return 0;
     }
-    if bit == 0 || f.capability(0x05).is_none() || f.msi_interrupt("linux driver", lx_message, 0).is_none() {
+    if bit == 0 || f.capability(0x05).is_none() || f.msi_interrupt("linux driver", lx_message, index.into()).is_none() {
         return -1;
     }
     MSI_ROUTED.fetch_or(bit, Ordering::AcqRel);
@@ -203,6 +214,9 @@ extern "sysv64" fn dk_net_frame(device: u32, frame: *const u8, length: usize) {
     if length <= 1514 && queue.len() < 256 {
         // SAFETY: the driver's packet
         queue.push_back(unsafe { core::slice::from_raw_parts(frame, length) }.to_vec());
+        drop(queues);
+        // the interrupt thread may have received it while the network sleeps
+        crate::net::arrived();
     }
 }
 
@@ -224,6 +238,7 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_pci_get" => dk_pci_get as *const () as u64,
         "dk_pci_bar" => dk_pci_bar as *const () as u64,
         "dk_pci_msi" => dk_pci_msi as *const () as u64,
-        _ => return super::usbdk::address(name),
+        "dk_msi_count" => dk_msi_count as *const () as u64,
+        _ => return super::threads::address(name).or_else(|| super::usbdk::address(name)),
     })
 }

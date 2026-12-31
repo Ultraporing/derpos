@@ -22,18 +22,14 @@ DEFINE_STATIC_KEY_FALSE(bpf_master_redirect_enabled_key);
 DEFINE_STATIC_KEY_FALSE(bpf_stats_enabled_key);
 bool static_key_initialized = true;
 
-void __mutex_init(struct mutex *lock, const char *name, struct lock_class_key *key)
-{
-}
-
 unsigned long long sched_clock(void)
 {
-	return dk_time_ms() * NSEC_PER_MSEC;
+	return dk_time_us() * NSEC_PER_USEC;
 }
 
 ktime_t ktime_get(void)
 {
-	return ms_to_ktime(dk_time_ms());
+	return ns_to_ktime(dk_time_us() * NSEC_PER_USEC);
 }
 
 void set_normalized_timespec64(struct timespec64 *time, time64_t seconds, s64 nanoseconds)
@@ -48,21 +44,6 @@ void set_normalized_timespec64(struct timespec64 *time, time64_t seconds, s64 na
 	}
 	time->tv_sec = seconds;
 	time->tv_nsec = nanoseconds;
-}
-
-// precise transmit times are not offered
-void hrtimer_setup(struct hrtimer *timer, enum hrtimer_restart (*function)(struct hrtimer *), clockid_t clock,
-		   enum hrtimer_mode mode)
-{
-}
-
-int hrtimer_cancel(struct hrtimer *timer)
-{
-	return 0;
-}
-
-void hrtimer_start_range_ns(struct hrtimer *timer, ktime_t time, u64 range, const enum hrtimer_mode mode)
-{
 }
 
 void __iomem *pci_iomap(struct pci_dev *dev, int bar, unsigned long max)
@@ -159,11 +140,6 @@ u32 eth_get_headlen(const struct net_device *dev, const void *data, u32 length)
 
 void ethtool_puts(u8 **data, const char *text)
 {
-}
-
-void kvfree_call_rcu(struct rcu_head *head, void *memory)
-{
-	dk_free(memory);
 }
 
 size_t kmalloc_size_roundup(size_t size)

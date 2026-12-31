@@ -100,11 +100,6 @@ void ida_free(struct ida *ida, unsigned int id)
 }
 
 // ---- single thread: nothing to lock, nothing to wait for
-bool rtnl_is_locked(void)
-{
-	return true;
-}
-
 void derp_netif_tx_lock(struct net_device *dev) __asm__("netif_tx_lock");
 void derp_netif_tx_lock(struct net_device *dev)
 {
@@ -112,30 +107,6 @@ void derp_netif_tx_lock(struct net_device *dev)
 
 void derp_netif_tx_unlock(struct net_device *dev) __asm__("netif_tx_unlock");
 void derp_netif_tx_unlock(struct net_device *dev)
-{
-}
-
-void synchronize_rcu(void)
-{
-}
-
-void derp_synchronize_rcu(void) __asm__("synchronize_rcu_expedited");
-void derp_synchronize_rcu(void)
-{
-}
-
-int timer_shutdown_sync(struct timer_list *timer)
-{
-	return timer_delete_sync(timer);
-}
-
-signed long schedule_timeout_uninterruptible(signed long timeout)
-{
-	msleep(jiffies_to_msecs(timeout));
-	return 0;
-}
-
-void __flush_workqueue(struct workqueue_struct *queue)
 {
 }
 

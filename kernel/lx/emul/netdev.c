@@ -1,10 +1,12 @@
 // Network devices and NAPI. DerpOS has its own network stack: it gets whole Ethernet frames and sends whole frames.
 #include <linux/netdevice.h>
+#include <linux/rtnetlink.h>
 #include <linux/etherdevice.h>
 #include <linux/ethtool.h>
 #include <linux/skbuff.h>
 #include <net/gro.h>
 #include "derp.h"
+#include "lx_sched.h"
 
 DEFINE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
 
@@ -13,7 +15,7 @@ DEFINE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
 static struct net_device *devices[DK_NET_DEVICES];
 static unsigned int serials[DK_NET_DEVICES], registered;
 static int places; // places ever used
-static struct napi_struct *scheduled[32]; // of all devices
+static LIST_HEAD(scheduled);              // NAPI instances of all devices that want a poll
 
 struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx)
 {
@@ -40,6 +42,7 @@ struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx
 	dev->flags = IFF_BROADCAST | IFF_MULTICAST;
 	dev->tx_queue_len = 1000;
 	INIT_LIST_HEAD(&dev->napi_list);
+	mutex_init(&dev->lock);
 	// no extra addresses: the driver walks these lists
 	INIT_LIST_HEAD(&dev->uc.list);
 	INIT_LIST_HEAD(&dev->mc.list);
@@ -92,7 +95,8 @@ int register_netdev(struct net_device *dev)
 	return 0;
 }
 
-void unregister_netdev(struct net_device *dev)
+// with the rtnl lock held, as cfg80211, VLAN and the drivers' own error paths call it
+void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
 {
 	// as Linux does: a device that is up is stopped first, so that its URBs, timers and work end
 	if (dev->flags & IFF_UP) {
@@ -102,6 +106,14 @@ void unregister_netdev(struct net_device *dev)
 		dev->flags &= ~IFF_UP;
 	}
 	free_netdev(dev);
+}
+
+void unregister_netdev(struct net_device *dev)
+{
+	// the lock first: an open that is under way (and sleeps) finishes, then the device is up and gets stopped
+	rtnl_lock();
+	unregister_netdevice_queue(dev, NULL);
+	rtnl_unlock();
 }
 
 void dev_addr_mod(struct net_device *dev, unsigned int offset, const void *address, size_t length)
@@ -146,6 +158,7 @@ void netif_napi_add_weight_locked(struct net_device *dev, struct napi_struct *na
 	napi->dev = dev;
 	napi->poll = poll;
 	napi->weight = weight;
+	INIT_LIST_HEAD(&napi->poll_list);
 	// disabled until napi_enable
 	set_bit(NAPI_STATE_SCHED, &napi->state);
 }
@@ -166,12 +179,8 @@ void napi_enable(struct napi_struct *napi)
 
 void napi_disable(struct napi_struct *napi)
 {
-	int i;
-
 	set_bit(NAPI_STATE_SCHED, &napi->state);
-	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
-		if (scheduled[i] == napi)
-			scheduled[i] = NULL;
+	list_del_init(&napi->poll_list);
 }
 
 bool napi_schedule_prep(struct napi_struct *napi)
@@ -181,34 +190,31 @@ bool napi_schedule_prep(struct napi_struct *napi)
 
 void __napi_schedule(struct napi_struct *napi)
 {
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
-		if (!scheduled[i]) {
-			scheduled[i] = napi;
-			return;
-		}
-	clear_bit(NAPI_STATE_SCHED, &napi->state);
+	list_move_tail(&napi->poll_list, &scheduled);
+	lx_softirq_raise();
 }
 
 bool napi_complete_done(struct napi_struct *napi, int done)
 {
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
-		if (scheduled[i] == napi)
-			scheduled[i] = NULL;
+	list_del_init(&napi->poll_list);
 	clear_bit(NAPI_STATE_SCHED, &napi->state);
 	return true;
 }
 
+// one poll of each; those that are not done stay for the next round
 void lx_netdev_poll(void)
 {
-	int i;
+	LIST_HEAD(now);
 
-	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
-		if (scheduled[i])
-			scheduled[i]->poll(scheduled[i], scheduled[i]->weight);
+	list_splice_init(&scheduled, &now);
+	while (!list_empty(&now)) {
+		struct napi_struct *napi = list_first_entry(&now, struct napi_struct, poll_list);
+
+		list_move_tail(&napi->poll_list, &scheduled);
+		napi->poll(napi, napi->weight);
+	}
+	if (!list_empty(&scheduled))
+		lx_softirq_raise();
 }
 
 // A received frame goes to DerpOS under the number of the device it came in on; one of no device DerpOS knows is
@@ -255,18 +261,28 @@ unsigned int lx_net_serial(int place)
 int lx_net_open(int place, unsigned char *mac)
 {
 	struct net_device *device = at(place);
+	unsigned int serial = lx_net_serial(place);
 	int error;
 
 	if (!device)
 		return -ENODEV;
+	rtnl_lock();
+	// gone while this waited for the lock (a USB adapter pulled out)
+	if (at(place) != device || lx_net_serial(place) != serial) {
+		rtnl_unlock();
+		return -ENODEV;
+	}
 	set_bit(__LINK_STATE_PRESENT, &device->state);
 	set_bit(__LINK_STATE_START, &device->state);
 	error = device->netdev_ops->ndo_open(device);
+	if (!error) {
+		device->flags |= IFF_UP;
+		if (device->netdev_ops->ndo_set_rx_mode)
+			device->netdev_ops->ndo_set_rx_mode(device);
+	}
+	rtnl_unlock();
 	if (error)
 		return error;
-	device->flags |= IFF_UP;
-	if (device->netdev_ops->ndo_set_rx_mode)
-		device->netdev_ops->ndo_set_rx_mode(device);
 	memcpy(mac, device->dev_addr, ETH_ALEN);
 	return 0;
 }

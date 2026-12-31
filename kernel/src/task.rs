@@ -138,6 +138,13 @@ pub fn yield_now() {
     }
 }
 
+/// The switch of `yield_now` for a caller that keeps interrupts off (it parked itself and released what its waker
+/// needs, with nothing in between); they are off again when it returns.
+pub fn switch_parked() {
+    // SAFETY: the yield vector, which does not depend on the interrupt flag
+    unsafe { core::arch::asm!("int 0x81") }
+}
+
 /// Does the scheduler run? Before that, nothing can sleep.
 pub fn running() -> bool {
     RUNNING.load(Ordering::Acquire)
