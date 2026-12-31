@@ -72,15 +72,15 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "volume" => first.is_empty(),
         "settings" => matches!(first, "" | "get" | "list" | "path"),
         "display" => matches!(first, "" | "modes"),
-        "alias" | "limits" => first.is_empty(),
+        "alias" | "limits" | "power" => first.is_empty(),
         _ => false,
     };
     if read_only {
         return None;
     }
     Some(match command {
-        "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "display" | "alias" | "limits" | "int3"
-        | "crash" => Right::Config,
+        "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "display" | "alias" | "limits" | "power"
+        | "int3" | "crash" => Right::Config,
         "mount" | "mkfs" | "fsck" | "scrub" | "unlock" | "lock" | "eject" => Right::Mount,
         "install" => Right::Account,
         "run" | "ps" | "jobs" | "kill" => Right::Run,

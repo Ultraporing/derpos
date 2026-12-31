@@ -44,7 +44,9 @@ pub(super) fn selftest() {
     results.push(("xfs: an unfinished log is noticed", crate::xfs::log::selftest()));
     results.push(("xfs: checksums, shared blocks and folder formats", crate::xfs::write_selftest()));
     results.push(("debug: a breakpoint in kernel code is passed", crate::task::debug_selftest()));
-    results.push(("pmu: a refused register write comes back", crate::cpu::pmu::selftest()));
+    results.push(("msr: a refused register read or write comes back", crate::cpu::msr::selftest()));
+    results.push(("pmu: raw events hold no reserved bit", crate::cpu::pmu::selftest()));
+    results.extend(crate::power::selftest());
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
     results
         .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));

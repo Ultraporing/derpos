@@ -118,6 +118,8 @@ pub const KEYS: &[Key] = &[
         "perf_event_paranoid",
         "-1 to 3, as Linux: 2 (default) programs count only themselves, 0 also whole CPUs",
     ),
+    k("Power", "Profile", "power.profile", "power_profile", "performance, balanced or powersave: speed against power"),
+    k("Power", "Boost", "power.boost", "boost", "yes or no: the processor may use turbo/boost frequencies"),
 ];
 
 /// The category with this name (any case).
@@ -190,6 +192,8 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "autostart.enabled" => yes_no(s.autostart),
         "autostart.limit" => format!("{}", s.autostart_limit),
         "security.perf_event_paranoid" => format!("{}", s.perf_paranoid),
+        "power.profile" => String::from(s.power_profile.name()),
+        "power.boost" => yes_no(s.power_boost),
         "storage.mount" => String::from(if s.mount.is_empty() { "none" } else { &s.mount }),
         "storage.secure_delete" => {
             if s.secure_delete.is_empty() {

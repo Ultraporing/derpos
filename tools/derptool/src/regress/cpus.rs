@@ -12,7 +12,7 @@ pub fn g_cpu_models(r: &mut R) {
             sub,
             None,
             &["--cpu", model],
-            &["cmd:cpuinfo", "cmd:selftest", "expect:selftest:", "cmd:echo done"],
+            &["cmd:cpuinfo", "cmd:power", "cmd:selftest", "expect:selftest:", "cmd:echo done"],
         );
         r.check(
             &format!("cpu {model}: cpuinfo names what is saved and used"),
@@ -24,6 +24,13 @@ pub fn g_cpu_models(r: &mut R) {
             done.is_some() && done == all
         });
         r.check(&format!("cpu {model}: the self tests pass"), ok && passed);
+        // QEMU is a hypervisor: the profile is kept, and no register is touched
+        let told = ["profile: balanced, turbo/boost: on", "frequency control: none (running under a hypervisor"];
+        let told = told.iter().chain(&["temperature: not reported here", "power draw: not reported here"]);
+        r.check(
+            &format!("cpu {model}: power says what a virtual machine offers"),
+            ok && told.clone().all(|t| out.contains(t)),
+        );
     }
 }
 
@@ -82,7 +89,38 @@ pub fn g_cpu_isa(r: &mut R) {
         }
     }
     bochs_isa(r);
+    power_files(r);
 }
+
+/// A Linux program reads the power files of `/sys` and sets the profile there; `power` and `settings` show it.
+fn power_files(r: &mut R) {
+    let mut extra = r.u();
+    extra.extend(sv!["-smp", "2"]);
+    let o = r.boot(
+        extra,
+        steps![
+            "mount d0p1",
+            "run musl.elf power",
+            "power",
+            "power performance",
+            "settings get power.profile",
+            "power boost sideways",
+        ],
+    );
+    let program = ["cpus online 0-1", "idle state C1", "idled true", "no cpufreq true", "profile written true"];
+    let ok = program
+        .iter()
+        .chain(&["bad value refused true", "cpu MHz true"])
+        .all(|line| o[1].contains(&format!("power: {line}")));
+    r.check("power: a Linux program reads /sys and sets the profile there", ok);
+    let shell = o[2].contains("profile: powersave") && o[4].contains("performance") && o[5].contains("usage: power");
+    r.check("power: the command and the settings follow and set the profile", shell);
+    if !(ok && shell) {
+        r.say(format!("power: {:?} {:?} {:?} {:?}", &o[1], &o[2], &o[4], &o[5]));
+    }
+}
+
+const POWER_BOCHS: &str = "power sapphire_rapids (Bochs): probing a processor without a hypervisor does no harm";
 
 /// Without a Bochs the check passes and says that it did not run.
 fn bochs_isa(r: &mut R) {
@@ -90,6 +128,7 @@ fn bochs_isa(r: &mut R) {
     let Some(dir) = crate::bochs::dir() else {
         r.say("cpu-isa: no BOCHS_DIR, the Sapphire Rapids run is left out".into());
         r.check(name, true);
+        r.check(POWER_BOCHS, true);
         return;
     };
     let efi = r.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
@@ -97,7 +136,7 @@ fn bochs_isa(r: &mut R) {
     let work = r.work.join("bochs");
     let _ = std::fs::create_dir_all(&work);
     let out = match crate::bochs::Bochs::start(&dir, &work, &efi, Some(&disk), "sapphire_rapids", 1) {
-        Ok(mut bochs) => bochs.cmd("mount d0p1") + &bochs.cmd("run musl.elf isa"),
+        Ok(mut bochs) => bochs.cmd("mount d0p1") + &bochs.cmd("run musl.elf isa") + &bochs.cmd("power"),
         Err(e) => e,
     };
     // QEMU's emulator does not check alignment, Bochs does
@@ -107,6 +146,8 @@ fn bochs_isa(r: &mut R) {
         aligned && out.contains(" avx512f ") && out.contains(" waitpkg ") && out.contains("gs base per thread true");
     let rest = out.lines().filter(|l| l.contains(" FAIL ")).all(|l| l.contains("movdiri"));
     r.check(name, ok && rest);
+    // no hypervisor here: the registers are probed for real, and missing or zero ones are left alone
+    r.check(POWER_BOCHS, out.contains("profile: balanced") && out.contains("temperature:") && out.contains("CPU 0:"));
     if !(ok && rest) {
         r.say(format!("isa bochs: {out:?}"));
     }

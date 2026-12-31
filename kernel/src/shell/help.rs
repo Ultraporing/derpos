@@ -5,6 +5,7 @@ gui       graphical desktop (Ctrl+Alt+Q returns)
 clear     clear the screen
 echo ..   print text
 mem       memory usage
+power     frequency, idle states, temperature, power draw; power performance|balanced|powersave, power boost on|off
 cpuinfo   the processor, its instruction set extensions and what is saved and used
 memtest   test the kernel heap
 cpus      running CPU cores

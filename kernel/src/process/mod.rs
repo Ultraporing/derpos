@@ -69,6 +69,7 @@ mod statinfo;
 mod stats;
 mod syscalls;
 mod sysfs;
+mod syspower;
 mod thread_signals;
 mod threads;
 mod trace;

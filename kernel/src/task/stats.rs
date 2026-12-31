@@ -16,6 +16,11 @@ pub(super) fn tick(cpu: usize, idle: bool) {
     counter.store(counter.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
 }
 
+/// The same of one CPU, without allocating (for the timer interrupt).
+pub fn ticks_of(cpu: usize) -> (u64, u64) {
+    (BUSY[cpu].load(Ordering::Relaxed), IDLE[cpu].load(Ordering::Relaxed))
+}
+
 /// (busy ticks, idle ticks) since boot of every running CPU; a tick is 10 ms.
 pub fn cpu_ticks() -> Vec<(u64, u64)> {
     (0..count()).map(|i| (BUSY[i].load(Ordering::Relaxed), IDLE[i].load(Ordering::Relaxed))).collect()

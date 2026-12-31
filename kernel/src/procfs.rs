@@ -2,7 +2,7 @@
 //! `uname -a` details, `cat /proc/cpuinfo`). They are made when a program opens them. The process folders are made by
 //! process/procdir.rs.
 
-use crate::{cpu, mem, task};
+use crate::{cpu, mem, power, task};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -38,7 +38,10 @@ pub fn file(path: &str) -> Option<Vec<u8>> {
             let mut out = String::new();
             for n in 0..task::cpus().len() {
                 let flags = cpu::flags::linux_flags();
+                let khz = power::processor(n).map_or(0, |p| p.khz);
+                let khz = if khz == 0 { cpu::tsc_per_second() / 1000 } else { u64::from(khz) };
                 out += &format!("processor\t: {n}\nvendor_id\t: DerpOS\nmodel name\t: x86-64 processor\n");
+                out += &format!("cpu MHz\t\t: {}.{:03}\n", khz / 1000, khz % 1000);
                 out += &format!("flags\t\t: {flags}\n\n");
             }
             out

@@ -346,6 +346,8 @@ pub const CPU_MODELS: Group = Group {
         "cpu core2duo: the self tests pass",
         "cpu max: cpuinfo names what is saved and used",
         "cpu max: the self tests pass",
+        "cpu core2duo: power says what a virtual machine offers",
+        "cpu max: power says what a virtual machine offers",
     ],
     run: g_cpu_models,
 };
@@ -363,6 +365,9 @@ pub const CPU_ISA: Group = Group {
         "isa core2duo: a Windows program is told the truth",
         "isa core2duo: segment bases and protection keys behave",
         "isa sapphire_rapids (Bochs): AVX-512 and WAITPKG run, state survives",
+        "power: a Linux program reads /sys and sets the profile there",
+        "power: the command and the settings follow and set the profile",
+        "power sapphire_rapids (Bochs): probing a processor without a hypervisor does no harm",
     ],
     run: g_cpu_isa,
 };

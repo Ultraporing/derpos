@@ -150,6 +150,9 @@ impl Process {
         if let Some(result) = self.open_dri(&path, flags, free) {
             return result;
         }
+        if flags & 3 != 0 && syspower::writable(&path) {
+            return self.open_setting(path, free);
+        }
         // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
         let writing = match flags & 3 {
             0 => false,

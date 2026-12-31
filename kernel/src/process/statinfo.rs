@@ -28,7 +28,9 @@ impl Process {
         if follow && let Some(node) = sysfs::lookup(&path, true) {
             let (mode, size) = match node {
                 sysfs::Node::Folder(_) => (0o040755, 0),
-                sysfs::Node::File(data) => (0o100444, data.len() as u64),
+                sysfs::Node::File(data) => {
+                    (if syspower::writable(&path) { 0o100644 } else { 0o100444 }, data.len() as u64)
+                }
                 sysfs::Node::Link(_) => return Err(ENOENT),
             };
             return Ok((mode, size, inode_of(&path)));

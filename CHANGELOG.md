@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Power (#94): processor idle states (MWAIT, the firmware's `_CST`, HLT), frequency control (Intel HWP and SpeedStep, AMD CPPC and P-states, turbo/boost) with the `power` command and the settings `Power.Profile` and `Power.Boost`, temperature, throttling and RAPL power readings, and Linux's `/sys` files for them ([docs/power.md](docs/power.md)). Untried on real hardware (#333).
 - Linux programs run with `run` have a `/bin/sh` (#94): the kernel holds dash, so `system()`, `popen()`,
   `#!/bin/sh` scripts and gdb's start through the shell work on every volume (building it: `derptool dash`). A 32 bit
   `posix_spawn` works. Fixed: `/proc/<pid>/cmdline` of 32 bit programs, `execve` with unreadable argument arrays

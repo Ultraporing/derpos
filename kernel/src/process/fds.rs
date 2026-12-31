@@ -73,6 +73,8 @@ pub(super) enum Special {
     Memory(Arc<memfd::MemFd>),
     /// `/proc/<pid>/mem`.
     Mem(Arc<procmem::ProcMem>),
+    /// A file of `/sys` that sets something (syspower.rs), with its path.
+    Power(Arc<str>),
 }
 
 impl Special {
@@ -83,7 +85,7 @@ impl Special {
             Special::Signal(s) => Some(&s.nonblock),
             Special::Socket(s) => Some(s.nonblock()),
             Special::Dri(d) => Some(&d.nonblock),
-            Special::Epoll(_) | Special::Perf(_) | Special::Memory(_) | Special::Mem(_) => None,
+            Special::Epoll(_) | Special::Perf(_) | Special::Memory(_) | Special::Mem(_) | Special::Power(_) => None,
         }
     }
 
@@ -114,7 +116,7 @@ impl Special {
             }
             Special::Socket(s) => s.ready(events),
             Special::Dri(d) => d.ready(events),
-            Special::Memory(_) => events & 5, // a regular file never blocks
+            Special::Memory(_) | Special::Power(_) => events & 5, // a regular file never blocks
             // signalfd needs the process: poll.rs
             Special::Perf(p) => i16::from(p.readable()) & events,
             Special::Epoll(_) | Special::Signal(_) => 0,
@@ -322,9 +324,42 @@ impl Process {
     }
 
     /// write on an eventfd: adds an 8 byte number to the counter.
+    /// A file of `/sys` that sets something, opened for writing: as Linux only for who may configure the system.
+    pub(super) fn open_setting(&mut self, path: String, free: usize) -> i64 {
+        if self.confined() || crate::session::require(crate::session::Right::Config).is_err() {
+            return -13; // EACCES
+        }
+        let file = OpenFile {
+            pipe: None,
+            device: None,
+            special: Some(Special::Power(path.as_str().into())),
+            path,
+            data: Arc::default(),
+            at: Arc::default(),
+            writing: false,
+            dir: false,
+            ranged: None,
+        };
+        self.add_file(Some(file), free)
+    }
+
+    fn write_power(&mut self, path: &str, address: u64, length: u64) -> i64 {
+        if length == 0 || length > 64 {
+            return EINVAL;
+        }
+        if !self.accessible(address, length, false) {
+            return EFAULT;
+        }
+        let data = crate::usercopy::vec::<u8>(address, length as usize);
+        if syspower::set(path, &data) { length as i64 } else { EINVAL }
+    }
+
     pub(super) fn write_special(&mut self, special: &Special, address: u64, length: u64) -> i64 {
         if let Special::Mem(mem) = special {
             return self.mem_io(mem, address, length, None, true);
+        }
+        if let Special::Power(path) = special {
+            return self.write_power(path, address, length);
         }
         let Special::Event(e) = special else { return EINVAL };
         if length < 8 {
