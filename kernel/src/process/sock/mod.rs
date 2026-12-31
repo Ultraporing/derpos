@@ -22,7 +22,7 @@ pub(super) use addr::{AF_INET6, Names};
 pub(super) use facade::Stage;
 pub(super) use inet::Count;
 pub(super) use loopback::Table;
-pub(super) use rights::Passed;
+pub(super) use rights::{Passed, flying_bytes};
 pub(super) use unix::Registry;
 
 pub(super) const AF_UNIX: u64 = 1;

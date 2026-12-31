@@ -35,7 +35,9 @@ fn files() {
             Err(error) => break error.raw_os_error(),
         }
     };
-    let refused = error == Some(12) && held.len() < 64;
+    // a copy shares the contents: it takes nothing more
+    let copied = held.first().is_some_and(|file| file.try_clone().is_ok());
+    let refused = error == Some(12) && held.len() < 64 && copied;
     println!("hostile: open files {}", if refused { "are refused" } else { "FAILED" });
 }
 

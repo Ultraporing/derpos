@@ -16,7 +16,8 @@ impl Process {
                 Some(fds::Special::Epoll(epoll)) => epoll.bytes() / Arc::strong_count(epoll),
                 _ => file.data.len() / Arc::strong_count(&file.data),
             })
-            .sum()
+            .sum::<usize>()
+            + sock::flying_bytes()
     }
 
     /// Whether the kernel may hold `more` bytes for this program.
@@ -50,7 +51,8 @@ impl Process {
 
     /// Puts `file` into the free slot `free` of the descriptors; returns its number.
     pub(super) fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
-        let contents = file.as_ref().map_or(0, |f| f.data.len());
+        // what a copy shares with another descriptor (dup) is charged already
+        let contents = file.as_ref().filter(|f| Arc::strong_count(&f.data) == 1).map_or(0, |f| f.data.len());
         if contents > 0 && !self.may_hold(contents) {
             return ENOMEM;
         }

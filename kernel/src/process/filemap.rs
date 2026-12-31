@@ -35,8 +35,13 @@ impl Process {
                     let piece = (length - done).min(MAP_PIECE) as usize;
                     let bytes = self.ask(Request::ReadAt(path.clone(), offset + done, piece)).map_err(|_| EIO)?;
                     self.poke(start + done, &bytes);
-                    if bytes.len() < piece || self.interrupted() {
-                        break;
+                    if bytes.len() < piece {
+                        break; // the file got shorter: zeros from there on
+                    }
+                    // only a program that ends gives up: what is not copied must not pass for zeros of the file, and
+                    // `mmap` is not a call that a signal handler interrupts
+                    if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+                        return Err(EINTR);
                     }
                     done += piece as u64;
                 }
