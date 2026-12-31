@@ -96,8 +96,9 @@ tried meanwhile.
 Limits so far:
 - Interrupts: a driver that enables MSI (`pci_enable_msi`, e1000e and igb do) gets one message routed by DerpOS
   (`dk_pci_msi`, once per device). Its DerpOS handler only wakes the layer's interrupt thread and the network's
-  waiter, so the network sleeps until a frame arrives instead of looking every tick. MSI-X is not offered (one vector
-  per queue); without MSI (e1000) the handler is asked every 10 ms and whenever the network looks for packets.
+  waiter, so the network sleeps until a frame arrives instead of looking every tick. MSI-X is given only to a driver
+  that asks for nothing else (virtio-pci); without MSI (e1000) the handler is asked every 10 ms and whenever the
+  network looks for packets.
   The pin interrupt would need ACPI routing.
 - XDP, traffic shaping, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
   module parameters and power management do nothing.
@@ -259,36 +260,33 @@ Left out: `r8152` and with it `r8153_ecm` (RTL815x adapters have a CDC ECM confi
 takes, so Linux's driver would get none of them); the old 10/100 chips `pegasus`, `rtl8150`, `ch9200` and the
 host-to-host cables (they build, but every driver in the image is code with all rights of the kernel).
 
-## GPU drivers (DRM, #321): stage 0, measured
+## GPU drivers (DRM, #321): stage 1, virtio-gpu as display
 
-`derptool lxbuild gpu` builds Linux 6.18.67's DRM core, its helpers, `virtio-gpu` and the virtio core as modules and
-writes `.scratch/lxbuild/extra/gpu.lacks`: each symbol neither `emul.ko` nor these modules provide, the Linux file that
-exports it and who imports it. All of them build unchanged (`drm.ko` 590 KB, `virtio-gpu.ko` 82 KB) and have none of
-the sections the loader refuses. Nothing has been loaded yet.
+A kernel with the Linux drivers can hand the virtio-gpu to Linux's driver: the shell command `display linux` (in
+`/autorun.txt` for every start). DerpOS's own driver (`virtio/gpu.rs`) is the default; if Linux's does not come up,
+it takes the screen back. Once switched there is no way back until the restart. Modes (`display mode`, Settings),
+the desktop and text mode work on Linux's driver as before. `display selftest` checks a fence signalled from another
+thread, a reservation object, and four page flips of the running screen, each waiting for its fence.
 
-**176 symbols are missing.** Imports missing per module (they overlap): `drm` 115 of 244, `virtio-gpu` 49 of 217,
-`drm_shmem_helper` 20 of 48, `drm_kms_helper` 12 of 199, `virtio` 11 of 18, `virtio_ring` 4, `virtio_pci` 4,
-`virtio_pci_modern_dev` 2, `virtio_dma_buf` 1.
+**Modules**, unchanged Linux 6.18.67, in this order: `virtio_ring`, `virtio`, the `virtio_pci` family,
+`virtio_dma_buf`, `drm_panel_orientation_quirks`, `drm`, `drm_shmem_helper`, `drm_kms_helper`, `virtio-gpu`; before
+them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`). They are built by
+`derptool lxbuild`, built into the image like the network drivers, or taken from the signed set of the boot volume
+(`lx/gpu.rs`); `lx/build.sh` fails if a module lacks a name that the layer and the modules before it do not have.
 
-| Group | Symbols | Way to get them |
-|---|---|---|
-| dma-buf, fences, reservations, sync files | 47 | compile `drivers/dma-buf/` into the layer |
-| Memory: shmem, `vmap`, mapping to programs, slab caches, page attributes | 33 | own code |
-| Library: scatterlist, idr, sorting, strings | 23 | compile `lib/` files into the layer |
-| Driver core: devices, classes, buses, devres, components | 24 | own code, small |
-| Files: `fd`s, anonymous inodes, character devices | 17 | own code with stage 2; refusing stubs first |
-| DMA mapping of scatter lists, PCI, VGA arbiter | 12 | own code |
-| Rest: user copies, FPU, video options, HDMI info frames, I2C, uevents, PIDs, panic | 20 | mostly stubs |
+| Part | How |
+|---|---|
+| dma-buf, fences, reservations, sync files | Linux's `drivers/dma-buf/`, scatter lists and HDMI info frames too |
+| Driver core: buses with match and probe, devices, classes, devres | own, small (`gpu/core.c`); nothing is unplugged |
+| GEM shmem memory | own pages per object (`gpu/gem.c`); `vmap` maps them into a window of the kernel (`paging::VMAP`) |
+| Interrupts | MSI-X, one DerpOS vector per entry, for drivers that ask for MSI-X only |
+| Files, `fd`s, character devices | noted or refused (`gpu/files.c`) until programs can open the device |
+| Display | `gpu/kms.c` is an in-kernel DRM client in the place of `drm_client_setup`: dumb buffer, atomic commits, damage rectangles as `dirtyfb` |
 
-The count is a lower bound of the work. Sleeping threads, locks, waits, work queues, SRCU, rbtree and timers are
-done (above).
-
-### Left before DRM loads
-
-The GPU options move into `kernel/lx/config` (`emul.ko` must see the same structures); the loader resolves a module
-against the modules it depends on, not only `emul.ko`; the page allocator already gives blocks up to order 10 from all
-free RAM ([limits.md](limits.md)); `vmap` needs its own window in the identity tables; MSI-X or the pin interrupt for
-virtio-pci.
+Tested in QEMU only (`virtio-vga` and `virtio-gpu-pci`, 2D; no virgl on a Windows host). Limits: one display device;
+mappings into programs, `/dev/dri` and ioctls are not there (next stage); a changed host window size is not followed;
+the panic message of a system on Linux's driver is shown on the firmware's framebuffer only, so not at all with
+`virtio-gpu-pci`. `derptool lxbuild gpu` still lists what `emul.ko` alone lacks for these modules.
 
 ### Scope (owner's decision)
 
@@ -309,8 +307,8 @@ has only with SMP, and DerpOS builds Linux for one processor. Everything else is
 have none of the sections the loader refuses (stripped: `nvidia.ko` 19.6 MB, `nvidia-modeset` 2.0 MB, `nvidia-uvm`
 1.8 MB, `nvidia-drm` 0.15 MB).
 
-The numbers below were measured before the layer got sleeping threads, so most of the "Threads and locks" row and
-the rbtree are there now.
+The numbers below were measured before the layer got sleeping threads and the DRM support, so most of the "Threads and
+locks", "dma-buf" and memory rows are there now.
 
 **172 symbols are missing**, 62 of them also in the DRM list above, so 110 are new.
 Per module (they overlap): `nvidia` 126 of 276 imports, `nvidia-modeset` 22 of 72, `nvidia-drm` 33 of 236,

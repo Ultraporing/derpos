@@ -81,6 +81,7 @@ as an ordinary mouse. Game controllers: not yet.
 | Any PC: the firmware's UEFI framebuffer (no acceleration, no GPU driver needed) | works |
 | Standard VGA of QEMU and `bochs-display`: resolution changes at run time | works |
 | virtio-gpu (QEMU) with mode changes | works |
+| virtio-gpu (QEMU) under Linux's DRM driver (`display linux`, builds with Linux drivers) | works, 2D |
 | Graphics card drivers with acceleration (Intel, AMD, NVIDIA) | not yet; planned from the Linux drivers |
 
 On a real PC the resolution is one of the firmware's modes and counts from the next start (Settings page Display).

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- GPU stage 1 (#321, kernels with Linux drivers): Linux's DRM core, its helpers, `virtio-gpu` and the virtio core
+  load as modules and drive QEMU's virtio-gpu through KMS with a dumb buffer. `display linux` switches to them (the
+  native driver stays the default); modes, desktop and text mode work as before, `display selftest` checks fences,
+  reservations and page flips. The layer got a driver core, shmem objects, `vmap`, dma-buf and fences (Linux's own),
+  MSI-X and Linux's id allocators; the modules are built in or come from a signed set. No `/dev/dri` for programs yet
+  (docs/linux-drivers.md).
 - Linux drivers (#321, part): the driver layer has real sleeping kernel threads instead of one busy-waiting thread.
   `kthread`s, work queues, mutexes, completions, wait queues, rwsems, semaphores, SRCU, timers, hrtimers and threaded
   interrupts work, most of them Linux's own code; a driver that waits for its device no longer stops the network
