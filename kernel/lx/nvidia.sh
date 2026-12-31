@@ -13,7 +13,8 @@ nvidia=$work/open-gpu-kernel-modules-$NVIDIA_VERSION
 url=https://github.com/NVIDIA/open-gpu-kernel-modules/archive/refs/tags/$NVIDIA_VERSION.tar.gz
 [ -f "$tarball" ] || { wget -q -O "$tarball.part" "$url" && mv "$tarball.part" "$tarball"; }
 echo "$NVIDIA_SHA256  $tarball" | sha256sum -c - >/dev/null || { echo "wrong checksum: $tarball"; exit 1; }
-[ -f "$nvidia/.unpacked" ] || { rm -rf "$nvidia"; tar -C "$work" -xzf "$tarball" && touch "$nvidia/.unpacked"; } || exit 1
+[ -f "$nvidia/.unpacked" ] ||
+    { rm -rf "$nvidia"; tar -C "$work" -xzf "$tarball" && touch "$nvidia/.unpacked"; } || exit 1
 
 # The one change to NVIDIA's source: nv-vm.c tests percpu_counter.counters, which Linux has only with SMP, and DerpOS
 # builds Linux for one processor. The first such #if (the test) is made to ask for SMP as well.
@@ -46,7 +47,8 @@ find "$nvidia/kernel-open" \( -name '*.o' -o -name '*.ko' \) -delete
 make -C "$nvidia" -k -j"$jobs" modules SYSSRC="$source" NV_KERNEL_MODULES="$MODULES" KBUILD_MODPOST_WARN=1 \
     IGNORE_CC_MISMATCH=1 LLVM=1 CC=clang CXX=clang++ LD=ld.lld AR=llvm-ar OBJCOPY=llvm-objcopy \
     HOST_CC=clang HOST_CXX=clang++ HOST_LD=ld.lld >"$work/nvidia.log" 2>&1 ||
-    { grep -m30 -E ': (fatal )?error:|^make.*Error' "$work/nvidia.log"; echo "the build of the NVIDIA modules failed"; exit 1; }
+    { grep -m30 -E ': (fatal )?error:|^make.*Error' "$work/nvidia.log"
+        echo "the build of the NVIDIA modules failed"; exit 1; }
 
 : >"$work/nvidia.defined"
 for name in $MODULES; do

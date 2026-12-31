@@ -7,7 +7,8 @@
     else if (f ~ /drivers\/i2c/) g = "i2c"
     else if (f ~ /drivers\/(pci|acpi|firmware)/ || s ~ /^(pci|acpi)/) g = "pci-acpi"
     else if (f ~ /kernel\/dma|lib\/scatterlist/ || s ~ /^(dma|sg_)/) g = "dma-mapping"
-    else if (f ~ /kernel\/(sched|locking|rcu)|kernel\/(kthread|workqueue|smp|cpu|softirq|task_work|pid|fork|exit)\.c/) g = "threads-locks"
+    else if (f ~ /kernel\/(sched|locking|rcu)|kernel\/(kthread|workqueue|smp|cpu|softirq|task_work|pid|fork|exit)\.c/)
+        g = "threads-locks"
     else if (f ~ /kernel\/(time|irq)\//) g = "time-irq"
     else if (f ~ /^mm\/|arch\/x86\/mm|arch\/x86\/.*mem/) g = "memory"
     else if (f ~ /^fs\//) g = "files-proc"
