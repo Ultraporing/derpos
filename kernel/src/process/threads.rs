@@ -141,7 +141,7 @@ impl Process {
         if !(BASE..END).contains(&stack) {
             return EINVAL;
         }
-        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+        if !crate::limits::thread_room(self.own.live.load(Ordering::Acquire)) {
             return EAGAIN;
         }
         let tls = if flags & 0x80000 != 0 { tls } else { task::fs_base() };

@@ -70,7 +70,7 @@ impl Process {
     fn create_thread32(&mut self, args: &[u64; 8]) -> u64 {
         let [_, size, function, parameter, flags, id_address, ..] = *args;
         let templates = match self.win32.as_mut() {
-            Some(w) if self.own.live.load(Ordering::Acquire) < THREAD_LIMIT => core::mem::take(&mut w.tls),
+            Some(w) if crate::limits::thread_room(self.own.live.load(Ordering::Acquire)) => core::mem::take(&mut w.tls),
             _ => {
                 self.set_error(NO_MEMORY);
                 return 0;

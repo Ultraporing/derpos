@@ -76,7 +76,7 @@ impl Process {
             p.set_error(code);
             0
         };
-        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+        if !crate::limits::thread_room(self.own.live.load(Ordering::Acquire)) {
             return fail(self, 8);
         }
         let stack_size = stack_reserve(stack_size, flags) + super::faults::RESERVE;

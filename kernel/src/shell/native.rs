@@ -14,12 +14,11 @@ use core::fmt::Write;
 
 /// The most programs of one report and the biggest one of them.
 const PROGRAMS_MAX: usize = 32;
-const SIZE_MAX: u64 = 16 << 20;
 const NOT_NATIVE: &str = "not a DerpOS program (no DerpOS mark); programs of other systems run with `run` or `linux`";
 
 /// The file, if it is a native program this DerpOS can run.
 fn load(files: &mut Files, path: &str) -> Result<Vec<u8>, &'static str> {
-    if files.stat(path)?.size > SIZE_MAX {
+    if files.stat(path)?.size > crate::mem::file_limit() {
         return Err("the program is larger than 16 MiB");
     }
     let file = files.read(path)?;
@@ -178,7 +177,7 @@ fn select(files: &mut Files, targets: &[&str]) -> Selection {
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".elf")) {
             let path = format!("{}/{}", target.trim_end_matches('/'), entry.name);
-            if entry.size > SIZE_MAX {
+            if entry.size > crate::mem::file_limit() {
                 selection.omitted.push("a file larger than 16 MiB");
                 continue;
             }

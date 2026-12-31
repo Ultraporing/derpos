@@ -14,7 +14,7 @@ impl Process {
 
     /// The descriptor behind a file handle.
     pub(in crate::process) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
-        let descriptor = handle.checked_sub(HANDLE_BASE).filter(|&d| d < OPEN_LIMIT as u64 + 3)?;
+        let descriptor = handle.checked_sub(HANDLE_BASE).filter(|&d| d < crate::limits::open_files() as u64 + 3)?;
         (descriptor < 3 && !self.no_standard(descriptor) || self.file(descriptor).is_some()).then_some(descriptor)
     }
 
@@ -42,7 +42,7 @@ impl Process {
     /// A file that is no file: the path says what it stands for (NUL, the pipe file system).
     pub(super) fn open_marker(&mut self, path: &str, inherit: bool) -> u64 {
         let used = self.files.iter().filter(|f| f.is_some()).count();
-        if used + 1 > OPEN_LIMIT {
+        if used + 1 > crate::limits::open_files() {
             self.set_error(4);
             return INVALID_HANDLE as u64;
         }

@@ -66,7 +66,7 @@ impl Process {
 
     pub(super) fn open_named(&mut self, path: String, flags: u64) -> i64 {
         let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-        if free >= OPEN_LIMIT {
+        if free >= crate::limits::open_files() {
             return EMFILE;
         }
         if flags & 0o200000 != 0 {

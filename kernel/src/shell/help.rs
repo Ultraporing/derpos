@@ -9,6 +9,7 @@ cpuinfo   the processor, its instruction set extensions and what is saved and us
 memtest   test the kernel heap
 cpus      running CPU cores
 memmap    the firmware's memory map
+limits    memory, program and device bounds (limits check; limits program <MiB>|all|default)
 threadtest  run threads on all cores
 schedbench  context switches and wake-ups per second
 top       live CPU load, memory, threads and programs (q ends, s sorts; top -n 1: one frame)

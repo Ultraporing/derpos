@@ -1,94 +1,60 @@
-// Whole pages, as network drivers use them for received packets: an arena with a struct page for each of its pages,
-// so that the headers' reference counting works.
+// Whole pages, as drivers use them: blocks of up to MAX_PAGE_ORDER from DerpOS (lx/pages.rs), with a struct page for
+// each frame in the vmemmap, so that the headers' reference counting works.
 #include <linux/mm.h>
 #include <linux/gfp.h>
 #include "derp.h"
 
-#define PAGES 4096 // 16 MiB
-
-static unsigned char *arena;
-static struct page *pages;
-static unsigned char order_of[PAGES]; // order + 1 at the first page of a block, 0 elsewhere
-static bool used[PAGES];
-
 // before any driver code runs: vmemmap_base must not change once struct page pointers exist
 bool lx_pages_init(void)
 {
-	if (arena)
-		return true;
-	pages = dk_alloc(PAGES * sizeof(struct page), 64);
-	arena = dk_alloc(PAGES * PAGE_SIZE, PAGE_SIZE);
-	if (!pages || !arena)
-		return false;
-	vmemmap_base = (unsigned long)(pages - ((unsigned long)arena >> PAGE_SHIFT));
+	vmemmap_base = dk_vmemmap();
 	return true;
 }
 
-static void release(unsigned int first)
+static struct page *page_at(unsigned long address)
 {
-	unsigned int i, count = 1U << (order_of[first] - 1);
+	return (struct page *)vmemmap_base + (address >> PAGE_SHIFT);
+}
 
-	for (i = first; i < first + count; i++)
-		used[i] = false;
-	order_of[first] = 0;
+static unsigned long address_of(const struct page *page)
+{
+	return (unsigned long)(page - (const struct page *)vmemmap_base) << PAGE_SHIFT;
 }
 
 struct page *__alloc_pages_noprof(gfp_t flags, unsigned int order, int node, nodemask_t *nodes)
 {
-	unsigned int count, first, i;
+	unsigned long address;
+	struct page *page;
+	unsigned int i;
 
-	if (!arena || order > 6)
+	address = dk_pages(order, sizeof(struct page));
+	if (!address)
 		return NULL;
-	count = 1U << order;
-	for (first = 0; first + count <= PAGES; first += count) {
-		for (i = 0; i < count && !used[first + i]; i++)
-			;
-		if (i < count)
-			continue;
-		for (i = 0; i < count; i++) {
-			used[first + i] = true;
-			memset(&pages[first + i], 0, sizeof(struct page));
-			if (i)
-				pages[first + i].compound_head = (unsigned long)&pages[first] | 1;
-		}
-		order_of[first] = order + 1;
-		set_page_count(&pages[first], 1);
-		memset(arena + first * PAGE_SIZE, 0, count * PAGE_SIZE);
-		return &pages[first];
-	}
-	return NULL;
-}
-
-// the arena page `address` is in, -1 if it is elsewhere
-static int index_of(const void *address)
-{
-	unsigned long offset = (const unsigned char *)address - arena;
-
-	return arena && offset < PAGES * PAGE_SIZE ? (int)(offset >> PAGE_SHIFT) : -1;
+	page = page_at(address);
+	memset(page, 0, sizeof(struct page) << order);
+	for (i = 1; i < 1U << order; i++)
+		page[i].compound_head = (unsigned long)page | 1;
+	set_page_count(page, 1);
+	return page;
 }
 
 // frees memory of a packet, which is a page reference or from dk_alloc
 void lx_buffer_free(void *address)
 {
-	int i = index_of(address);
+	unsigned long head = dk_pages_head((unsigned long)address);
 
-	if (i < 0) {
+	if (!head) {
 		dk_free(address);
 		return;
 	}
-	while (i > 0 && !order_of[i])
-		i--;
-	if (order_of[i] && page_ref_dec_and_test(&pages[i]))
-		release(i);
+	if (page_ref_dec_and_test(page_at(head)))
+		dk_pages_free(head);
 }
 
 // the last reference is already gone
 void __folio_put(struct folio *folio)
 {
-	long i = (struct page *)folio - pages;
-
-	if (i >= 0 && i < PAGES && order_of[i])
-		release(i);
+	dk_pages_free(address_of((struct page *)folio));
 }
 
 void __free_pages(struct page *page, unsigned int order)

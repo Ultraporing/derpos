@@ -18,8 +18,6 @@ const EPOLLET: u32 = 1 << 31;
 const ALWAYS: u32 = 0x18;
 /// The most events one `epoll_wait` gives back.
 const EVENT_LIMIT: u64 = 1024;
-/// The most descriptors one epoll watches.
-const ENTRY_LIMIT: usize = 256;
 const EEXIST: i64 = -17;
 const ENOSPC: i64 = -28;
 const EPERM: i64 = -1;
@@ -127,7 +125,7 @@ impl Process {
         let at = entries.iter().position(|e| e.same(&new));
         match (op, at) {
             (EPOLL_CTL_ADD, Some(_)) => EEXIST,
-            (EPOLL_CTL_ADD, None) if entries.len() >= ENTRY_LIMIT => ENOSPC,
+            (EPOLL_CTL_ADD, None) if entries.len() >= crate::limits::open_files() => ENOSPC,
             (EPOLL_CTL_ADD, None) => {
                 entries.push(new);
                 0

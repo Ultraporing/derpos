@@ -226,7 +226,7 @@ impl Process {
         };
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         let used = self.files.iter().filter(|f| f.is_some()).count();
-        if used + 2 > OPEN_LIMIT {
+        if used + 2 > crate::limits::open_files() {
             return Err(EMFILE);
         }
         let read = self.add_file(Some(open(one)), first);
@@ -242,7 +242,7 @@ impl Process {
 
     /// Like `duplicate`; without a wanted descriptor the lowest free one that is `minimum` or more (F_DUPFD).
     pub(super) fn duplicate_from(&mut self, old: u64, new: Option<u64>, minimum: u64) -> i64 {
-        if new.is_none() && minimum >= 3 + OPEN_LIMIT as u64 {
+        if new.is_none() && minimum >= 3 + crate::limits::open_files() as u64 {
             return EINVAL;
         }
         let mut copy = match self.copy_of(old) {
@@ -264,7 +264,7 @@ impl Process {
             Some(n) => {
                 let Some(copy) = copy else { return EBADF };
                 let index = (n - 3) as usize;
-                if index >= OPEN_LIMIT {
+                if index >= crate::limits::open_files() {
                     return EBADF;
                 }
                 if index >= self.files.len() {
@@ -279,7 +279,7 @@ impl Process {
                 let from = minimum.saturating_sub(3) as usize;
                 let free =
                     (from..self.files.len()).find(|&i| self.files[i].is_none()).unwrap_or(self.files.len().max(from));
-                if free >= OPEN_LIMIT {
+                if free >= crate::limits::open_files() {
                     return EMFILE;
                 }
                 if free > self.files.len() {

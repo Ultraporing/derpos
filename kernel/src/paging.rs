@@ -23,6 +23,13 @@ const PAT_HUGE: u64 = 1 << 12; // selects PAT entry 4 in a 2 MiB page
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 const LARGE: u64 = 2 << 20;
 const LIMIT: u64 = phys::SPAN;
+/// The most that is mapped of one BAR: a device that claims more does not get page tables for all of it.
+const BAR_LIMIT: u64 = 1 << 40;
+/// Where the Linux drivers' `struct page`s lie, in the PML4 slot after the physical map: only the pages of the frames
+/// they allocate are backed.
+#[cfg(feature = "linux-drivers")]
+pub const VMEMMAP: u64 = phys::BASE + phys::SPAN;
+const VMEMMAP_SLOT: usize = ((phys::BASE + phys::SPAN) >> 39 & 511) as usize;
 /// PML4 slots of the lower half: the identity map's, and the programs'.
 const LOWER_HALF: usize = 256;
 
@@ -147,6 +154,45 @@ pub fn map_write_combining(start: u64, size: u64) {
     }
 }
 
+/// Backs `[from, to)` of the `VMEMMAP` area with zeroed memory where it is not yet; false if there is none left.
+#[cfg(feature = "linux-drivers")]
+pub fn back_vmemmap(from: u64, to: u64) -> bool {
+    let _tables = TABLES.lock();
+    let root = phys::ptr::<u64>(KERNEL.load(Ordering::Relaxed));
+    for page in (from & !4095..to).step_by(4096) {
+        // the tables on the way must not fail
+        if crate::mem::spare() < 4 * 4096 {
+            return false;
+        }
+        // SAFETY: the kernel's tables are only changed under TABLES; the slot is in every root
+        unsafe {
+            let entry = leaf(root, page);
+            if *entry == 0 {
+                let Some(frame) = crate::mem::alloc_frame() else { return false };
+                *entry = frame | PRESENT_WRITE | NO_EXECUTE;
+            }
+        }
+    }
+    true
+}
+
+/// Is the page of the physical address `at` in the physical map? For `limits`.
+pub fn is_mapped(at: u64) -> bool {
+    let address = phys::phys_to_virt(at);
+    let mut entry = KERNEL.load(Ordering::Relaxed);
+    for shift in [39, 30, 21, 12] {
+        // SAFETY: the kernel's tables, read through the physical map
+        entry = unsafe { phys::ptr::<u64>(entry & ADDRESS).add((address >> shift & 511) as usize).read_volatile() };
+        if entry & 1 == 0 {
+            return false;
+        }
+        if shift <= 30 && entry & HUGE != 0 {
+            return true;
+        }
+    }
+    true
+}
+
 /// Where the pages needed to enter the kernel have a second, supervisor only mapping (the last PML4 slot), which the
 /// page tables of 32 bit programs share: a kernel address is found at `alias(address)`.
 const ALIAS: u64 = 0xFFFF_FF80_0000_0000;
@@ -255,28 +301,18 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
             }
             at += LARGE;
         }
-        // 64-bit PCI memory BARs may lie far above RAM. 16 MiB covers the
-        // register blocks of the controllers DerpOS drives.
-        pci::for_each(|f| {
-            let count = if f.read(0x0C) >> 16 & 0x7F == 0 { 6 } else { 2 };
-            let mut i = 0;
-            while i < count {
-                let low = f.read(0x10 + 4 * i);
-                let wide = low & 7 == 4;
-                if low & 1 == 0 {
-                    let high = if wide && i + 1 < count { f.read(0x14 + 4 * i) as u64 } else { 0 };
-                    let base = high << 32 | (low & !0xF) as u64;
-                    if base >= 4 << 30 {
-                        map(root, base, base.saturating_add(16 << 20), UNCACHED);
-                    }
-                }
-                i += if wide { 2 } else { 1 };
+        // 64-bit PCI memory BARs may lie far above RAM; each is mapped whole, however large (a display card's memory
+        // behind a resizable BAR). Those below 4 GiB are mapped already.
+        pci::for_each_memory_bar(|_, _, start, size| {
+            if start >= 4 << 30 {
+                map(root, start, start.saturating_add(size.min(BAR_LIMIT)), UNCACHED);
             }
         });
 
         init_cpu();
         map(root, framebuffer, framebuffer.saturating_add(framebuffer_size), PAT_HUGE);
         map_image(root);
+        next(root.add(VMEMMAP_SLOT)); // exists before the kernel's root is copied, as this one:
         next(root.add(ALIAS_SLOT)); // exists before the kernel's root is copied from this one
         IDENTITY.store(root as u64, Ordering::Relaxed);
 

@@ -1,15 +1,12 @@
 //! `/tmp` and `/var/tmp` of a `linux` run, held in memory: the system's volume is read-only, and programs need a place
-//! for temporary files. It is private to the run and gone when it ends. The sizes are bounded, as the programs are
-//! not trusted with the kernel's memory.
+//! for temporary files. It is private to the run and gone when it ends. The sizes are bounded by the RAM (`limits`), as
+//! the programs are not trusted with the kernel's memory.
 
+use crate::limits;
 use crate::process::{self, Request, Response};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-
-/// The most bytes of all files together, and the most files and folders.
-const BYTES: usize = 32 << 20;
-const NODES: usize = 1024;
 
 const MISSING: &str = "not found";
 const FULL: &str = "no space left";
@@ -56,7 +53,7 @@ impl Tmp {
             if !self.folder(parent(path)) {
                 return Err(MISSING);
             }
-            if self.nodes.len() >= NODES {
+            if self.nodes.len() >= limits::tmp_nodes() {
                 return Err(FULL);
             }
         }
@@ -67,7 +64,11 @@ impl Tmp {
             None => 0,
         };
         let want = length(have);
-        let used = (self.used - have).checked_add(want).filter(|&u| u <= BYTES).ok_or(FULL)?;
+        let used = (self.used - have).checked_add(want).filter(|&u| u <= limits::tmp_bytes()).ok_or(FULL)?;
+        // the files lie in the kernel's heap: its reserve stays
+        if want.saturating_sub(have) > crate::mem::spare() {
+            return Err(FULL);
+        }
         let data = self.nodes.entry(path.into()).or_insert_with(|| Some(Vec::new()));
         let data = data.as_mut().ok_or("is a directory")?;
         data.try_reserve(want.saturating_sub(data.len())).map_err(|_| FULL)?;
@@ -119,8 +120,8 @@ impl Tmp {
                 Ok(Vec::new())
             }
             Request::Space(_) => {
-                let total = (BYTES / 4096) as u64;
-                let free = total - self.used.div_ceil(4096) as u64;
+                let total = (limits::tmp_bytes() / 4096) as u64;
+                let free = total.saturating_sub(self.used.div_ceil(4096) as u64).min(crate::mem::spare() as u64 / 4096);
                 let space = Some(crate::fs::Space { block: 4096, total, free });
                 Ok(process::encode_space(&crate::files::space::VolumeSpace { kind: "tmpfs", writable: true, space }))
             }
@@ -164,7 +165,7 @@ impl Tmp {
                     Err(EXISTS)
                 } else if !self.folder(parent(&p)) {
                     Err(MISSING)
-                } else if self.nodes.len() >= NODES {
+                } else if self.nodes.len() >= limits::tmp_nodes() {
                     Err(FULL)
                 } else {
                     self.nodes.insert(p, None);

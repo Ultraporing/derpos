@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- No small fixed limits (#330, [docs/limits.md](docs/limits.md)): memory of a program, threads, open files, `/tmp`, image and segment sizes, driver pages and contiguous DMA memory come from the installed RAM; device BARs are mapped whole; a page of program memory no longer costs two. The new shell command `limits` shows, checks and grants them.
 - Native DerpOS SDK 0.1 (#315, part): "DerpOS Native ABI 1" (static ELF with a DerpOS mark), the Rust library libderp and a template test program (target `x86_64-unknown-none`), `native <program>`, and `testreport`, which runs native tests and writes a report without private data for the new test report issue form ([docs/sdk.md](docs/sdk.md)). A program marked with a newer ABI is refused.
 - btrfs (#202): a positional read looks up only the extents around the range, so a healthy file of more than about a million extents is read instead of being reported as a damaged volume. Writing or removing such a file is still refused.
 - Read-only drives of `dos -a`/`-d` (#200): they hold a claim, so no other console mounts their volume read-write meanwhile (and a volume mounted so elsewhere is refused); a volume opened read-only beside a writable mount is read anew after writes, so no old FAT, exFAT or btrfs data is served (also #202).

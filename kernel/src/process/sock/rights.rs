@@ -185,7 +185,7 @@ impl Process {
         let mut numbers = Vec::new();
         for file in files.into_iter().take(fits) {
             let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-            if free >= OPEN_LIMIT {
+            if free >= crate::limits::open_files() {
                 cut = true;
                 break;
             }

@@ -145,7 +145,7 @@ impl Process {
     /// A new descriptor for `special`.
     pub(super) fn add_special(&mut self, special: Special) -> i64 {
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-        if first >= OPEN_LIMIT {
+        if first >= crate::limits::open_files() {
             return EMFILE;
         }
         let file = OpenFile {

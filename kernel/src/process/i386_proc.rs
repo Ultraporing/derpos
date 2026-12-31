@@ -88,7 +88,7 @@ impl Process {
         if stack < 4 || !self.accessible(BASE + stack - 4, 4, true) {
             return EINVAL;
         }
-        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+        if !crate::limits::thread_room(self.own.live.load(Ordering::Acquire)) {
             return EAGAIN;
         }
         let (mut descriptor, selectors) = task::segments32();

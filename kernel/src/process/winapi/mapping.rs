@@ -204,7 +204,7 @@ impl Process {
         } else if size == 0 {
             return self.mapping_fail(87);
         }
-        if size > PAGE_LIMIT as u64 * PAGE || self.winx.mappings.list.len() >= KEPT {
+        if size > crate::limits::program_pages() as u64 * PAGE || self.winx.mappings.list.len() >= KEPT {
             return self.mapping_fail(8);
         }
         let handle = self.create_named(name, wide, FILE_MAPPING, 0, 0);

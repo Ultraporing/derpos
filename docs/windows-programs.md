@@ -352,7 +352,7 @@ their own, frame based handling (below).
 ## 32-bit programs (PE32)
 
 `run` starts a 32-bit program in compatibility mode, on the page tables of a 32-bit program
-(`kernel/src/process/win32`). The file is checked as hostile input (image up to 64 MiB, 96 sections, 64 DLLs, 1024
+(`kernel/src/process/win32`). The file is checked as hostile input (image up to 640 MiB, 96 sections, 64 DLLs, 1024
 imports); an image whose own address is not free is relocated. Every import goes to a stub that turns the 32-bit
 arguments into a call of the 64-bit layer, so the same rules about writes and the overlay apply.
 

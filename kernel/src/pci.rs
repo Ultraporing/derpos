@@ -62,7 +62,6 @@ impl Function {
 impl Function {
     /// Address, size and "is in port space" of base address register `index`. None: not there, or the upper half
     /// of a 64 bit one. The device does not answer while its size is asked for.
-    #[cfg(feature = "linux-drivers")]
     pub fn bar(self, index: u32) -> Option<(u64, u64, bool)> {
         // only plain devices have six; a bridge has two
         let count = if self.read(0x0C) >> 16 & 0x7F == 0 { 6 } else { 2 };
@@ -252,6 +251,23 @@ pub fn for_each(mut visit: impl FnMut(Function)) {
             }
         }
     }
+}
+
+/// The memory BARs of all functions (the function, the BAR's index, address and size). Host bridges are left alone:
+/// asking for a size turns a device's decoding off for a moment, which some of them do not survive.
+pub fn for_each_memory_bar(mut visit: impl FnMut(Function, u32, u64, u64)) {
+    for_each(|f| {
+        if f.class() >> 8 == 0x0600 {
+            return;
+        }
+        for index in 0..6 {
+            if let Some((start, size, false)) = f.bar(index) {
+                if start != 0 {
+                    visit(f, index, start, size);
+                }
+            }
+        }
+    });
 }
 
 pub fn list() {

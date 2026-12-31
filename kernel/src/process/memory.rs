@@ -1,10 +1,11 @@
 //! Page tables, the program's memory and brk (mmap and its relatives: `space.rs`).
 
 use super::{elf32, *};
+use crate::limits;
 
 impl Process {
     pub(super) fn page(&mut self) -> Result<u64, &'static str> {
-        if self.pages.len() >= PAGE_LIMIT || crate::mem::spare() < PAGE as usize {
+        if self.pages.len() >= limits::program_pages() || crate::mem::spare() < PAGE as usize {
             return Err("program uses too much memory");
         }
         let page = mem::alloc_frame().ok_or("out of memory")?;
@@ -16,7 +17,7 @@ impl Process {
     /// How many pages the program may still get.
     pub(super) fn page_budget(&self) -> u64 {
         let free = crate::mem::spare() as u64 / PAGE;
-        (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64).min(free)
+        (limits::program_pages().saturating_sub(self.pages.len()) as u64).min(free)
     }
 
     /// The page table entry for `address`; `None` if there is no table and
