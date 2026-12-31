@@ -150,6 +150,9 @@ impl Process {
                 self.put(b, &[0u64.to_le_bytes(), (1_000_000_000 / cpu::TIMER_HZ).to_le_bytes()].concat())
             }
             229 => EINVAL,
+            // personality: nothing is loaded at random addresses, so ADDR_NO_RANDOMIZE (debuggers ask for it) holds
+            // whatever is set; the execution domain is Linux's (0)
+            135 => 0x4_0000,
             157 => self.prctl(a, b),
             // process groups and sessions: one group and one session per process
             109 => {
@@ -303,8 +306,18 @@ impl Process {
         match option {
             1 if arg <= 64 => 0, // PR_SET_PDEATHSIG
             2 => self.put(arg, &0i32.to_le_bytes()),
-            3 => 1,             // PR_GET_DUMPABLE
-            4 if arg <= 1 => 0, // PR_SET_DUMPABLE
+            3 => i64::from(!self.own.undumpable.load(Ordering::Acquire)), // PR_GET_DUMPABLE
+            // PR_SET_DUMPABLE: an undumpable program cannot be attached to
+            4 if arg <= 1 => {
+                self.own.undumpable.store(arg == 0, Ordering::Release);
+                0
+            }
+            // PR_SET_PTRACER: one more process (or any of the run) that may attach
+            0x5961_6D61 => {
+                let id = if arg == u64::MAX { u32::MAX } else { arg as u32 };
+                self.own.ptracer.store(id, Ordering::Release);
+                0
+            }
             15 => {
                 // PR_SET_NAME: up to 15 bytes of a string
                 let mut name = [0u8; 16];
@@ -335,6 +348,9 @@ impl Process {
 
     /// pwrite64: writes at an offset and leaves the position where it was.
     fn pwrite(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        if let Some(fds::Special::Mem(mem)) = self.special_of(descriptor) {
+            return self.mem_io(&mem, address, length, Some(offset), true);
+        }
         if let Some(file) = self.memfd_of(descriptor) {
             return if offset > i64::MAX as u64 { EINVAL } else { self.memfd_write(&file, address, length, offset) };
         }

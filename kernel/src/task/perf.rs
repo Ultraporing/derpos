@@ -9,13 +9,11 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-/// PERF_COUNT_SW_*.
-const CPU_CLOCK: u64 = 0;
-const TASK_CLOCK: u64 = 1;
-const PAGE_FAULTS: u64 = 2;
-const CONTEXT_SWITCHES: u64 = 3;
-const MIGRATIONS: u64 = 4;
-const MINOR_FAULTS: u64 = 5;
+use super::cpuevents;
+use super::ring::{Ring, Wake};
+use super::sample::{self, At, nanoseconds};
+use super::sw::{CONTEXT_SWITCHES, CPU_CLOCK, MIGRATIONS, MINOR_FAULTS, PAGE_FAULTS, TASK_CLOCK};
+use crate::sync::Lock;
 /// Events of one thread, and breakpoints of it (there are four debug registers).
 const MOST: usize = 64;
 const BREAKPOINTS: usize = 4;
@@ -51,6 +49,11 @@ pub struct Spec {
     pub period: u64,
     pub sigtrap: bool,
     pub sig_data: u64,
+    /// PERF_SAMPLE_* bits, the format of the counts and when a reader wakes, for events that sample.
+    pub sample_type: u64,
+    pub read_format: u64,
+    pub sample_id_all: bool,
+    pub wake: Wake,
 }
 
 pub struct Event {
@@ -63,6 +66,14 @@ pub struct Event {
     pub time_running: AtomicU64,
     /// The frame of the metadata page that the program mapped (`perf_event_mmap_page`), 0: none.
     pub page: AtomicU64,
+    /// The buffer that samples go into (`mmap`, or another event's by `PERF_EVENT_IOC_SET_OUTPUT`).
+    pub ring: Lock<Option<Arc<Ring>>>,
+    /// Nanoseconds (clocks) or occurrences between samples, 0: counting only; when the next one is due.
+    pub period: AtomicU64,
+    pub due: AtomicU64,
+    /// For an event of a whole CPU: when it was last brought up to date, and the CPU's counter then.
+    pub since: AtomicU64,
+    pub base: AtomicU64,
     /// The signal of an overflow (O_ASYNC), 0: none.
     pub signal: AtomicU32,
     pub asynchronous: AtomicBool,
@@ -72,15 +83,39 @@ impl Event {
     pub fn enabled(&self) -> bool {
         self.enabled.load(Ordering::Relaxed) && !self.dead.load(Ordering::Relaxed)
     }
-}
 
-impl Drop for Event {
-    fn drop(&mut self) {
-        let page = self.page.load(Ordering::Relaxed);
-        if page != 0 {
-            // SAFETY: allocated for this event, which lives as long as any mapping of it does (process/perf.rs)
-            unsafe { crate::mem::free_frame(page) }
-        }
+    pub(super) fn enable(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+    }
+
+    /// A new event; its id is the leader of its group where `spec.leader` names none.
+    pub(super) fn new(spec: Spec) -> Arc<Event> {
+        static IDS: AtomicU64 = AtomicU64::new(1);
+        let id = IDS.fetch_add(1, Ordering::Relaxed);
+        let spec = Spec { leader: if spec.leader == 0 { id } else { spec.leader }, ..spec };
+        Arc::new(Event {
+            spec,
+            id,
+            enabled: AtomicBool::new(!spec.disabled),
+            dead: AtomicBool::new(false),
+            count: AtomicU64::new(0),
+            time_enabled: AtomicU64::new(0),
+            time_running: AtomicU64::new(0),
+            page: AtomicU64::new(0),
+            ring: Lock::new(None),
+            period: AtomicU64::new(spec.period),
+            due: AtomicU64::new(0),
+            since: AtomicU64::new(0),
+            base: AtomicU64::new(0),
+            signal: AtomicU32::new(0),
+            asynchronous: AtomicBool::new(false),
+        })
+    }
+
+    /// `occurrences` of a counted thing happened: is a sample due (every `period`)?
+    fn overflows(&self, occurrences: u64) -> bool {
+        let period = self.period.load(Ordering::Relaxed);
+        period != 0 && occurrences != 0 && self.count.load(Ordering::Relaxed) % period < occurrences
     }
 }
 
@@ -101,14 +136,12 @@ pub(super) struct Events {
     turn: usize,
 }
 
-fn nanoseconds(ticks: u64) -> u64 {
-    (ticks as u128 * 1_000_000_000 / cpu::tsc_per_second().max(1) as u128) as u64
-}
-
 /// Writes the metadata page: `index` names the counter for RDPMC (plus 1), `offset` what was counted before it.
 fn publish(cpu: usize, event: &Event, index: u32) {
     let frame = event.page.load(Ordering::Acquire);
-    if frame == 0 {
+    // the page is the control page of the event's buffer, held by it while this lock is
+    let ring = event.ring.lock();
+    if frame == 0 || ring.as_ref().is_none_or(|r| r.frames()[0] != frame) {
         return;
     }
     let page = crate::phys::ptr::<u8>(frame);
@@ -144,6 +177,10 @@ pub(super) fn tick(cpu: usize, control: &Control) {
 /// thread goes now: the caller loads them after this.
 pub(super) fn switch_in(cpu: usize, control: &Control) {
     let mut events = control.events.lock();
+    let moved = events.cpu.replace(cpu).is_some_and(|before| before != cpu);
+    if moved {
+        cpuevents::MIGRATIONS[cpu].fetch_add(1, Ordering::Relaxed);
+    }
     if events.list.is_empty() {
         return;
     }
@@ -152,7 +189,6 @@ pub(super) fn switch_in(cpu: usize, control: &Control) {
         arm(control, &events.list);
     }
     events.since = cpu::rdtsc();
-    let moved = events.cpu.replace(cpu).is_some_and(|before| before != cpu);
     let many = events.list.len();
     let first = events.turn % many;
     events.turn = events.turn.wrapping_add(1);
@@ -176,6 +212,18 @@ pub(super) fn switch_in(cpu: usize, control: &Control) {
             Kind::Software(MIGRATIONS) if moved => {
                 a.event.count.fetch_add(1, Ordering::Relaxed);
             }
+            Kind::Software(CPU_CLOCK | TASK_CLOCK) => {
+                let period = a.event.period.load(Ordering::Relaxed);
+                if period != 0 {
+                    let count = a.event.count.load(Ordering::Relaxed);
+                    let mut due = a.event.due.load(Ordering::Relaxed);
+                    if due == 0 {
+                        due = count.saturating_add(period);
+                        a.event.due.store(due, Ordering::Relaxed);
+                    }
+                    arm_timer(cpu, due.saturating_sub(count));
+                }
+            }
             _ => {}
         }
     }
@@ -185,6 +233,9 @@ pub(super) fn switch_in(cpu: usize, control: &Control) {
 /// The thread leaves the CPU: what was counted goes to its events. Interrupts are off. `switched`: a context switch
 /// that the program sees, not one of the kernel's own (saving the registers, a stop for a moment, a counter's turn).
 pub(super) fn switch_out(cpu: usize, control: &Control, switched: bool) {
+    if switched {
+        cpuevents::SWITCHES[cpu].fetch_add(1, Ordering::Relaxed);
+    }
     let mut events = control.events.lock();
     if events.list.is_empty() {
         return;
@@ -213,6 +264,41 @@ pub(super) fn switch_out(cpu: usize, control: &Control, switched: bool) {
     pmu::set_rdpmc(cpu, false);
 }
 
+/// The timer fires no later than in `ns` nanoseconds (at least 20 microseconds: a sample rate of 50 kHz).
+fn arm_timer(cpu: usize, ns: u64) {
+    super::switch::extra_timer(cpu);
+    cpu::timer_arm_before(cpu::tsc_after_us(ns.clamp(20_000, 10_000_000) / 1000));
+}
+
+/// The timer interrupted the running thread (`frame`; only user mode is sampled): clock events that are due take a
+/// sample, and the timer is set for the next one. Interrupts are off.
+pub(super) fn timer(cpu: usize, control: Option<&Control>, at: &At, user: bool) {
+    let mut next = cpuevents::timer(at, user);
+    if let Some(events) = control.map(|c| c.events.lock()).filter(|e| !e.list.is_empty()) {
+        let time = nanoseconds(cpu::rdtsc().saturating_sub(events.since));
+        for a in &events.list {
+            let period = a.event.period.load(Ordering::Relaxed);
+            let clock = matches!(a.event.spec.kind, Kind::Software(CPU_CLOCK | TASK_CLOCK));
+            if !clock || period == 0 || !a.active || a.event.spec.cpu.is_some_and(|only| only != cpu) {
+                continue;
+            }
+            let count = a.event.count.load(Ordering::Relaxed).saturating_add(time);
+            let mut due = a.event.due.load(Ordering::Relaxed);
+            if count >= due {
+                if user {
+                    sample::take(&a.event, at, period);
+                }
+                due = count.saturating_add(period);
+                a.event.due.store(due, Ordering::Relaxed);
+            }
+            next = Some(next.map_or(due - count, |n| n.min(due - count)));
+        }
+    }
+    if let Some(ns) = next {
+        arm_timer(cpu, ns);
+    }
+}
+
 /// The debug registers the breakpoints of the list ask for.
 fn watches(list: &[Attached]) -> Watches {
     let mut watches = Watches::default();
@@ -235,21 +321,7 @@ fn arm(control: &Control, list: &[Attached]) {
 
 /// A new event of the thread; Err with `-ENOSPC` if it has no room for it, `-ESRCH` if it has ended.
 pub fn add_event(control: &Control, spec: Spec) -> Result<Arc<Event>, i64> {
-    static IDS: AtomicU64 = AtomicU64::new(1);
-    let id = IDS.fetch_add(1, Ordering::Relaxed);
-    let spec = Spec { leader: if spec.leader == 0 { id } else { spec.leader }, ..spec };
-    let event = Arc::new(Event {
-        spec,
-        id,
-        enabled: AtomicBool::new(!spec.disabled),
-        dead: AtomicBool::new(false),
-        count: AtomicU64::new(0),
-        time_enabled: AtomicU64::new(0),
-        time_running: AtomicU64::new(0),
-        page: AtomicU64::new(0),
-        signal: AtomicU32::new(0),
-        asynchronous: AtomicBool::new(false),
-    });
+    let event = Event::new(spec);
     // the room is made before the lock is taken: nothing is allocated under it
     let (mut list, mut gone) = (Vec::with_capacity(MOST), Vec::with_capacity(MOST));
     let full = control
@@ -296,6 +368,7 @@ pub fn detach(control: Option<&Control>, event: &Event) {
 
 /// Switches an event, or with `group` all events of its group, on or off (`set` None: only zeroes their counts).
 pub fn set_enabled(control: &Control, event: &Event, group: bool, set: Option<bool>) {
+    event.due.store(0, Ordering::Relaxed); // a new period from here
     let act = |event: &Event| match set {
         Some(on) => event.enabled.store(on, Ordering::Relaxed),
         None => event.count.store(0, Ordering::Relaxed),
@@ -357,12 +430,19 @@ pub fn on_exec() {
     });
 }
 
-/// A page fault of the running thread.
-pub fn count_fault() {
+/// A page fault of the running thread at `address`; one from user mode may be sampled.
+pub fn count_fault(frame: &cpu::Frame, pid: u32, address: u64) {
+    let cpu = super::current_cpu();
+    cpuevents::FAULTS[cpu].fetch_add(1, Ordering::Relaxed);
     let Some(control) = super::control::control(None) else { return };
+    let tid = super::current_tid();
     for a in &control.events.lock().list {
         if a.event.enabled() && matches!(a.event.spec.kind, Kind::Software(PAGE_FAULTS | MINOR_FAULTS)) {
             a.event.count.fetch_add(1, Ordering::Relaxed);
+            if a.event.overflows(1) {
+                let period = a.event.period.load(Ordering::Relaxed);
+                sample::take(&a.event, &At { frame, pid, tid, cpu, address }, period);
+            }
         }
     }
 }

@@ -141,6 +141,7 @@ impl Process {
             }
             waiters.push(Waiter { key, ticket, woken: false, memory });
         }
+        let deadline = deadline.map(|d| self.left_over().unwrap_or(d));
         let mut spins = 0;
         let mut channel = key.address as usize;
         let result = loop {
@@ -157,6 +158,9 @@ impl Process {
                 _ => break 0,
             }
             if self.interrupted() {
+                if let Some(until) = deadline {
+                    self.keep_wait(until);
+                }
                 break EINTR;
             }
             if deadline.is_some_and(|d| cpu::ticks() >= d) {
@@ -197,6 +201,11 @@ impl Process {
             self.tell_parent();
             task::wake(key(&self.shared.family)); // wait4
         }
+        if self.own.traced.load(Ordering::Acquire) != 0 || !self.shared.trace.lock().is_empty() {
+            let program = group || self.own.exiting.load(Ordering::Acquire);
+            let code = if program { self.own.exit_code.load(Ordering::Acquire) } else { code };
+            trace::thread_gone(self, last, code);
+        }
         // a thread that waits for this one (pthread_join) listens here
         let address = task::clear_tid();
         if address != 0 && self.accessible(address, 4, true) {
@@ -234,8 +243,11 @@ impl Process {
         let pointer = self as *mut Process as usize;
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
-        let (handle, tid) = task::spawn_thread(slot, frame.thread_copy(stack), self.root, pointer, tls, clear);
+        let mut first = frame.thread_copy(stack);
+        let born = trace::birth(self, &mut first, frame);
+        let (handle, tid) = task::spawn_thread(slot, first, self.root, pointer, tls, clear);
         self.own.targets.add(tid, handle.clone());
+        trace::adopt(self, born, tid, self.id, self.own.clone());
         self.own.threads.lock().push(handle);
         for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
             if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {

@@ -104,6 +104,8 @@ pub struct Settings {
     pub color_theme: u8,
     /// Index into `gui::theme::THEMES`: the look of the desktop.
     pub desktop_theme: u8,
+    /// Linux's `kernel.perf_event_paranoid`: who may count what (`process/perf.rs`).
+    pub perf_paranoid: i8,
     /// Volume aliases: (stable key, name), see `volumes`.
     pub aliases: Vec<(String, String)>,
 }
@@ -139,6 +141,7 @@ impl Default for Settings {
             colors: true,
             color_theme: 0,
             desktop_theme: 0,
+            perf_paranoid: 2,
             aliases: Vec::new(),
         }
     }
@@ -258,6 +261,11 @@ pub fn table() -> Vec<Row> {
 }
 
 /// Is automatic time on? (Cheap: for the sync thread.)
+/// `kernel.perf_event_paranoid`.
+pub fn perf_paranoid() -> i8 {
+    CURRENT.lock().as_ref().map_or(Settings::default().perf_paranoid, |s| s.perf_paranoid)
+}
+
 pub fn auto_time() -> bool {
     CURRENT.lock().as_ref().map_or(Settings::default().auto_time, |s| s.auto_time)
 }

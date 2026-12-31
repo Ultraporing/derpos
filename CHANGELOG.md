@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- Debuggers and profilers (#94): Linux programs have `ptrace` (64 and 32 bit: attach, system call stops, registers
+  with XSAVE state and debug registers, single steps, breakpoints, memory, forks and threads), the `perf_event_open`
+  ring buffer with sampling, events of a whole CPU behind the new setting `security.perf_event_paranoid`, and the
+  `arch_prctl` answers about shadow stacks, CPUID faulting and guest permissions. With it `/proc/<pid>/mem`, `maps`,
+  `auxv` and `task`, `process_vm_readv`/`writev`, job control (`SIGSTOP`/`SIGCONT`, `WUNTRACED`, group stops) and
+  `nanosleep` to the microsecond; gdb and strace from Alpine or a static build run. Also fixed: a Linux program's
+  threads lost each other's registers (`set_tid_address`), `poll` without descriptors failed, orphaned children used
+  up the fork limit, and dynamically linked programs ignored `LD_LIBRARY_PATH` (no `AT_UID` in the auxiliary vector).
 - Tests: the CI boot with virtio-gpu-pci sometimes stayed silent in the firmware until the monitor read the
   processors, which derptool only did after its 120 s. `derptool drive` now asks after 15 s of silence and prints the
   processors and when each stage of the start was reached.

@@ -41,7 +41,7 @@ pub(super) fn run_with(
     listen: bool,
     results: Option<&mut Results>,
 ) -> Result<i32, String> {
-    let slot = task::reserve().ok_or("out of memory for the program's thread")?;
+    let mut slot = task::reserve().ok_or("out of memory for the program's thread")?;
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
     process.screen = job.is_none() && keys.is_some() && output_terminal == console::NO_TERMINAL;
@@ -88,6 +88,9 @@ pub(super) fn run_with(
     shared.events.start(keys, process.windows);
     // locked until the first thread is known as a target, so that its `tkill` cannot come too early
     own.lock();
+    if !process.windows {
+        slot.named(process.id); // gettid of the first thread is getpid, as on Linux
+    }
     let (handle, tid) = match (win16, win32) {
         (Some(s), _) => {
             task::spawn_user16(slot, s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data)

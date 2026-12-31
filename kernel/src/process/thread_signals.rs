@@ -31,6 +31,25 @@ impl Targets {
         self.any.store(list.iter().fold(0, |bits, t| bits | t.pending), Ordering::Release);
     }
 
+    /// The threads that run.
+    pub fn threads(&self) -> Vec<u32> {
+        self.list.lock().iter().filter(|t| !t.handle.finished()).map(|t| t.tid).collect()
+    }
+
+    /// Takes `signal` from the thread `tid`.
+    pub fn drop_signal(&self, tid: u32, signal: u64) {
+        let mut list = self.list.lock();
+        list.iter_mut().filter(|t| t.tid == tid).for_each(|t| t.pending &= !(1 << (signal - 1)));
+        self.union(&list);
+    }
+
+    /// Takes the signals `bits` from all threads.
+    pub fn drop_pending(&self, bits: u64) {
+        let mut list = self.list.lock();
+        list.iter_mut().for_each(|t| t.pending &= !bits);
+        self.union(&list);
+    }
+
     /// Queues `signal` (0: only asks) for the running thread `tid`; false if there is none.
     pub fn send(&self, tid: u32, signal: u64) -> bool {
         let mut list = self.list.lock();

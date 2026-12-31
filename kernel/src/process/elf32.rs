@@ -188,6 +188,7 @@ impl Process {
         // envp ends; AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY, AT_BASE, AT_PAGESZ, AT_RANDOM, AT_SECURE, AT_NULL
         words.extend_from_slice(&[0, 3, headers, 4, 32, 5, count, 9, entry, 7, linker]);
         words.extend_from_slice(&[16, crate::cpu::flags::hwcap(), 15, platform]); // AT_HWCAP, AT_PLATFORM
+        words.extend_from_slice(&[11, 0, 12, 0, 13, 0, 14, 0]); // the ids, all root (musl asks)
         words.extend_from_slice(&[6, PAGE as u32, 25, top as u32, 23, 0, 0, 0]);
         top = (top - words.len() as u64 * 4) & !15;
         let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();

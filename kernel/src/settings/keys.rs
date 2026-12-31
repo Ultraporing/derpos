@@ -31,7 +31,8 @@ const fn k(
 }
 
 /// The categories in file order.
-pub const CATEGORY_NAMES: [&str; 7] = ["Region", "Keyboard", "DateTime", "Clock", "Display", "Storage", "Autostart"];
+pub const CATEGORY_NAMES: [&str; 8] =
+    ["Region", "Keyboard", "DateTime", "Clock", "Display", "Storage", "Autostart", "Security"];
 
 pub const KEYS: &[Key] = &[
     k("Region", "Language", "language", "language", "a language code (locale list)"),
@@ -110,6 +111,13 @@ pub const KEYS: &[Key] = &[
         "autostart_limit",
         "1 to 1000000: most steps one autostart script may run",
     ),
+    k(
+        "Security",
+        "PerfEventParanoid",
+        "security.perf_event_paranoid",
+        "perf_event_paranoid",
+        "-1 to 3, as Linux: 2 (default) programs count only themselves, 0 also whole CPUs",
+    ),
 ];
 
 /// The category with this name (any case).
@@ -181,6 +189,7 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "display.desktop" => String::from(crate::gui::theme::THEMES[(s.desktop_theme as usize).min(1)]),
         "autostart.enabled" => yes_no(s.autostart),
         "autostart.limit" => format!("{}", s.autostart_limit),
+        "security.perf_event_paranoid" => format!("{}", s.perf_paranoid),
         "storage.mount" => String::from(if s.mount.is_empty() { "none" } else { &s.mount }),
         "storage.secure_delete" => {
             if s.secure_delete.is_empty() {

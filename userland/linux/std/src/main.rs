@@ -14,7 +14,9 @@ mod mm;
 mod net;
 mod ping;
 mod poll;
+mod sample;
 mod sys;
+mod trace;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -77,6 +79,9 @@ fn main() {
             println!("fork: exec child finished {}, status {}", done == second, status >> 8);
         }
         Some("distro") => distro::run(),
+        Some("trace") if args.get(2).is_some() => std::process::exit(23),
+        Some("trace") => trace::run(),
+        Some("sample") => sample::run(args.get(2).is_some()),
         Some("sockets") => net::sockets(args[2].parse().unwrap(), args[3].parse().unwrap()),
         Some("unixsock") => net::unix(),
         Some("ping") => ping::run(),

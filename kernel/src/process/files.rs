@@ -70,6 +70,11 @@ impl Process {
         if free >= crate::limits::open_files() {
             return EMFILE;
         }
+        if flags & 0o200000 == 0
+            && let Some(result) = self.open_memory(&path, flags, free)
+        {
+            return result;
+        }
         if flags & 0o200000 != 0 {
             // O_DIRECTORY: the listing, with . and .. first
             if flags & 3 != 0 {
@@ -438,6 +443,9 @@ impl Process {
 
     /// pread64: reads at an offset, the position stays.
     pub(super) fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        if let Some(fds::Special::Mem(mem)) = self.special_of(descriptor) {
+            return self.mem_io(&mem, address, length, Some(offset), false);
+        }
         if let Some(file) = self.memfd_of(descriptor) {
             return if offset > i64::MAX as u64 { EINVAL } else { self.memfd_read(&file, address, length, offset) };
         }
@@ -480,6 +488,9 @@ impl Process {
     pub(super) fn seek(&mut self, descriptor: u64, offset: u64, whence: u64) -> i64 {
         if let Some(file) = self.dri_of(descriptor) {
             return self.dri_seek(&file, offset, whence);
+        }
+        if let Some(fds::Special::Mem(mem)) = self.special_of(descriptor) {
+            return mem.seek(offset, whence);
         }
         let size = self.memfd_of(descriptor).map(|f| f.size());
         let Some(file) = self.file(descriptor) else { return EBADF };

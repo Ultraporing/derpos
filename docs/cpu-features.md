@@ -67,22 +67,53 @@ its registers when the call is over, over the call's result. As on Windows a new
 child started suspended with its entry point and the process block. The CONTEXT of an exception holds the x87 and XMM
 registers, which derpbase's dispatcher stores there. A suspended thread does not outlive its program.
 
+## Debugging and tracing (Linux programs)
+
+`ptrace` as gdb and strace use it on 64 and 32 bit programs: `TRACEME`, `ATTACH`, `SEIZE`, `INTERRUPT`, `LISTEN`,
+`DETACH`, `KILL`, continuing with or without a signal, single steps, system call stops (`SYSCALL`, `SYSEMU`,
+`GET_SYSCALL_INFO`), memory (`PEEK`/`POKE`, also into read-only code), general, x87/SSE and XSAVE registers, the debug
+registers through `struct user`, signal information and mask, and the events of fork, vfork, clone, exec and exit.
+Who may be traced follows Linux with Yama's `ptrace_scope` 1: a descendant, a program that asked for it (`TRACEME`,
+`PR_SET_PTRACER`), and only within the programs of one `run`. Never a Windows program, one that is not dumpable, or
+kernel memory and addresses; registers a tracer sets are filtered like those of a signal frame.
+
+Without `ptrace` requests: `/proc/<pid>/mem` and `process_vm_readv`/`writev` with the permission of attaching (or as
+the tracer; `process_vm_*` keep to the rights of
+the pages, `mem` and `ptrace` do not), `/proc/<pid>/maps`, `auxv`, `status` (with `TracerPid`), `task/<tid>/` and `exe`. Job control: the stop
+signals stop a program until `SIGCONT`, `wait4`/`waitid` tell of both (`WUNTRACED`, `WCONTINUED`), tracees have group
+stops and `PTRACE_LISTEN`. A call that a stop or a tracer interrupted goes on where no handler ran.
+
+Tried with the real tools: gdb 18 (static) runs, breaks, steps, watches and follows threads; strace 7.2 (Alpine) with
+`-f` traces 64 bit programs. gdb needs `set startup-with-shell off` (there is no `/bin/sh`). One difference in favour
+of the program: a tracer that ends before its `PTRACE_ATTACH` took effect leaves it running, where Linux leaves it
+stopped.
+
 ## Performance events (Linux programs)
 
-`perf_event_open` as with `perf_event_paranoid` 2: `exclude_kernel` is required. Software events (clocks, context
-switches, migrations, page faults), up to four breakpoints or watchpoints, and hardware and raw events where the
-processor has a performance monitoring unit that DerpOS knows (Intel's architectural one, AMD's core counters), else
-`ENOENT`. Events belong to a thread of the program or of one it forked, with groups, `inherit` and `enable_on_exec`;
-more hardware events than counters take turns at each task switch and timer tick. `sigtrap` needs `remove_on_exec`. `mmap` gives the page for reading with RDPMC.
-Every counter a program could reach that is not its own is off and zero. No software emulator here has a PMU: **the
-counter driver and RDPMC have never run** (hardware test list).
+`perf_event_open` with Linux's `perf_event_paranoid`, the setting `security.perf_event_paranoid` (default 2, readable
+in `/proc/sys/kernel`): programs count their own threads and those of one they forked, with `exclude_kernel`. Events of
+a whole CPU (pid -1), which show what other programs do, need 0 or less; only the person at the keyboard can lower it
+(`settings set`, the Config right). Software events (clocks, context switches, migrations, page faults), up to four
+breakpoints or watchpoints, and hardware and raw events where the processor has a performance monitoring unit that
+DerpOS knows (Intel's architectural one, AMD's core counters), else `ENOENT`. Groups, `inherit`, `enable_on_exec`,
+`sigtrap` (with `remove_on_exec`) and `O_ASYNC` signals work. `mmap` gives the control page (also for RDPMC) and a ring
+buffer: clock, page fault and breakpoint events write `PERF_RECORD_SAMPLE` (IP, TID, TIME, ADDR, ID, CPU, PERIOD,
+READ, user call chain by frame pointers) and `PERF_RECORD_LOST`, `poll`/`epoll` wake, `SET_OUTPUT` shares a buffer.
+Only user mode is sampled: no address of the kernel gets out. Every counter a program could reach that is not its own
+is off and zero. No software emulator here has a PMU: **the counter driver and RDPMC have never run** (hardware test
+list).
+
+`arch_prctl` answers for CPUID faulting, shadow stacks and the XSAVE permission of guests as Linux does on a processor
+without CPUID faulting and CET.
 
 ## Differences from Linux and Windows
 
-- No sampling into a ring buffer (`sample_period` only for breakpoints: `sigtrap` or an `O_ASYNC` signal without
-  records), no `ptrace`, no system wide or kernel counting.
+- `perf_event_open`: no samples of hardware events (`EOPNOTSUPP` with a sample period), no kernel samples or kernel
+  call chains, no `mmap`/`comm`/`task` records, user registers or stack dumps.
+- `ptrace`: `PEEKSIGINFO` and `GET_THREAD_AREA` are not there. `execve` cannot change between 64 and 32 bit, so a
+  64 bit debugger or tracer cannot start a 32 bit program.
+- Job control: no process groups, sessions or `^Z` from the terminal.
 - RDPMC faults in Windows programs, as on Windows.
-- `ARCH_REQ_XCOMP_GUEST_PERM` and shadow stack calls of `arch_prctl` are not there.
 
 ## Guests
 
@@ -95,7 +126,8 @@ counters. DOS programs are told of FPU, TSC, CX8, CMOV and MMX.
 `derptool regress --only cpu-isa` runs `hello-std isa` and `hello-winstd isa`: each instruction that CPUID names in a
 child of its own, then the state tests, on QEMU `max` (two processors) and `core2duo`, and on Bochs' Sapphire Rapids
 when `BOCHS_DIR` is set. The 32 bit signal frame and CONTEXT are checked by the `stick` group (`XLIBC.ELF`,
-`Z32C.EXE`), guest protection keys by `vmtest` (AMD-V). `cpu-isa` also suspends, reads and changes threads
+`Z32C.EXE`), `ptrace`, sampling and whole CPU events by the `debug` group (`hello-std trace` and `sample`,
+`xlibc.elf trace`; their lines are the same on Linux), guest protection keys by `vmtest` (AMD-V). `cpu-isa` also suspends, reads and changes threads
 (`hello-winstd isa`) and opens performance events (`hello-std isa`). Guest AVX-512, AMX and WAITPKG have not run (no
 emulator here offers them to a guest), and QEMU does not check alignment (Bochs does). QEMU's software emulation has
 no AVX-512, WAITPKG, APX or AMX. Bochs 3.1 reports neither

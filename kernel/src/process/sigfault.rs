@@ -12,7 +12,7 @@ const SIGSEGV: u64 = 11;
 pub(super) const SIGCHLD: u64 = 17;
 
 /// The signal of a CPU exception in user mode and its `si_code`, as Linux gives them.
-fn signal_of(vector: u64, error: u64) -> (u64, i32) {
+pub(super) fn signal_of(vector: u64, error: u64) -> (u64, i32) {
     match vector {
         0 => (SIGFPE, 1),  // FPE_INTDIV
         1 => (SIGTRAP, 2), // TRAP_TRACE
@@ -103,6 +103,10 @@ impl Process {
     /// The signals a waiting call has to give up for: not the ignored ones.
     pub(super) fn waking_signals(&self) -> u64 {
         let mut ready = self.ready_signals();
+        // as on Linux a traced thread stops for every signal, also one that would be ignored
+        if ready != 0 && super::trace::mine(self).is_some() {
+            return ready;
+        }
         let mut waking = 0;
         while ready != 0 {
             let signal = ready.trailing_zeros() as u64 + 1;
@@ -129,6 +133,17 @@ impl Process {
 /// SIGCHLD, SIGCONT, SIGURG, SIGWINCH.
 pub(super) fn ignored_by_default(signal: u64) -> bool {
     matches!(signal, 17 | 18 | 23 | 28)
+}
+
+/// The waits with a time or a mask of their own, which start again only where no handler runs: poll, select, pause,
+/// nanosleep, rt_sigsuspend, a futex wait, clock_nanosleep, pselect6, ppoll.
+pub(super) fn restarts_unhandled(number: u64) -> bool {
+    matches!(number, 7 | 23 | 34 | 35 | 130 | 202 | 230 | 270 | 271)
+}
+
+/// The same calls of a 32 bit program.
+pub(super) fn restarts_unhandled32(number: u32) -> bool {
+    matches!(number, 29 | 72 | 142 | 162 | 168 | 179 | 240 | 267 | 308 | 309 | 407 | 413 | 414 | 422)
 }
 
 /// The 64 bit calls that start again after a handler with `SA_RESTART`: read, write, ioctl, readv, writev, wait4,
