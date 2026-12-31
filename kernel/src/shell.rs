@@ -13,6 +13,11 @@ pub mod deskterm;
 mod help;
 mod limits;
 mod line;
+
+/// A command that asks a question reads the answer like a command line.
+pub(crate) fn ask_line(files: &mut crate::files::Files) -> alloc::string::String {
+    line::read_line(files)
+}
 mod linux;
 mod linuxjobs;
 mod mux;
@@ -361,6 +366,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
         "cpuinfo" => crate::shellcmd::cpuinfo(),
+        "firmware" => crate::shellcmd::firmware(args, files),
         "virt" => crate::shellcmd::virt(),
         "display" => crate::shellcmd::display(args),
         "vmtest" => crate::vm::vmtest(),

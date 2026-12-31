@@ -89,17 +89,3 @@ void netif_set_tso_max_segs(struct net_device *dev, unsigned int segs)
 void netif_set_tso_max_size(struct net_device *dev, unsigned int size)
 {
 }
-
-// no firmware files: a driver that can do without says so and goes on. (Not through <linux/firmware.h>: whether
-// that header declares these or defines them empty depends on the module's configuration.)
-int firmware_request_nowarn(const void **fw, const char *name, struct device *device);
-int firmware_request_nowarn(const void **fw, const char *name, struct device *device)
-{
-	*fw = NULL;
-	return -ENOENT;
-}
-
-void release_firmware(const void *fw);
-void release_firmware(const void *fw)
-{
-}

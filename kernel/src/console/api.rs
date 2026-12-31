@@ -110,6 +110,11 @@ pub fn capturing() -> bool {
     mine(|c| c.capture.is_some())
 }
 
+/// Is what is printed collected for a pipe or a file? A question could then not be read before it is answered.
+pub fn redirected() -> bool {
+    mine(|c| c.redirect.is_some())
+}
+
 /// Stops drawing text (the serial mirror continues) until `end_capture`.
 pub fn start_capture() {
     mine(|c| c.capture = Some(Vec::new()));

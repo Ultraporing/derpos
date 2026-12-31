@@ -19,19 +19,10 @@ const SERVICE: &str = "ip-info.com/json_lite";
 const LIMIT: usize = 4096;
 pub const NOTICE: &str = "This asks ip-info.com, which sees your public IP address.";
 
-fn target(text: &str) -> Result<(web::Url, String), String> {
-    let text = text.strip_prefix("https://").unwrap_or(text);
-    let (name, rest) = text.split_once('@').map_or((None, text), |(n, r)| (Some(n), r));
-    let url = web::Url::parse(&format!("https://{rest}"))?;
-    let address = url.host.clone();
-    let host = name.map_or_else(|| url.host.clone(), String::from);
-    Ok((web::Url { host, ..url }, address))
-}
-
 /// Asks the service. Blocks on the network: never call it on the desktop's thread.
 pub fn lookup() -> Result<Place, String> {
     let service = crate::vars::variable_get("LOCATION_URL").unwrap_or_else(|| String::from(SERVICE));
-    let (url, address) = target(&service)?;
+    let (url, address) = web::Url::named(&service)?;
     let ip = net::resolve(&address)?;
     let response = web::get(&url, ip, LIMIT)?;
     if response.status != 200 {

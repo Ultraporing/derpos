@@ -261,13 +261,13 @@ pub fn g_net_cards(r: &mut R) {
 }
 
 /// https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust.
-struct Tls {
-    port: u16,
-    ca: PathBuf,
+pub(super) struct Tls {
+    pub(super) port: u16,
+    pub(super) ca: PathBuf,
     _srv: Qemu, // killed when the group ends, also on an abort
 }
 
-fn tls_setup(r: &R) -> Option<Tls> {
+pub(super) fn tls_setup(r: &R) -> Option<Tls> {
     let have = Command::new("openssl")
         .arg("version")
         .stdout(Stdio::null())

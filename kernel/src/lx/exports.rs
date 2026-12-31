@@ -283,7 +283,9 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_pci_msix" => dk_pci_msix as *const () as u64,
         "dk_pci_taken" => dk_pci_taken as *const () as u64,
         _ => {
-            let other = super::threads::address(name).or_else(|| super::usbdk::address(name));
+            let other = super::threads::address(name)
+                .or_else(|| super::usbdk::address(name))
+                .or_else(|| super::firmware::address(name));
             return other.or_else(|| crate::process::dri_address(name));
         }
     })

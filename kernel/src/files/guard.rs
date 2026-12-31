@@ -31,7 +31,10 @@ pub(super) fn folded(path: &str) -> alloc::string::String {
 
 /// Is this one of DerpOS's own files that no program may see? `path` is absolute and normalized.
 pub fn private(path: &str) -> bool {
-    matches!(folded(path).as_str(), "/derpos.conf" | "/derpos.users")
+    let p = folded(path);
+    // a record of an accepted firmware licence is the user's word, not a program's
+    let accepted = p.starts_with("/firmware/") && p.ends_with(".accepted");
+    accepted || matches!(p.as_str(), "/derpos.conf" | "/derpos.users")
 }
 
 /// Would this change touch a boot file? `removal`: `path` is removed or renamed (a folder with all it holds).

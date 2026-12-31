@@ -1,5 +1,6 @@
 // The smallest real PCI driver: takes the e1000, maps its registers and reads the status register.
 #include <linux/module.h>
+#include <linux/firmware.h>
 #include <linux/pci.h>
 #include <linux/dma-mapping.h>
 #include <linux/gfp.h>
@@ -40,6 +41,19 @@ static void test_memory(struct pci_dev *dev)
 	}
 }
 
+// request_firmware: a name DerpOS does not know is refused, the test file comes if the user installed it
+static void test_firmware(struct device *dev)
+{
+	const struct firmware *fw;
+	int unknown = request_firmware(&fw, "derptest/none.bin", dev);
+	int error = request_firmware(&fw, "derptest/alias.bin", dev);
+
+	pr_info("probe: firmware unknown %d, test file %d, %zu bytes, first %02x\n", unknown, error,
+		error ? 0 : fw->size, error ? 0 : fw->data[0]);
+	if (!error)
+		release_firmware(fw);
+}
+
 static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 {
 	void __iomem *registers;
@@ -56,6 +70,7 @@ static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 	test_own_phylink();
 	test_own_lan();
 	test_threads();
+	test_firmware(&dev->dev);
 	return 0;
 }
 

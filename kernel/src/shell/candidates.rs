@@ -132,6 +132,7 @@ pub const COMMANDS: &[&str] = &[
     "trap",
     "true",
     "truncate",
+    "firmware",
     "trust",
     "tty",
     "twoconn",

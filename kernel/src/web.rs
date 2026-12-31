@@ -108,6 +108,17 @@ impl Url {
         }
         Ok(Url { secure, host: host.into(), port, path: path.into() })
     }
+
+    /// `https://[name@]host[:port]/path`: the URL with `name` (what the certificate and `Host` must say) as its
+    /// host, and the address to connect to. For the sources the user can replace (tests, mirrors).
+    pub fn named(text: &str) -> Result<(Url, String), String> {
+        let text = text.strip_prefix("https://").unwrap_or(text);
+        let (name, rest) = text.split_once('@').map_or((None, text), |(n, r)| (Some(n), r));
+        let url = Url::parse(&format!("https://{rest}"))?;
+        let address = url.host.clone();
+        let host = name.map_or_else(|| url.host.clone(), String::from);
+        Ok((Url { host, ..url }, address))
+    }
 }
 
 pub struct Response {
