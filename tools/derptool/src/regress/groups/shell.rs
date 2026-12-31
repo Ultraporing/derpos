@@ -40,6 +40,21 @@ pub const SHELL: Group = Group {
     run: g_shell,
 };
 
+pub const NATIVE: Group = Group {
+    name: "native",
+    needs: PROGS | COPY,
+    heavy: false,
+    weight: 20,
+    checks: &[
+        "native: the SDK's template program passes (memory, files, threads, sockets, clock) and gets its arguments",
+        "native: a program without the DerpOS mark or with a newer ABI is refused with its reason",
+        "native: a failed check is shown, and a report that cannot be written is said",
+        "native: testreport writes versions, machine, results and refusals, but no paths",
+        "native: testreport runs the DerpOS programs of a folder",
+    ],
+    run: g_native,
+};
+
 pub const STICK: Group = Group {
     name: "stick",
     needs: PROGS | COPY,

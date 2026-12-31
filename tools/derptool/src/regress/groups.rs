@@ -34,6 +34,7 @@ pub struct Group {
 /// group go by it).
 pub const GROUPS: &[Group] = &[
     shell::SHELL,
+    shell::NATIVE,
     devices::DOS,
     devices::DOS_DPMI,
     devices::VTX,

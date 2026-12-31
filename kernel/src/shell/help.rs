@@ -69,6 +69,7 @@ dns <name>  look up an address
 dhcp      ask for an address again
 guest [-m MiB] [-p N] [-t seconds] [-c \"args\"] [-d disk] [-o system | <bzImage> [initrd] | -f <OVMF>]  boot a Linux, or UEFI firmware, in a virtual machine (Ctrl+] stops it)
 run <file> [args]  start a program (--listen first: a Linux program may serve the network; Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
+native <program> [args]  a DerpOS program (SDK: docs/sdk.md); testreport [-o <file>] <program|folder>...  run native tests and write report.txt for an issue
 linux <program> [args]  a program of an installed Linux (found by itself; -l [part] lists, -s <v> picks, --listen: server)
 ps, kill <number>, wait [%number]  programs in the background (their files are served at the prompt); wait until they end
 edit <file>  text editor (Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G help, Ctrl+X exit); less <file>, more <file>  page through a text (also after a pipe)

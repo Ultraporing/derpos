@@ -223,6 +223,7 @@ impl Process {
             37 => self.alarm(a),
             38 => self.itimer(a, Some(b), c, true),
             25 => self.mremap(a, b, c, d),
+            super::native::REPORT => self.report_check(a, b, c),
             _ => ENOSYS,
         }
     }

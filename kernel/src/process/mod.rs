@@ -32,6 +32,7 @@ mod loader;
 mod maphint;
 mod memory;
 mod named;
+mod native;
 mod pipe;
 mod poll;
 mod procdir;
@@ -69,8 +70,9 @@ pub use jobs::{
     job_info, job_list, job_running, kill_job, next_background_request, start_background, start_interactive,
     take_finished, wake_background,
 };
+pub use native::{ABI as NATIVE_ABI, Results, accept as accept_native, mark as native_mark, report_name};
 pub use request::{NOT_OF_SYSTEM, Request, Response, encode_listing};
-pub use run::run;
+pub use run::{run, run_checked};
 use sigfault::exit_code_of;
 use signals::killed_for;
 pub use space::{user_page, write_to_restricted};
@@ -193,6 +195,7 @@ const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 pub struct Process {
     root: u64,
     low: bool,                   // it has memory in `LOW_START..LOW_END`
+    native: bool,                // it carries the DerpOS mark (native.rs)
     compat_root: u64,            // a 32 or 16 bit program: its own view of its memory (elf32.rs), else 0
     win16: Option<win16::Win16>, // a 16 bit Windows program: its segments
     win32: Option<win32::Win32>, // a 32 bit Windows program: its imports
@@ -247,6 +250,7 @@ struct Shared {
     loopback: sock::Table,             // the ports of this run's loopback (sock/loopback.rs)
     inet: Arc<sock::Count>,            // how many internet sockets this run holds
     console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll
+    results: Lock<Results>,            // what a native program's tests reported (native.rs)
 }
 
 /// What belongs to one process (the first and the ones made by fork).
@@ -333,6 +337,7 @@ impl Process {
         let mut p = Box::new(Process {
             root: 0,
             low: false,
+            native: false,
             compat_root: 0,
             win16: None,
             win32: None,
