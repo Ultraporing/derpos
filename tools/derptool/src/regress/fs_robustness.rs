@@ -18,6 +18,8 @@ pub(super) const CHECKS: &[&str] = &[
     "fs robustness: xfs-1k takes damaged volumes",
     "fs robustness: hfsplus takes damaged volumes",
     "fs robustness: apfs takes damaged volumes",
+    "fs robustness: xfs-parent survives power cuts",
+    "fs robustness: xfs-parent takes damaged volumes",
 ];
 
 pub(super) fn g_fs_robustness(r: &mut R) {

@@ -5,6 +5,7 @@ use super::Txn;
 use super::dir::Directory;
 use super::dirbuild::Entry;
 use super::inode::{Dinode, LOCAL};
+use super::parent::Link;
 use crate::block::Result;
 use crate::xfs::{TYPE_DIR, TYPE_FILE, TYPE_MASK};
 use alloc::vec::Vec;
@@ -58,6 +59,7 @@ impl Txn<'_> {
         if group != 0 {
             inode.raw[12..16].copy_from_slice(&parent.inode.raw[12..16]);
         }
+        self.relink(&mut inode, None, Some(Link { folder: &parent.inode, name: place.name }))?;
         if folder {
             inode.set_links(2);
             let empty = Directory { parent: place.dir, entries: Vec::new() };
@@ -85,6 +87,7 @@ impl Txn<'_> {
             }
             Self::count_link(&mut parent, -1)?;
         } else if inode.links() > 1 {
+            self.relink(&mut inode, Some(Link { folder: &parent.inode, name: place.name }), None)?;
             inode.set_links(inode.links() - 1);
             inode.touch(false);
             self.put_inode(inode)?;
@@ -113,6 +116,8 @@ impl Txn<'_> {
                 return Err("that name is taken");
             }
             old.list.entries[at].name = to.name.to_vec();
+            let was = Link { folder: &old.inode, name: from.name };
+            self.relink(&mut inode, Some(was), Some(Link { folder: &old.inode, name: to.name }))?;
             inode.touch(false);
             self.put_inode(inode)?;
             return self.put_folder(old);
@@ -124,6 +129,8 @@ impl Txn<'_> {
         let mut entry = old.list.entries.remove(at);
         entry.name = to.name.to_vec();
         new.list.entries.push(entry);
+        let was = Link { folder: &old.inode, name: from.name };
+        self.relink(&mut inode, Some(was), Some(Link { folder: &new.inode, name: to.name }))?;
         if inode.is_dir() {
             let mut list = self.read_directory(&inode)?;
             list.parent = to.dir;

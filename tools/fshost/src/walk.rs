@@ -64,6 +64,8 @@ pub fn tree(fs: &mut dyn FileSystem) -> Tree {
                         }
                         format!("{} bytes, {:016x}", data.len(), hash(&data))
                     }
+                    // a device, a pipe or a socket has no content
+                    Err("not a regular file") => "special file".to_string(),
                     Err(e) => format!("error: {e}"),
                 },
             };

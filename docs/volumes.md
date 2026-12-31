@@ -246,10 +246,17 @@ cleanly. Without `-w` it mounts, and shows the state before the replay, which ma
 Block sizes of 1, 2 and 4 KiB are written, with directory blocks of 4 KiB (the `mkfs.xfs` default). Such a directory
 block that Linux spread over separate blocks stays where it is, so names can be removed from a full volume.
 
+Parent pointers and the metadata directory (both defaults of `mkfs.xfs` 7) are written too: each name of a file is
+also kept as an attribute in its inode, and the data moves over if a longer name needs the room. Attributes that no
+longer fit into the inode are Linux's business: such a file (with many hard links, or large other attributes) cannot
+be renamed or lose one of several names; removing its last name works if they are not in an attribute tree. The names
+leave the data of a file at least 56 bytes of its inode (a longer name than that is refused). There an extent tree has
+three leaves at most: about 750 extents (about 170 with 1 KiB blocks) instead of 5000 for a file or folder whose names
+and attributes take that much room.
+
 Refused for writing, with a message (reading still works): XFS version 4, blocks larger than 4 KiB, directory
-blocks of another size than 4 KiB, quotas, a realtime device, an external log, parent pointers, the metadata directory
-(both are defaults of `mkfs.xfs` 7: format with `-n parent=0 -m metadir=0` for a volume DerpOS can write),
-case-insensitive names and unknown features. Refused per operation: immutable and append-only files, a file whose
+blocks of another size than 4 KiB, quotas, a realtime device, an external log, case-insensitive names and unknown
+features. Refused per operation: immutable and append-only files, a file whose
 free space is so fragmented that it would need more than about 5000 extents (about 1100 with 1 KiB blocks), extended attributes too large to
 remove, a damaged structure (checksums are verified before anything is changed). Extended attributes of new files are
 not created (no SELinux label). Empty inode chunks are not given back.
