@@ -72,6 +72,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         file
     };
     let (big, bigger) = (grown(96 << 20, "big.exe"), grown(300 << 20, "bigger.exe"));
+    let forged_tls = work.join("tlsforged.exe");
+    let data = fs::read(&winstd).ok().and_then(|d| super::tlsforged::forge(&d));
+    let data = data.unwrap_or_else(|| fatal("cannot make the program with a forged TLS index"));
+    fs::write(&forged_tls, data).unwrap_or_else(|e| fatal(&format!("tlsforged.exe: {e}")));
     let testdll = windows("userland/windows/windll", "testdll.dll");
     let (broken, partner) = (work.join("zbroken.dll"), work.join("zbrpeer.dll"));
     let pair = fs::read(&testdll).ok().and_then(|d| super::brokendll::pair(&d));
@@ -173,6 +177,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("WINSTD.EXE={}", winstd.display()),
             format!("ZBIG.EXE={}", big.display()),
             format!("ZBIGGER.EXE={}", bigger.display()),
+            format!("ZTLSIDX.EXE={}", forged_tls.display()),
             format!("TESTDLL.DLL={}", testdll.display()),
             format!("OTHER.DLL={}", testdll.display()),
             format!("ZBROKEN.DLL={}", broken.display()),

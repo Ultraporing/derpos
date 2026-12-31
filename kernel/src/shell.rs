@@ -220,14 +220,6 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             for line in mem::map_lines() {
                 println!("{line}");
             }
-            match mem::low_end() {
-                0 => println!(
-                    "programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"
-                ),
-                end => {
-                    println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free")
-                }
-            }
         }
         "bench" => crate::bench::run(args, runtime, files),
         "security" => {
@@ -236,6 +228,17 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("kernel write protect (CR0.WP): {}", word(wp));
             println!("no-execute pages (EFER.NXE):   {}", word(nx));
             println!("SMEP (no kernel code from user pages): {}", if smep { "on" } else { "not offered by this CPU" });
+            let kernel = crate::paging::lower_half_empty(task::kernel_root());
+            match crate::process::starts_without_identity_map() {
+                Some(program) => {
+                    let gone = if kernel && program { "not" } else { "STILL" };
+                    println!("identity map: {gone} in the page tables of the kernel and of programs");
+                }
+                None => println!("identity map: could not check (no memory for a program's page tables)"),
+            }
+            let image = crate::paging::image_is_protected(task::kernel_root());
+            let split = if image { "none both writable and executable" } else { "NOT protected" };
+            println!("kernel image pages:            {split}");
             if crate::phys::check() {
                 let base = crate::phys::BASE;
                 println!("physical memory map: at {base:#x}, supervisor only, not executable");
@@ -337,11 +340,17 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "crash" => unsafe { core::arch::asm!("ud2") },
         // The ACPI calls are only reached if the firmware returns.
         "reboot" => {
-            (runtime.reset_system)(efi::RESET_COLD, 0, 0, core::ptr::null());
+            {
+                let _identity = task::IdentityMap::enter(); // the firmware's code and data are there
+                (runtime.reset_system)(efi::RESET_COLD, 0, 0, core::ptr::null());
+            }
             println!("reboot failed: {}", acpi::reset());
         }
         "shutdown" => {
-            (runtime.reset_system)(efi::RESET_SHUTDOWN, 0, 0, core::ptr::null());
+            {
+                let _identity = task::IdentityMap::enter(); // the firmware's code and data are there
+                (runtime.reset_system)(efi::RESET_SHUTDOWN, 0, 0, core::ptr::null());
+            }
             println!("shutdown failed: {}", acpi::power_off());
         }
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),

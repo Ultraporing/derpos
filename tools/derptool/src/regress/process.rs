@@ -289,7 +289,7 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
             && on[3].contains("joined 8002000")
             && on[4].contains("child ended by signal 15"),
     );
-    r.check("memmap shows the reserved range", on[6].contains("is kept free"));
+    r.check("memmap lists the firmware's memory", on[6].contains("runtime data"));
     r.check("program seeks", o[18].contains("seek OK"));
     r.check(
         "big file (3 MiB) written in pieces, patched, read back by range",

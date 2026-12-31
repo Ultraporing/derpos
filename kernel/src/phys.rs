@@ -1,10 +1,10 @@
 //! The boundary between physical addresses (what page tables, devices and firmware tables speak) and the pointers
 //! the kernel uses for them. All RAM and device memory is reached through the physical map in the upper half
-//! (paging.rs: the same tables as the identity map, without execution), so no code may take one number for the other.
+//! (paging.rs, without execution), so no code may take one number for the other.
 //!
 //! The heap, and with it every stack, is in the physical map; the kernel image has a window of its own
-//! (`higher.rs`). The identity map stays for the firmware's runtime services and the Linux modules: a pointer into
-//! it is the physical address, which `virt_to_phys` also accepts.
+//! (`higher.rs`). Only the firmware's runtime services and the Linux modules see an identity map (`task::IdentityMap`):
+//! a pointer of theirs is the physical address, which `virt_to_phys` also accepts.
 
 use crate::higher::WINDOW;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -49,7 +49,7 @@ pub fn of<T: ?Sized>(pointer: *const T) -> u64 {
     virt_to_phys(pointer as *const u8 as u64)
 }
 
-/// For the `hardening` command: the map is there, and reads there what the identity map reads.
+/// For the `security` command: the map is there, and shows the kernel's own memory.
 pub fn check() -> bool {
     static PROBE: AtomicU64 = AtomicU64::new(0x4465_7270_5068_7973);
     let at = of(&PROBE as *const AtomicU64);
