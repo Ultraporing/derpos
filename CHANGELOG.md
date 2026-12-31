@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Tests: a CI boot with virtio-gpu-pci once stayed in the UEFI firmware, before it loaded DerpOS. `derptool
+  drive` now writes such a machine's state to `boot-failure.txt` (kept by CI) and starts it once more; a machine whose
+  boot image was started is not tried again.
 - GPU stage 3, first step (#321): `derptool mesa` builds Mesa (lavapipe, venus, llvmpipe, virgl) for musl; its Vulkan
   compute test passes on DerpOS and, with Linux's virtio-gpu driver, OpenGL ES renders through virgl on the host's GPU.
   For it Linux programs have `memfd_create`, the futex requeue operations (condition variables no longer hang) and the

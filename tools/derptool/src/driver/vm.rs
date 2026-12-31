@@ -83,8 +83,8 @@ pub fn accel_args() -> Vec<String> {
 impl Vm {
     /// Prepares the work dir, launches QEMU, connects and waits for the first shell prompt.
     pub fn start(cfg: &VmConfig) -> Res<Vm> {
-        let mut vm = Vm::launch(cfg)?;
-        if !vm.until(b"derp> ", 120.0) {
+        let (vm, ready) = Vm::boot(cfg)?;
+        if !ready {
             return Err(format!("no shell prompt\n{}", vm.log_text()));
         }
         Ok(vm)
