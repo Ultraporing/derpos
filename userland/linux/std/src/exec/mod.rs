@@ -2,6 +2,7 @@
 //! that is not the first one and under `ptrace`. Every line says `true` on Linux too.
 
 mod hostile;
+mod review;
 mod trace;
 
 use std::ffi::{CString, c_char, c_int, c_long};
@@ -168,6 +169,7 @@ fn drive() {
     say("threads that exec at once", raced);
     hostile::run();
     trace::run();
+    review::run();
     println!("exec: done");
 }
 
@@ -182,6 +184,7 @@ pub fn run(args: &[String]) -> i32 {
             if pid == Some(own) && gettid() == own { 44 } else { 1 }
         }
         Some("last") => 55,
+        Some("held") => review::held(),
         None => {
             drive();
             0

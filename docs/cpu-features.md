@@ -89,7 +89,7 @@ signals stop a program until `SIGCONT`, `wait4`/`waitid` tell of both (`WUNTRACE
 stops and `PTRACE_LISTEN`. A call that a stop or a tracer interrupted goes on where no handler ran.
 
 Tried with the real tools: gdb 18 (static) runs, breaks, steps, watches and follows threads; strace 7.2 (Alpine) with
-`-f` traces 64 bit programs. gdb needs `set startup-with-shell off` where there is no `/bin/sh`
+`-f` traces 64 bit programs. gdb starts programs through `/bin/sh`, which DerpOS has
 ([linux-programs.md](linux-programs.md#binsh)). One difference in favour
 of the program: a tracer that ends before its `PTRACE_ATTACH` took effect leaves it running, where Linux leaves it
 stopped.

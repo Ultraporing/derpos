@@ -40,8 +40,14 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm flex bison bc libelf-dev libssl-dev
           sh kernel/lx/build.sh "$RUNNER_TEMP/lxwork" "$RUNNER_TEMP/lxmodules"
+      - name: Build /bin/sh for Linux programs (dash, static, from its pinned source)
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          sh userland/dash/build.sh "$RUNNER_TEMP/dashwork" "$GITHUB_WORKSPACE/.scratch/dash/out"
       - name: Build the Rust kernel
         working-directory: kernel
+        env:
+          DERP_SH_REQUIRED: 1
         run: |
           rustup target add x86_64-unknown-uefi x86_64-pc-windows-msvc i686-pc-windows-msvc
           cargo build --release

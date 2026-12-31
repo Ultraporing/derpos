@@ -1,5 +1,6 @@
 //! Opening, stat, seek and close, and the file server requests.
 
+use super::binsh;
 use super::dri::EBUSY;
 use super::*;
 
@@ -24,6 +25,9 @@ impl Process {
                     | Request::ReadAt(..)
                     | Request::InOverlay(_)
             );
+        // DerpOS's own /bin/sh stands in where there is none (binsh.rs)
+        let stands = (!self.confined()).then(|| binsh::stands(&request)).flatten();
+        let asked = stands.map(|what| (what, binsh::part(&request)));
         let request = match changed.is_some() || reads {
             true => Request::Guarded(self.own_program(), Box::new(request)),
             false => request,
@@ -41,6 +45,10 @@ impl Process {
         };
         self.shared.asking.store(false, Ordering::Release);
         task::wake(key(&self.shared.asking));
+        let response = match asked {
+            Some((what, part)) => binsh::answer(what, part, response),
+            None => response,
+        };
         if let (Some(path), Err(error)) = (changed, &response) {
             self.write_refused(&path, error);
         }
@@ -281,6 +289,10 @@ impl Process {
             return self.list(if name == ".." { path } else { parent }).map(|_| (b'd', 0));
         }
         let entries = self.list(parent)?;
+        // a volume without a /bin still has the folder of DerpOS's /bin/sh
+        if binsh::folder(path) && !entries.iter().any(|e| e.0.eq_ignore_ascii_case(name)) {
+            return Ok((b'd', 0));
+        }
         // exact match first; the Windows filesystems ignore case, so DerpOS does too if nothing else fits
         let found = entries
             .iter()

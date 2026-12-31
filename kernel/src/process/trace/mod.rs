@@ -6,6 +6,7 @@
 //! `ptrace_scope` 1: a descendant, a child that asked for it (`PTRACE_TRACEME`), or one that allowed the tracer with
 //! `PR_SET_PTRACER`; never one that made itself undumpable, never a Windows program.
 
+mod attach;
 mod exec;
 mod memory;
 mod regs;
@@ -244,7 +245,9 @@ pub(super) fn thread_gone(p: &Process, last: bool, code: i32) {
         let tracer = record.state.lock().tracer;
         // the parent's own `wait4` reports the end of a child
         let child = p.own.first.load(Ordering::Acquire) == record.tid() && tracer == p.parent_id();
-        if child {
+        // the first thread that another one's `execve` ends is no end to tell: its id lives on
+        let replaced = record.tid() == p.id && p.replaced();
+        if child || replaced {
             forget(&p.shared, &record);
         } else {
             let status = wait::ended_status(code);

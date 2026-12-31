@@ -59,6 +59,26 @@ unsafe fn report(args: [*const c_char; 3]) -> c_int {
             c"64 to 32: threads and storage",
             started && pthread_join(thread, core::ptr::null_mut()) == 0 && seen == pid,
         );
+        let mut line = [0u8; 64];
+        let cmdline = open(c"/proc/self/cmdline".as_ptr(), 0);
+        let length = read(cmdline, line.as_mut_ptr(), line.len());
+        close(cmdline);
+        let expected = c"xlibc.elf".as_ptr();
+        // the first two arguments, each with its NUL
+        say(
+            c"64 to 32: cmdline",
+            length > 15
+                && strcmp(line.as_ptr().cast(), expected) == 0
+                && strcmp(line.as_ptr().add(10).cast(), c"exec".as_ptr()) == 0,
+        );
+        // `execve` (11) with arrays that cannot be read
+        let program = c"./musl.elf".as_ptr();
+        let good = [program, core::ptr::null()];
+        say(c"32 bit: an unreadable argument array is refused", refused(syscall(11, program, 8usize, 0usize), 14));
+        say(
+            c"32 bit: an unreadable environment array is refused",
+            refused(syscall(11, program, good.as_ptr(), 8usize), 14),
+        );
         setenv(c"MARK".as_ptr(), c"32".as_ptr(), 1);
         become_program(c"./musl.elf", &[c"back".as_ptr(), args[0], args[1], args[2]])
     }
@@ -91,7 +111,31 @@ unsafe fn trace() -> c_int {
         ptrace(7, pid, 0, 0);
         let ended = waitpid(pid, &mut status, 0) == pid && status == 1 << 8;
         say(c"32 bit tracer: end", ended);
+        poke();
         0
+    }
+}
+
+/// `PTRACE_POKEUSER` of `edx` in a 64 bit child: the upper halves of its other registers stay.
+unsafe fn poke() {
+    unsafe {
+        let pid = fork();
+        if pid == 0 {
+            ptrace(0, 0, 0, 0);
+            raise(19);
+            _exit(become_program(c"./musl.elf", &[c"held".as_ptr()]))
+        }
+        let mut status = 0;
+        waitpid(pid, &mut status, 0);
+        ptrace(7, pid, 0, 0);
+        waitpid(pid, &mut status, 0); // the SIGTRAP of its `execve`
+        ptrace(7, pid, 0, 0);
+        waitpid(pid, &mut status, 0); // its own SIGSTOP
+        let stopped = status == 0x137F;
+        let poked = ptrace(6, pid, 8, 0x55) == 0;
+        ptrace(7, pid, 0, 0);
+        let ended = waitpid(pid, &mut status, 0) == pid && status == 0;
+        say(c"32 bit tracer: poke of one register", stopped && poked && ended);
     }
 }
 
@@ -117,6 +161,8 @@ pub unsafe fn run(argc: c_int, argv: *const *const c_char) -> c_int {
             // under a tracer: one call of this program, then back to 64 bit
             sched_yield();
             become_program(c"./musl.elf", &[c"last".as_ptr()])
+        } else if is(c"shell") {
+            crate::shell::run()
         } else if is(c"trace") {
             trace()
         } else {

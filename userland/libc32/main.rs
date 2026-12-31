@@ -9,6 +9,7 @@ mod events;
 mod exec;
 mod faults;
 mod maps;
+mod shell;
 mod signals;
 mod sockets;
 mod timers;
@@ -217,6 +218,10 @@ unsafe fn threads() {
         printf(c"libc: clone %s\n".as_ptr(), word(refused_stack));
     }
 }
+
+/// The prebuilt `core` names it where one of its panics is not inlined; nothing unwinds here (`panic = "abort"`).
+#[unsafe(no_mangle)]
+extern "C" fn rust_eh_personality() {}
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {

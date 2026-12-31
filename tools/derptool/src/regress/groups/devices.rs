@@ -401,6 +401,7 @@ pub const DEBUG: Group = Group {
         "perf: whole CPUs only with the paranoid level lowered",
         "execve: between 64 and 32 bit programs, also under ptrace",
         "execve: a 32 bit tracer follows its child into a 64 bit program",
+        "shell: system, popen and #!/bin/sh find DerpOS's /bin/sh",
     ],
     run: g_debug,
 };

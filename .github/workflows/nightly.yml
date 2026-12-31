@@ -70,8 +70,14 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm flex bison bc libelf-dev libssl-dev
           sh kernel/lx/build.sh "$RUNNER_TEMP/lxwork" "$RUNNER_TEMP/lxmodules"
+      - name: Build /bin/sh for Linux programs (dash, static, from its pinned source)
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          sh userland/dash/build.sh "$RUNNER_TEMP/dashwork" "$GITHUB_WORKSPACE/.scratch/dash/out"
       - name: Build the kernel (with the Linux network drivers built in)
         working-directory: kernel
+        env:
+          DERP_SH_REQUIRED: 1
         run: |
           rustup target add x86_64-unknown-uefi x86_64-pc-windows-msvc i686-pc-windows-msvc
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" cargo build --release --features linux-drivers
@@ -91,8 +97,10 @@ jobs:
           sha=$(git rev-parse HEAD)
           cp "$BUNDLE" out/BOOTX64.EFI.intoto.jsonl
           (cd out && sha256sum BOOTX64.EFI | tee SHA256SUMS)
+          cp NOTICE out/NOTICE # the licence notices of what BOOTX64.EFI holds
           gh release delete nightly --cleanup-tag --yes || true
-          gh release create nightly out/BOOTX64.EFI out/SHA256SUMS out/BOOTX64.EFI.intoto.jsonl --target "$sha" --prerelease \
+          gh release create nightly out/BOOTX64.EFI out/SHA256SUMS out/BOOTX64.EFI.intoto.jsonl out/NOTICE \
+            --target "$sha" --prerelease \
             --title "Nightly ($(date -u +%Y-%m-%d))" \
             --notes "Automatic build of \`$REF\` at commit $sha ($(date -u '+%Y-%m-%d %H:%M UTC')). Replaced by the next nightly; not a tested release. \`BOOTX64.EFI\` is unsigned, the Secure Boot files are added a few minutes later (docs/secureboot.md)."
           # the dispatch runs on the tag, so the protection rules of the release environment (tags only) accept it

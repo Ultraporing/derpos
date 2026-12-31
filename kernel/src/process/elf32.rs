@@ -159,6 +159,8 @@ impl Process {
         let mut words = alloc::vec![0u32];
         // half the stack is the most the strings and their pointers may take; what is beyond that is left out
         let floor = STACK_TOP32 - STACK_SIZE / 2;
+        // for /proc/<pid>/cmdline: each ended by NUL
+        self.command = arguments.iter().take(STRINGS).flat_map(|a| a.bytes().take(STRING).chain([0])).collect();
         let arguments = arguments.iter().take(STRINGS).map(|a| a.as_bytes());
         let mut strings = |list: &mut dyn Iterator<Item = &[u8]>, words: &mut Vec<u32>| -> Result<(), &'static str> {
             for string in list {

@@ -83,6 +83,19 @@ pub(super) fn narrow(control: &Control, stop: &Stop, compat: bool) -> Result<[u8
     Ok(out)
 }
 
+/// Where each register of the i386 layout is in the 64 bit one.
+const NARROW_IN_WIDE: [usize; 17] = [5, 11, 12, 13, 14, 4, 10, 23, 24, 25, 26, 15, 16, 17, 18, 19, 20];
+
+/// `PTRACE_POKEUSER` of a 32 bit tracer into a 64 bit program: register `index` of the i386 layout becomes `value`.
+pub(super) fn set_low(control: &Control, stop: &mut Stop, index: usize, value: u32) -> Result<(), i64> {
+    let mut all = wide(control, stop, false)?;
+    let at = NARROW_IN_WIDE.get(index).ok_or(EIO)? * 8;
+    // orig_eax is signed: -1 stays -1
+    let value = if index == 11 { value as i32 as i64 as u64 } else { value.into() };
+    all[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    set_wide(control, stop, false, &all)
+}
+
 fn flags(frame: &Frame, asked: u64) -> u64 {
     frame.rflags & !(USER_FLAGS | RESUME_FLAG) | asked & (USER_FLAGS | RESUME_FLAG)
 }

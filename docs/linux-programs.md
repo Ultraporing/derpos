@@ -74,9 +74,15 @@ login, and `logout` ends the programs in the background.
 ## /bin/sh
 
 `system()`, `popen()`, `#!/bin/sh` scripts and a debugger that starts programs through `$SHELL` run `/bin/sh`.
-`linux <program>` has the one of the installed system. **For `run <file>` DerpOS brings no shell**: such a program
-finds one only if the volume it runs from has a `/bin/sh`, for example a statically linked BusyBox or dash copied to
-that name (then `system()` and `popen()` work; without it the command ends with status 127).
+`linux <program>` has the one of the installed system. For `run <file>` the kernel itself holds one: **dash**
+(BSD licence, static), there as `/bin/sh` on every volume without one of its own; a `/bin/sh` on the volume goes first.
+Programs can run, read and `stat` it, and `run /bin/sh -c <command>` works too. Nothing else comes with it: the shell's
+own commands work, programs such as `ls` or `chmod` have to be on the volume.
+
+The kernel build takes the shell from `.scratch/dash/out/sh`, or from the file `DERP_SH` names; without one it warns
+and the kernel has no `/bin/sh`. `derptool dash` builds it in the Linux VM from the source that
+[userland/dash/build.sh](../userland/dash/build.sh) pins by its SHA-256 (on Linux:
+`sh userland/dash/build.sh <work dir> .scratch/dash/out`, with `musl-gcc` from `musl-tools`).
 
 ## Not yet
 
