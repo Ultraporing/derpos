@@ -5,8 +5,8 @@ use super::api::{Call, Enter, Far, Function, function};
 use super::dialog::Modal;
 use super::resources::{self, Name};
 use super::*;
-use super::{controls, menus};
-use crate::gui::native::{self, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_PAINT};
+use super::{controls, menus, window};
+use crate::gui::native::{self, WM_CLOSE, WM_CREATE, WM_PAINT};
 use crate::gui::native_children as children;
 
 pub(super) const API: &[Function] = &[
@@ -22,7 +22,6 @@ pub(super) const API: &[Function] = &[
     function("USER", 40, "ENDPAINT", 6, one),
     function("USER", 41, "CREATEWINDOW", 30, create_window),
     function("USER", 42, "SHOWWINDOW", 4, zero),
-    function("USER", 53, "DESTROYWINDOW", 2, destroy_window),
     function("USER", 57, "REGISTERCLASS", 4, register_class),
     function("USER", 66, "GETDC", 2, get_dc),
     function("USER", 68, "RELEASEDC", 4, one),
@@ -64,6 +63,14 @@ pub(super) struct Windows {
     pub controls: Vec<controls::Control>,
     /// The modal dialogs that are open, the innermost last.
     pub modals: Vec<Modal>,
+    /// The windows of modeless dialogs.
+    pub modeless: Vec<u16>,
+    /// Calls that are made again after their procedure (SS:SP), and the window to cancel then.
+    pub waiting: Vec<((u16, u32), u32)>,
+    /// Calls of `DestroyWindow` that go on: SS:SP, the windows still to destroy and what the call returns.
+    pub dying: Vec<((u16, u32), Vec<u16>, u16)>,
+    /// The modifier keys of the message the program got last.
+    pub mods: u8,
 }
 
 impl Windows {
@@ -105,7 +112,11 @@ impl Windows {
     }
 
     pub fn is_dialog(&self, handle: u16) -> bool {
-        self.modals.iter().any(|m| m.handle() == handle)
+        self.is_modeless(handle) || self.modals.iter().any(|m| m.handle() == handle)
+    }
+
+    pub fn is_modeless(&self, handle: u16) -> bool {
+        self.modeless.contains(&handle)
     }
 }
 
@@ -118,7 +129,7 @@ fn one(_: &mut Call) -> Option<u32> {
 }
 
 /// The window of the handle in the argument `at`.
-fn window(call: &mut Call, at: u32) -> Option<Option<(u32, Far)>> {
+fn window_at(call: &mut Call, at: u32) -> Option<Option<(u32, Far)>> {
     let handle = call.word(at)?;
     Some(call.process.win16.as_ref()?.windows.window(handle))
 }
@@ -240,27 +251,14 @@ fn create_window(call: &mut Call) -> Option<u32> {
     Some(handle as u32)
 }
 
-/// Closes the window; its procedure hears of it (WM_DESTROY) before the call that did it returns `result`.
-fn destroy(call: &mut Call, handle: u16, result: u16) -> Option<u32> {
-    let Some((id, procedure)) = call.process.win16.as_ref()?.windows.window(handle) else { return Some(0) };
-    if native::peek(id, |_| ()).is_some() {
-        menus::destroy_of(call, id);
-        native::close(id);
-        call.enter(Enter::new(procedure, (handle, WM_DESTROY as u16, 0, 0), Some(result)));
-    }
-    Some(result as u32)
-}
-
-fn destroy_window(call: &mut Call) -> Option<u32> {
-    let handle = call.word(0)?;
-    destroy(call, handle, 1)
-}
-
 fn default_procedure(call: &mut Call) -> Option<u32> {
+    if let Some(result) = window::destroying(call)? {
+        return Some(result);
+    }
     let (message, handle) = (call.word(6)? as u32, call.word(8)?);
     let Some((id, _)) = call.process.win16.as_ref()?.windows.window(handle) else { return Some(0) };
     match message {
-        WM_CLOSE => return destroy(call, handle, 0),
+        WM_CLOSE => return window::destroy(call, handle, 0),
         // what BeginPaint and EndPaint would do
         WM_PAINT => {
             native::with(id, paint);
@@ -291,7 +289,7 @@ fn update_window(call: &mut Call) -> Option<u32> {
 
 fn invalidate(call: &mut Call) -> Option<u32> {
     let erase = call.word(0)? != 0;
-    if let Some((id, _)) = window(call, 6)? {
+    if let Some((id, _)) = window_at(call, 6)? {
         native::with(id, |w| (w.paint, w.erase) = (true, w.erase || erase));
     }
     Some(1)
@@ -308,7 +306,7 @@ fn area(id: u32) -> [u8; 8] {
 
 fn client_rect(call: &mut Call) -> Option<u32> {
     let at = call.far(0)?;
-    if let Some((id, _)) = window(call, 4)? {
+    if let Some((id, _)) = window_at(call, 4)? {
         call.write(at, &area(id))?;
     }
     Some(0)
@@ -352,7 +350,7 @@ fn set_focus(call: &mut Call) -> Option<u32> {
 
 fn set_timer(call: &mut Call) -> Option<u32> {
     let (procedure, ms, timer) = (call.long(0)?, call.word(4)?, call.word(6)?);
-    let Some((id, _)) = window(call, 8)? else { return Some(0) };
+    let Some((id, _)) = window_at(call, 8)? else { return Some(0) };
     let interval = (ms.max(10) as u64 * cpu::TIMER_HZ / 1000).max(1);
     let timer = timer.max(1) as u64;
     native::with(id, |w| {
@@ -366,7 +364,7 @@ fn set_timer(call: &mut Call) -> Option<u32> {
 
 fn kill_timer(call: &mut Call) -> Option<u32> {
     let timer = call.word(0)? as u64;
-    if let Some((id, _)) = window(call, 2)? {
+    if let Some((id, _)) = window_at(call, 2)? {
         native::with(id, |w| w.timers.retain(|t| t.0 != timer));
     }
     Some(1)

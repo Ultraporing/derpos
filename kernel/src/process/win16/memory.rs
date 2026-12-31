@@ -164,7 +164,7 @@ fn global_realloc(call: &mut Call) -> Option<u32> {
     Some(call.process.set_segment(index, old, size as usize, false).map_or(0, |()| handle as u32))
 }
 
-fn global_free(call: &mut Call) -> Option<u32> {
+pub(super) fn global_free(call: &mut Call) -> Option<u32> {
     let handle = call.word(0)?;
     let Some(index) = call.process.global(handle) else { return Some(handle as u32) };
     // the block the program's stack is in stays: returning to a selector without a segment would fault in the kernel
@@ -174,10 +174,12 @@ fn global_free(call: &mut Call) -> Option<u32> {
     let win16 = call.process.win16.as_mut()?;
     win16.globals.remove(&index);
     win16.ldt[index].store(0, Ordering::Relaxed);
+    // a resource in this block is loaded anew the next time
+    win16.resources.iter_mut().filter(|r| r.block == index).for_each(|r| r.block = 0);
     Some(0)
 }
 
-fn global_lock(call: &mut Call) -> Option<u32> {
+pub(super) fn global_lock(call: &mut Call) -> Option<u32> {
     let handle = call.word(0)?;
     let index = call.process.global(handle);
     Some(index.map_or(0, |i| (image::selector(i) as u32) << 16))
