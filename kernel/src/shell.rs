@@ -374,6 +374,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "display" => crate::shellcmd::display(args),
         "vmtest" => crate::vm::vmtest(),
         #[cfg(feature = "linux-drivers")]
+        "lxmod" if args.trim() == "gpu" => crate::lx::test_gpu(),
+        #[cfg(feature = "linux-drivers")]
         "lxmod" => crate::lx::test(),
         #[cfg(feature = "linux-drivers")]
         "drivers" => crate::shellcmd::drivers(args, files),

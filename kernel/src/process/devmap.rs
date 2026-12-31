@@ -37,6 +37,16 @@ impl Backing {
     }
 }
 
+/// The page table bits for the caching in the low bits of a driver's frame; plain memory has none.
+fn cached(frame: u64) -> u64 {
+    #[cfg(feature = "linux-drivers")]
+    return crate::paging::caching_bits(frame & 3);
+    #[cfg(not(feature = "linux-drivers"))]
+    let _ = frame;
+    #[cfg(not(feature = "linux-drivers"))]
+    0
+}
+
 const MAP_FIXED: u64 = 0x10;
 const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
 const ENOMEM: i64 = -12;
@@ -139,7 +149,8 @@ impl Process {
                 return ENOMEM;
             };
             // SAFETY: an entry of this process's tables that maps nothing of its own
-            unsafe { *entry = leaf(frame & ADDRESS, protection) | rights }
+            // a driver's frame may carry how it is to be cached (lx/gpu/chardev.c)
+            unsafe { *entry = leaf(frame & ADDRESS, protection) | rights | cached(frame) }
         }
         self.flush_pages(start, pages);
         self.devices.push(Device { start, pages, _mapping: Arc::new(mapping) });

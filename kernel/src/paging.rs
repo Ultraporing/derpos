@@ -21,6 +21,9 @@ const HUGE: u64 = 0x80;
 const UNCACHED: u64 = 0x18; // PCD | PWT: PAT entry 3
 const PAT_HUGE: u64 = 1 << 12; // selects PAT entry 4 in a 2 MiB page
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
+/// Selects PAT entry 4 in a 4 KiB page.
+#[cfg(feature = "linux-drivers")]
+const PAT_SMALL: u64 = 1 << 7;
 const LARGE: u64 = 2 << 20;
 const LIMIT: u64 = phys::SPAN;
 /// The most that is mapped of one BAR: a device that claims more does not get page tables for all of it.
@@ -192,6 +195,81 @@ pub fn map_write_combining(start: u64, size: u64) {
     }
 }
 
+/// The page table bits of the caching a Linux driver asks for (`LX_WRITE_BACK`, `LX_WRITE_COMBINE`, `LX_UNCACHED`),
+/// for a 4 KiB page.
+#[cfg(feature = "linux-drivers")]
+pub fn caching_bits(mode: u64) -> u64 {
+    match mode {
+        1 => PAT_SMALL,
+        2 => UNCACHED,
+        _ => 0,
+    }
+}
+
+/// How the physical and the identity map reach `[start, start + size)` from now on (`caching_bits`). 2 MiB pages the
+/// range covers in part are split. What was not mapped is a device's and gets mapped. False if there is no memory for
+/// the tables or the range is beyond the map.
+#[cfg(feature = "linux-drivers")]
+pub fn set_caching(start: u64, size: u64, mode: u64) -> bool {
+    let Some(end) = start.checked_add(size).filter(|&e| size != 0 && size <= BAR_LIMIT && e <= LIMIT) else {
+        return false;
+    };
+    let small = caching_bits(mode);
+    let large = if mode == 1 { PAT_HUGE } else { small };
+    {
+        let _tables = TABLES.lock();
+        // one table for each 2 MiB at most, and those above
+        if crate::mem::spare() < ((size >> 21) as usize + 8) * 4096 {
+            return false;
+        }
+        let identity = phys::ptr::<u64>(identity_root());
+        let mut at = start & !4095;
+        while at < end {
+            let index = |shift: u32| (at >> shift & 511) as usize;
+            let next_large = (at | (LARGE - 1)) + 1;
+            let whole = at % LARGE == 0 && next_large <= end;
+            // SAFETY: the kernel's tables are only changed under TABLES; a split keeps what the large page said
+            unsafe {
+                let pdpt = next(identity.add(index(39)));
+                mirror(identity, index(39));
+                let entry = next(pdpt.add(index(30))).add(index(21));
+                if whole && (*entry == 0 || *entry & HUGE != 0) {
+                    *entry = at | PRESENT_WRITE | HUGE | large;
+                    at = next_large;
+                    continue;
+                }
+                if *entry == 0 || *entry & HUGE != 0 {
+                    let was = *entry;
+                    let base = at & !(LARGE - 1);
+                    let flags = if was == 0 {
+                        UNCACHED
+                    } else {
+                        was & UNCACHED | if was & PAT_HUGE != 0 { PAT_SMALL } else { 0 }
+                    };
+                    let pages = table();
+                    for i in 0..512 {
+                        *pages.add(i) = (base + i as u64 * 4096) | PRESENT_WRITE | flags;
+                    }
+                    *entry = phys::of(pages) | PRESENT_WRITE;
+                }
+                *next(entry).add(index(12)) = at | PRESENT_WRITE | small;
+            }
+            at += 4096;
+        }
+        // SAFETY: TABLES is held
+        unsafe { share_new_slots() };
+    }
+    let all_answered = crate::cpu::tlb::shootdown();
+    // lines that were cached write-back must not be written over what is written past the caches from now on
+    if mode != 0 && start < crate::mem::ram_end() {
+        for line in (start & !63..end.min(crate::mem::ram_end())).step_by(64) {
+            // SAFETY: clflush of a mapped address changes no value
+            unsafe { asm!("clflush [{}]", in(reg) phys::phys_to_virt(line)) }
+        }
+    }
+    all_answered
+}
+
 /// Backs `[from, to)` of the `VMEMMAP` area with zeroed memory where it is not yet; false if there is none left.
 #[cfg(feature = "linux-drivers")]
 pub fn back_vmemmap(from: u64, to: u64) -> bool {
@@ -232,7 +310,8 @@ pub fn map_window(pages: &[u64]) -> Option<u64> {
     let root = phys::ptr::<u64>(KERNEL.load(Ordering::Relaxed));
     for (n, &page) in pages.iter().enumerate() {
         // SAFETY: the kernel's tables are only changed under TABLES; the slot is in every root
-        unsafe { *leaf(root, start + n as u64 * 4096) = (page & ADDRESS) | PRESENT_WRITE | NO_EXECUTE };
+        let bits = PRESENT_WRITE | NO_EXECUTE | caching_bits(page & 3);
+        unsafe { *leaf(root, start + n as u64 * 4096) = (page & ADDRESS) | bits };
     }
     Some(start)
 }

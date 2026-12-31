@@ -94,6 +94,10 @@ impl Drop for Turn {
 /// Gives the processor away and sleeps for `key` (0: for the time only) until `wake(key)`, at most `microseconds`.
 /// Not at all if `done` is true once a wake-up would be seen.
 fn sleep(key: usize, microseconds: u64, done: impl Fn() -> bool) {
+    // the FPU holds a driver's values and interrupts are off: no other thread may run
+    if super::hw::fpu_busy() {
+        return;
+    }
     let microseconds = microseconds.clamp(1, 3_600_000_000);
     let interrupts = cpu::interrupts_enabled();
     // parked and released in one: a switch in between would leave the thread asleep with the processor

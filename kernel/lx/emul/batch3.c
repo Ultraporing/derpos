@@ -70,8 +70,6 @@ LX(void, static_key_slow_dec, (void *key)) { }
 // ---- PCI
 LX(int, pci_try_set_mwi, (void *dev)) { return 0; }
 LX(int, pcim_request_all_regions, (void *dev, const char *name)) { return 0; }
-LX(void *, pci_map_rom, (void *dev, size_t *size)) { return NULL; }
-LX(void, pci_unmap_rom, (void *dev, void *rom)) { }
 LX(int, pcie_get_readrq, (void *dev)) { return 512; }
 LX(void *, pci_get_slot, (void *bus, unsigned int devfn)) { return NULL; }
 LX(void *, pci_get_domain_bus_and_slot, (int domain, unsigned int bus, unsigned int devfn)) { return NULL; }

@@ -31,16 +31,18 @@ done | sort -u >"$work/driver-dirs"
 while read -r dir; do
     modules "$dir" || exit 1
 done <"$work/driver-dirs"
-# The GPU drivers (#321), in the order the kernel loads them (kernel/src/lx/gpu.rs names the same ones): what Linux
-# builds, then DerpOS's support module and its display client.
-for dir in drivers/virtio drivers/gpu/drm; do
+# The GPU drivers (#321): what Linux builds, then DerpOS's support modules and its display client. The kernel loads
+# them in the order below (kernel/src/lx/gpu.rs names the same ones).
+for dir in drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/gpu; do
     # objects of a build with another configuration would be taken over (`derptool lxbuild gpu`, nvidia.sh)
     make -s LLVM=1 M="$dir" clean || exit 1
     modules "$dir" || exit 1
 done
 modules "$work/gpu" || exit 1
 gpu="lxgpu virtio_ring virtio virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci virtio_dma_buf
-drm_panel_orientation_quirks drm drm_shmem_helper drm_kms_helper derpkms virtio-gpu"
+drm_panel_orientation_quirks i2c-core drm drm_shmem_helper drm_kms_helper derpkms virtio-gpu
+drm_panel_backlight_quirks i2c-algo-bit backlight hwmon drm_buddy drm_exec drm_suballoc_helper gpu-sched ttm
+drm_display_helper derpttm drm_ttm_helper amdxcp amdgpu"
 cp "$work/emul/emul.ko" "$work/probe/probe.ko" "$out/"
 for driver in $drivers; do
     cp "drivers/net/$driver.ko" "$out/" || exit 1
@@ -50,7 +52,10 @@ done
 llvm-nm --defined-only --extern-only "$out/emul.ko" | awk '{print $3}' | sort -u >"$work/emul.symbols"
 open=0
 for name in $gpu; do
-    cp "$(find "$work/gpu" drivers/virtio drivers/gpu/drm -name "$name.ko" | head -1)" "$out/" || exit 1
+    module=$(find "$work/gpu" drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/gpu \
+        -name "$name.ko" | head -1)
+    [ -n "$module" ] || { echo "$name.ko was not built"; open=1; continue; }
+    cp "$module" "$out/" || exit 1
 done
 for module in "$out"/*.ko; do
     case " $(echo $gpu) " in *" $(basename "$module" .ko) "*) continue ;; esac
@@ -63,6 +68,7 @@ done
 # each GPU module against the layer and the GPU modules before it
 cp "$work/emul.symbols" "$work/gpu.symbols"
 for name in $gpu; do
+    [ -f "$out/$name.ko" ] || continue
     lacks=$(llvm-nm -u "$out/$name.ko" | awk '$2 !~ /^dk_/ {print $2}' | sort -u | comm -23 - "$work/gpu.symbols")
     [ -z "$lacks" ] || { echo "$name.ko lacks:" $lacks; open=1; }
     llvm-nm --defined-only --extern-only "$out/$name.ko" | awk '{print $3}' | sort -u - "$work/gpu.symbols" -o "$work/gpu.symbols"
@@ -72,6 +78,7 @@ for module in "$out"/*.ko; do
     llvm-strip --strip-debug "$module"
     llvm-nm -u "$module" | awk '{print $2}' >"${module%.ko}.undefined"
     llvm-readelf -S -r "$module" >"${module%.ko}.elf"
-    llvm-objdump -d "$module" >"${module%.ko}.asm"
+    # (the listing of a large module would not fit the transfer disk, and no test reads it)
+    [ "$(stat -c %s "$module")" -gt 2000000 ] || llvm-objdump -d "$module" >"${module%.ko}.asm"
 done
 cp .config "$out/linux.config"

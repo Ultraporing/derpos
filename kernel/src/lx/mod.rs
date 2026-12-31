@@ -8,6 +8,7 @@ mod emulation;
 mod exports;
 mod firmware;
 pub mod gpu;
+mod hw;
 mod load;
 pub mod net;
 mod pages;
@@ -39,6 +40,14 @@ fn start() -> Result<i32, &'static str> {
     // a driver's code and data stay for good
     core::mem::forget((emulation, driver));
     Ok(result)
+}
+
+/// `lxmod gpu`: loads amdgpu and all it needs without a card for it to take, and runs the layer's GPU self test.
+pub fn test_gpu() {
+    match gpu::load_only(gpu::Set::Amd) {
+        Ok(()) => crate::println!("lxmod: amdgpu is loaded"),
+        Err(e) => crate::println!("lxmod: {e}"),
+    }
 }
 
 /// `lxmod`: loads the built-in test driver and runs it.

@@ -16,29 +16,32 @@ list_exports() {
         [ -s "$work/exports" ] || { echo "no list of the kernel's exports"; return 1; }
 }
 
+# the folders of Linux that hold the GPU drivers and what they sit on
+gpu_dirs="drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/gpu"
+
 # The GPU drivers (#321): DRM core, its helpers, virtio-gpu and Linux's virtio core. gpu.lacks names, for every
 # symbol neither the emulation layer nor these modules provide, the Linux file that exports it and who imports it.
 build_gpu() {
-    for sym in VIRTIO_MENU VIRTIO_PCI DRM DRM_VIRTIO_GPU DRM_VIRTIO_GPU_KMS; do
+    for sym in VIRTIO_MENU VIRTIO_PCI DRM DRM_VIRTIO_GPU DRM_VIRTIO_GPU_KMS DRM_AMDGPU I2C HWMON; do
         case $sym in VIRTIO_MENU | DRM_VIRTIO_GPU_KMS) echo "CONFIG_$sym=y" ;; *) echo "CONFIG_$sym=m" ;; esac
     done >>.config
     make -s LLVM=1 olddefconfig || return 1
-    grep -E '^CONFIG_(SMP|MMU|VIRTIO[A-Z_]*|DRM[A-Z_]*|DMA_SHARED_BUFFER|SYNC_FILE)=' .config | tr '\n' ' '
+    grep -E '^CONFIG_(SMP|MMU|VIRTIO[A-Z_]*|DRM[A-Z_]*|DMA_SHARED_BUFFER|SYNC_FILE|I2C|HWMON)=' .config | tr '\n' ' '
     echo
     make -s LLVM=1 -j"$jobs" modules_prepare || return 1
     # modules of an earlier build must not stand in for ones this build did not make
-    find drivers/virtio drivers/gpu/drm -name '*.ko' -delete || return 1
-    for dir in drivers/virtio drivers/gpu/drm; do
+    find $gpu_dirs -name '*.ko' -delete || return 1
+    for dir in $gpu_dirs; do
         make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 ||
             { grep -m20 -E 'error' "$work/make.log"; echo "the build of $dir failed"; return 1; }
     done
     for name in drm drm_kms_helper drm_shmem_helper drm_panel_orientation_quirks virtio-gpu virtio virtio_ring \
         virtio_dma_buf virtio_pci virtio_pci_modern_dev virtio_pci_legacy_dev; do
-        [ -n "$(find drivers/virtio drivers/gpu/drm -name "$name.ko")" ] || { echo "$name.ko was not built"; return 1; }
+        [ -n "$(find $gpu_dirs -name "$name.ko")" ] || { echo "$name.ko was not built"; return 1; }
     done
     : >"$work/gpu.defined"
     : >"$work/gpu.modules"
-    for module in $(find drivers/virtio drivers/gpu/drm -name '*.ko'); do
+    for module in $(find $gpu_dirs -name '*.ko'); do
         name=$(basename "$module" .ko)
         cp "$module" "$out/$name.ko" || return 1
         llvm-strip --strip-debug "$out/$name.ko" || return 1
@@ -48,6 +51,10 @@ build_gpu() {
         awk '{print $3}' "$work/nm" >>"$work/gpu.defined"
         echo "$name" >>"$work/gpu.modules"
     done
+    make -s LLVM=1 -j"$jobs" M="$work/gpu" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 ||
+        { grep -m20 -E 'error' "$work/make.log"; echo "the build of lxgpu failed"; return 1; }
+    llvm-nm --defined-only --extern-only "$work/gpu/lxgpu.ko" >"$work/nm" || return 1
+    awk '{print $3}' "$work/nm" >>"$work/gpu.defined"
     sort -u "$work/gpu.defined" "$emul_symbols" >"$work/gpu.have"
     list_exports || return 1
     while read -r name; do

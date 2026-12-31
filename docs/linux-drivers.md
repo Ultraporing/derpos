@@ -306,7 +306,7 @@ the desktop and text mode work on Linux's driver as before. `display selftest` c
 thread, a reservation object, and four page flips of the running screen, each waiting for its fence.
 
 **Modules**, unchanged Linux 6.18.67, in this order: `virtio_ring`, `virtio`, the `virtio_pci` family,
-`virtio_dma_buf`, `drm_panel_orientation_quirks`, `drm`, `drm_shmem_helper`, `drm_kms_helper`, `virtio-gpu`; before
+`virtio_dma_buf`, `drm_panel_orientation_quirks`, `i2c-core`, `drm`, `drm_shmem_helper`, `drm_kms_helper`, `virtio-gpu`; before
 them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`). They are built by
 `derptool lxbuild`, built into the image like the network drivers, or taken from the signed set of the boot volume
 (`lx/gpu.rs`); `lx/build.sh` fails if a module lacks a name that the layer and the modules before it do not have.
@@ -320,6 +320,34 @@ them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`)
 | Files, `fd`s, character devices | `gpu/files.c`; the descriptors are the calling program's |
 | Programs | `gpu/chardev.c`, `emul/user.c` (user memory), `process/dri.rs`, `process/dri_calls.rs` |
 | Display | `gpu/kms.c` is an in-kernel DRM client in the place of `drm_client_setup`: dumb buffer, atomic commits, damage rectangles as `dirtyfb` |
+
+### amdgpu
+
+`amdgpu` (with DC, TTM, `gpu-sched`, `drm_buddy`, the DRM display helpers, Linux's I2C, backlight and hwmon cores) is
+built unchanged and embedded like the other GPU drivers; every name it imports is there. **It has never run on a
+card**: QEMU has none. What is tested is that all modules load and start without one (`lxmod gpu`, in CI) and that
+what the layer gives them works.
+
+On a machine with an AMD card and no virtio-gpu: `firmware get amdgpu`, then `display linux`. DerpOS has no AMD
+driver of its own, so a failed start may leave the screen dark until the restart (the serial console and the log say
+why).
+
+What the layer adds for it:
+
+| Part | How |
+|---|---|
+| Caching attributes (`set_pages_array_wc/uc`, `ioremap_wc/cache`, `memremap`, `vmap`, mappings of programs) | `paging::set_caching` splits 2 MiB pages and sets PAT bits in the kernel's maps |
+| FPU for DC (`kernel_fpu_begin`) | `lx/hw.rs` saves the vector state, interrupts stay off until the end |
+| Buffers programs or DerpOS have mapped | pinned where they are (`gpu/derpttm.c`): DerpOS cannot take mappings back |
+| Devres with groups and actions, shrinkers, split pages, processor and memory facts | `emul/devres.c`, `shrink.c`, `cpu.c` |
+| PCI Express link, ROM BAR, saved configuration, the firmware's display card | `emul/pci_express.c` |
+| GPU buddy allocator, kobjects, CEC notifiers, UUIDs | Linux's own files, compiled into `lxgpu.ko` |
+
+Missing, and said to the driver as such: resizable BARs (the CPU sees only the part of video memory the firmware
+mapped), PCIe atomics, performance counters (`perf`), power management and suspend, ACPI, HSA/KFD (compute), user
+pointers, swap. A pinned mapped buffer cannot be evicted, so a program that maps much video memory can get `ENOMEM`
+where Linux would move buffers out. Not done: `/sys` for the card (Mesa's RADV needs it), more than one GPU,
+the HDMI audio function, 32-bit programs.
 
 ### `/dev/dri` for programs
 

@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Linux's amdgpu (#321, with its display code, TTM and the GPU scheduler) builds unchanged and links against the driver
+  layer of kernels with Linux drivers; `display linux` takes it for an AMD card, with firmware from `firmware get
+  amdgpu`. No AMD card exists in QEMU, so it has never driven one; `lxmod gpu` loads it without one and checks what
+  the layer gives it.
 - A disk that takes longer than 10 s is no longer given up: AHCI and NVMe wait 30 s, a cache flush on AHCI 60 s.
 - Debuggers and profilers (#94): Linux programs have `ptrace` (64 and 32 bit: attach, system call stops, registers
   with XSAVE state and debug registers, single steps, breakpoints, memory, forks and threads), the `perf_event_open`

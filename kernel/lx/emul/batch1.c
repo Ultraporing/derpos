@@ -173,14 +173,29 @@ int derp_pci_vfs_assigned(struct pci_dev *dev)
 }
 
 // ---- memory
+static void memory_release(struct device *dev, void *data)
+{
+}
+
+// on the device's list, so that a failed probe gives it back
 void *devm_kmalloc(struct device *dev, size_t size, gfp_t flags)
 {
-	return kmalloc(size, flags | __GFP_ZERO);
+	void *memory = __devres_alloc_node(memory_release, size, flags | __GFP_ZERO, 0, "kmalloc");
+
+	if (memory)
+		devres_add(dev, memory);
+	return memory;
+}
+
+static int is_memory(struct device *dev, void *data, void *wanted)
+{
+	return data == wanted;
 }
 
 void devm_kfree(struct device *dev, const void *memory)
 {
-	kfree(memory);
+	if (memory)
+		WARN_ON(devres_release(dev, memory_release, is_memory, (void *)memory));
 }
 
 void *__kmalloc_large_noprof(size_t size, gfp_t flags)

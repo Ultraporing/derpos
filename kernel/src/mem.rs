@@ -226,6 +226,14 @@ const BOOT_SERVICES_DATA: u32 = 4;
 
 static MAP: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
 
+/// One past the highest byte of RAM, as the firmware's memory map has it.
+#[cfg(feature = "linux-drivers")]
+pub fn ram_end() -> u64 {
+    // loader, boot services, runtime, free, ACPI and persistent memory
+    let ram = |kind: u32| matches!(kind, 1..=7 | 9 | 10 | 14);
+    MAP.lock().iter().filter(|r| ram(r.0)).map(|&(_, start, pages)| start + pages * 4096).max().unwrap_or(0)
+}
+
 /// The firmware's memory map from boot, one line per region, for `memmap`.
 pub fn map_lines() -> Vec<alloc::string::String> {
     let names = [

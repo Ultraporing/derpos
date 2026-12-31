@@ -119,6 +119,14 @@ extern "sysv64" fn dk_pci_get(index: u32, out: *mut PciInfo) -> i32 {
     0
 }
 
+/// The function one of whose memory BARs holds the physical address `at`.
+pub(super) fn holding(at: u64) -> Option<u32> {
+    (0..).map_while(|index| entry(index).map(|e| (index, e.1))).find_map(|(index, bars)| {
+        let holds = |b: &Bar| b.is_some_and(|(start, size, ports)| !ports && at >= start && at - start < size);
+        bars.iter().any(holds).then_some(index)
+    })
+}
+
 extern "sysv64" fn dk_pci_bar(index: u32, bar: u32, start: *mut u64, io: *mut i32) -> u64 {
     let Some((address, size, ports)) = entry(index).and_then(|e| e.1.get(bar as usize).copied().flatten()) else {
         return 0;
@@ -269,6 +277,7 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_pages" => super::pages::dk_pages as *const () as u64,
         "dk_pages_head" => super::pages::dk_pages_head as *const () as u64,
         "dk_pages_free" => super::pages::dk_pages_free as *const () as u64,
+        "dk_pages_split" => super::pages::dk_pages_split as *const () as u64,
         "dk_vmap" => super::pages::dk_vmap as *const () as u64,
         "dk_vunmap" => super::pages::dk_vunmap as *const () as u64,
         "dk_time_ms" => dk_time_ms as *const () as u64,
@@ -285,7 +294,8 @@ pub fn address(name: &str) -> Option<u64> {
         _ => {
             let other = super::threads::address(name)
                 .or_else(|| super::usbdk::address(name))
-                .or_else(|| super::firmware::address(name));
+                .or_else(|| super::firmware::address(name))
+                .or_else(|| super::hw::address(name));
             return other.or_else(|| crate::process::dri_address(name));
         }
     })

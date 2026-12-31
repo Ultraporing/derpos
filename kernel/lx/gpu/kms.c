@@ -10,7 +10,9 @@
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_modes.h>
 #include "derp.h"
+#include "gpu.h"
 #include "kms.h"
+#include <drm/drm_gem.h>
 
 struct lx_kms lx_kms;
 
@@ -22,6 +24,13 @@ struct retired {
 	unsigned long since;
 };
 static LIST_HEAD(retired);
+
+// a picture that is deleted: no longer held where it is (amdgpu)
+static void delete(struct drm_client_buffer *buffer)
+{
+	lx_buffer_hold(buffer->fb->obj[0], false);
+	drm_client_buffer_delete(buffer);
+}
 
 DEFINE_MUTEX(lx_kms_lock);
 
@@ -72,7 +81,7 @@ static void retire(struct drm_client_buffer *buffer)
 	list_for_each_entry_safe(old, next, &retired, list)
 		if (time_after(jiffies, old->since + KEEP_JIFFIES)) {
 			list_del(&old->list);
-			drm_client_buffer_delete(old->buffer);
+			delete(old->buffer);
 			kfree(old);
 		}
 	if (!entry)
@@ -168,6 +177,8 @@ static int show(unsigned int width, unsigned int height, struct lx_kms_mode *out
 		restore();
 		return PTR_ERR(buffer);
 	}
+	// held where it is before it is mapped: DerpOS writes to this address for as long as the picture lives
+	lx_buffer_hold(buffer->fb->obj[0], true);
 	error = drm_client_buffer_vmap(buffer, &map);
 	if (error)
 		goto fail;
@@ -186,7 +197,7 @@ static int show(unsigned int width, unsigned int height, struct lx_kms_mode *out
 	return 0;
 fail:
 	restore();
-	drm_client_buffer_delete(buffer);
+	delete(buffer);
 	return error;
 }
 

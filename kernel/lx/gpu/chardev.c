@@ -91,23 +91,56 @@ struct lx_map {
 	struct vm_area_struct vma;
 	unsigned long pages;
 	unsigned long *frames;
+	bool pinned;
 };
 
-vm_fault_t vmf_insert_pfn(struct vm_area_struct *vma, unsigned long address, unsigned long pfn)
+vm_fault_t vmf_insert_pfn_prot(struct vm_area_struct *vma, unsigned long address, unsigned long pfn,
+			       pgprot_t prot)
 {
 	struct lx_map *map = container_of(vma, struct lx_map, vma);
 	unsigned long index = (address - vma->vm_start) >> PAGE_SHIFT;
 
 	if (address < vma->vm_start || index >= map->pages)
 		return VM_FAULT_SIGBUS;
-	map->frames[index] = pfn << PAGE_SHIFT;
+	// the low bits say how DerpOS has to cache the page (LX_WRITE_COMBINE, LX_UNCACHED)
+	map->frames[index] = pfn << PAGE_SHIFT | lx_caching_of(prot);
 	return VM_FAULT_NOPAGE;
 }
+
+vm_fault_t vmf_insert_pfn(struct vm_area_struct *vma, unsigned long address, unsigned long pfn)
+{
+	return vmf_insert_pfn_prot(vma, address, pfn, vma->vm_page_prot);
+}
+
+// ---- objects that could move while a program has them mapped (TTM): pinned where they are (derpttm.c)
+static bool (*pin_object)(struct vm_area_struct *vma);
+static void (*unpin_object)(struct vm_area_struct *vma);
+
+static void (*hold_buffer)(struct drm_gem_object *object, bool hold);
+
+void lx_set_pinner(bool (*pin)(struct vm_area_struct *vma), void (*unpin)(struct vm_area_struct *vma),
+		   void (*hold)(struct drm_gem_object *object, bool hold))
+{
+	pin_object = pin;
+	unpin_object = unpin;
+	hold_buffer = hold;
+}
+EXPORT_SYMBOL(lx_set_pinner);
+
+// DerpOS's own picture (kms.c): a driver whose objects move keeps it in place for as long as it is mapped
+void lx_buffer_hold(struct drm_gem_object *object, bool hold)
+{
+	if (hold_buffer)
+		hold_buffer(object, hold);
+}
+EXPORT_SYMBOL(lx_buffer_hold);
 
 void lx_map_close(void *mapping)
 {
 	struct lx_map *map = mapping;
 
+	if (map->pinned)
+		unpin_object(&map->vma);
 	if (map->vma.vm_ops && map->vma.vm_ops->close)
 		map->vma.vm_ops->close(&map->vma);
 	fput(map->vma.vm_file);
@@ -116,28 +149,62 @@ void lx_map_close(void *mapping)
 	lx_files_reap();
 }
 
-static int fault_all(struct lx_map *map)
+static int fault_page(struct lx_map *map, unsigned long i)
 {
 	struct vm_area_struct *vma = &map->vma;
+	struct vm_fault vmf = {
+		.vma = vma,
+		.address = vma->vm_start + (i << PAGE_SHIFT),
+		.pgoff = vma->vm_pgoff + i,
+		.flags = FAULT_FLAG_USER,
+	};
+
+	if (!vma->vm_ops || !vma->vm_ops->fault)
+		return -ENODEV;
+	if (!map->frames[i] && vma->vm_ops->fault(&vmf) != VM_FAULT_NOPAGE)
+		return -EFAULT;
+	return map->frames[i] ? 0 : -EFAULT;
+}
+
+// The first fault may move the object to where the CPU reaches it; then it is pinned there. It may have moved again
+// while the pin waited for the object, which the same fault would then show: tried anew.
+static int pin_in_place(struct lx_map *map)
+{
+	unsigned int attempt;
+
+	for (attempt = 0; pin_object && attempt < 3; attempt++) {
+		unsigned long first;
+		int error = fault_page(map, 0);
+
+		if (error)
+			return error;
+		first = map->frames[0];
+		if (!pin_object(&map->vma))
+			return 0; // not an object that moves
+		memset(map->frames, 0, map->pages * sizeof(*map->frames));
+		map->pinned = true;
+		error = fault_page(map, 0);
+		if (!error && map->frames[0] == first)
+			return 0;
+		map->pinned = false;
+		unpin_object(&map->vma);
+		if (error)
+			return error;
+		memset(map->frames, 0, map->pages * sizeof(*map->frames));
+	}
+	return pin_object ? -EBUSY : 0;
+}
+
+static int fault_all(struct lx_map *map)
+{
 	unsigned long i;
+	int error = pin_in_place(map);
 
-	for (i = 0; i < map->pages; i++) {
-		struct vm_fault vmf = {
-			.vma = vma,
-			.address = vma->vm_start + (i << PAGE_SHIFT),
-			.pgoff = vma->vm_pgoff + i,
-			.flags = FAULT_FLAG_USER,
-		};
-
-		if (!vma->vm_ops || !vma->vm_ops->fault)
-			return -ENODEV;
-		if (!map->frames[i] && vma->vm_ops->fault(&vmf) != VM_FAULT_NOPAGE)
-			return -EFAULT;
-		if (!map->frames[i])
-			return -EFAULT;
+	for (i = 0; !error && i < map->pages; i++) {
+		error = fault_page(map, i);
 		cond_resched();
 	}
-	return 0;
+	return error;
 }
 
 long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, int writable)

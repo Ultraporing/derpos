@@ -11,8 +11,6 @@
 #include <asm/processor.h>
 #include "derp.h"
 
-struct cpuinfo_x86 boot_cpu_data;
-
 // MSI-X is not offered (its table needs one vector per queue); pci_enable_msi is in pci.c.
 int pci_enable_msix_range(struct pci_dev *dev, struct msix_entry *entries, int min, int max)
 {
@@ -46,10 +44,6 @@ bool pci_dev_run_wake(struct pci_dev *dev)
 int pci_prepare_to_sleep(struct pci_dev *dev)
 {
 	return 0;
-}
-
-void pci_restore_state(struct pci_dev *dev)
-{
 }
 
 int pci_request_selected_regions_exclusive(struct pci_dev *dev, int bars, const char *name)
