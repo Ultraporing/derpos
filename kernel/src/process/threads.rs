@@ -10,20 +10,86 @@ impl Process {
         self.own.lock();
     }
 
-    /// Wakes up to `count` threads waiting at `address`.
+    /// What a futex at `address` is. It is the program's address, but for a shared one (no FUTEX_PRIVATE_FLAG) in
+    /// shared memory (a memfd, a driver's buffer): there it is that memory, so that a fork's two programs meet. The
+    /// memory then comes with the key and is held while somebody waits, so that its frames are not used again for
+    /// something else whose wakes the old waiter would take. (The program's own memory is copied by fork: nobody
+    /// else can mean it, as on Linux.)
+    fn futex_key(&mut self, address: u64, shared: bool) -> Option<(Key, Option<devmap::Pin>)> {
+        let private = (Key { process: self.id, address }, None);
+        if !shared || !self.mapped(address & !(PAGE - 1)).is_some_and(|entry| entry & DEVICE != 0) {
+            return Some(private);
+        }
+        let pin = self.pin_of(address)?;
+        let at = self.translate(address, false)?;
+        Some((Key { process: 0, address: at }, Some(pin)))
+    }
+
+    /// Wakes up to `count` threads of the program waiting at `address` (a private futex).
     pub(super) fn futex_wake(&self, address: u64, count: u64) -> i64 {
-        let mut woken = 0;
-        for waiter in FUTEX.lock().iter_mut().filter(|w| w.process == self.id && w.address == address && !w.woken) {
-            if woken >= count {
-                break;
+        wake_at(Key { process: self.id, address }, count)
+    }
+
+    pub(super) fn futex_wake_as(&mut self, address: u64, count: u64, shared: bool) -> i64 {
+        if address % 4 != 0 {
+            return EINVAL;
+        }
+        let Some((key, _memory)) = self.futex_key(address, shared) else { return EFAULT };
+        wake_at(key, count)
+    }
+
+    /// FUTEX_REQUEUE and FUTEX_CMP_REQUEUE (musl's condition variables use them): wakes up to `wake` threads at
+    /// `address` and moves up to `requeue` more to wait at `target`, so that a broadcast does not wake them all for one
+    /// lock. With `expected`, only while the word at `address` has that value. The answer counts the woken, and for
+    /// the comparing form the moved too.
+    pub(super) fn futex_requeue(
+        &mut self,
+        address: u64,
+        wake: u64,
+        requeue: u64,
+        target: u64,
+        expected: Option<u32>,
+        shared: bool,
+    ) -> i64 {
+        if address % 4 != 0 || target % 4 != 0 {
+            return EINVAL;
+        }
+        if !self.accessible(address, 4, false) || !self.accessible(target, 4, false) {
+            return EFAULT;
+        }
+        if wake > i32::MAX as u64 || requeue > i32::MAX as u64 {
+            return EINVAL;
+        }
+        let (Some((from, _)), Some((to, memory))) = (self.futex_key(address, shared), self.futex_key(target, shared))
+        else {
+            return EFAULT;
+        };
+        let (mut woken, mut moved) = (0, 0);
+        let mut let_go = Vec::new(); // dropped after the lock
+        {
+            // under one lock with the comparison, as for a wait
+            let mut waiters = FUTEX.lock();
+            if expected.is_some_and(|e| usercopy::UserU32::at(address).load(Ordering::Relaxed) != e) {
+                return EAGAIN;
             }
-            waiter.woken = true;
-            woken += 1;
+            for waiter in waiters.iter_mut().filter(|w| w.key == from && !w.woken) {
+                if woken < wake {
+                    waiter.woken = true;
+                    woken += 1;
+                } else if moved < requeue {
+                    waiter.key = to;
+                    let_go.push(core::mem::replace(&mut waiter.memory, memory.clone()));
+                    moved += 1;
+                } else {
+                    break;
+                }
+            }
         }
-        if woken > 0 {
-            task::wake(address as usize);
+        // the moved ones too: they look up where they wait now and sleep there, where the next wake finds them
+        if woken > 0 || moved > 0 {
+            task::wake(from.address as usize);
         }
-        woken as i64
+        (woken + if expected.is_some() { moved } else { 0 }) as i64
     }
 
     /// futex wait: sleeps while the word at `address` still has the value `expected`.
@@ -35,6 +101,7 @@ impl Process {
         timeout: u64,
         absolute: bool,
         realtime: bool,
+        shared: bool,
     ) -> i64 {
         if address % 4 != 0 || !self.accessible(address, 4, false) {
             return EFAULT;
@@ -50,14 +117,19 @@ impl Process {
             let [seconds, nanoseconds] = usercopy::read::<[u64; 2]>(timeout);
             deadline = Some(futex_deadline(seconds, nanoseconds, absolute, realtime));
         }
-        self.futex_wait_until(address, expected, deadline)
+        self.futex_wait_as(address, expected, deadline, shared)
     }
 
     /// The waiting of `futex_wait`; `deadline` is a time in ticks.
     pub(super) fn futex_wait_until(&mut self, address: u64, expected: u64, deadline: Option<u64>) -> i64 {
+        self.futex_wait_as(address, expected, deadline, false)
+    }
+
+    pub(super) fn futex_wait_as(&mut self, address: u64, expected: u64, deadline: Option<u64>, shared: bool) -> i64 {
         if address % 4 != 0 || !self.accessible(address, 4, false) {
             return EFAULT;
         }
+        let Some((key, memory)) = self.futex_key(address, shared) else { return EFAULT };
         static TICKET: AtomicU32 = AtomicU32::new(1);
         let ticket = TICKET.fetch_add(1, Ordering::Relaxed) as u64;
         {
@@ -67,18 +139,22 @@ impl Process {
             if usercopy::UserU32::at(address).load(Ordering::Relaxed) != expected as u32 {
                 return EAGAIN;
             }
-            waiters.push(Waiter { process: self.id, address, ticket, woken: false });
+            waiters.push(Waiter { key, ticket, woken: false, memory });
         }
         let mut spins = 0;
+        let mut channel = key.address as usize;
         let result = loop {
             if spins < 50 {
                 spins += 1;
                 task::yield_now();
             } else {
-                task::wait(address as usize, 1);
+                task::wait(channel, 1);
             }
-            if FUTEX.lock().iter().any(|w| w.ticket == ticket && w.woken) {
-                break 0;
+            // a requeue may have moved this waiter
+            let found = FUTEX.lock().iter().find(|w| w.ticket == ticket).map(|w| (w.woken, w.key.address as usize));
+            match found {
+                Some((false, at)) => channel = at,
+                _ => break 0,
             }
             if self.interrupted() {
                 break EINTR;
@@ -87,7 +163,11 @@ impl Process {
                 break ETIMEDOUT;
             }
         };
-        FUTEX.lock().retain(|w| w.ticket != ticket);
+        let gone = {
+            let mut waiters = FUTEX.lock();
+            waiters.iter().position(|w| w.ticket == ticket).map(|i| waiters.remove(i))
+        };
+        drop(gone); // its memory may go now: not under the lock
         result
     }
 
@@ -121,7 +201,9 @@ impl Process {
         let address = task::clear_tid();
         if address != 0 && self.accessible(address, 4, true) {
             usercopy::write(address, 0u32);
+            // a waiter may have said private or not (musl waits for its thread list without the flag)
             self.futex_wake(address, u64::MAX);
+            self.futex_wake_as(address, u64::MAX, true);
         }
     }
 
@@ -177,12 +259,35 @@ pub(super) fn futex_deadline(seconds: u64, nanoseconds: u64, absolute: bool, rea
     }
 }
 
-/// Threads waiting in `futex`.
-struct Waiter {
+/// What a futex waits at. `process` 0: a shared one, `address` then names the memory, not the program's address.
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
     process: u32,
     address: u64,
+}
+
+fn wake_at(key: Key, count: u64) -> i64 {
+    let mut woken = 0;
+    for waiter in FUTEX.lock().iter_mut().filter(|w| w.key == key && !w.woken) {
+        if woken >= count {
+            break;
+        }
+        waiter.woken = true;
+        woken += 1;
+    }
+    if woken > 0 {
+        task::wake(key.address as usize);
+    }
+    woken as i64
+}
+
+/// Threads waiting in `futex`.
+struct Waiter {
+    key: Key,
     ticket: u64,
     woken: bool,
+    /// The shared memory the key names.
+    memory: Option<devmap::Pin>,
 }
 
 static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());

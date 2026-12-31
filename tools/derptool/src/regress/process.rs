@@ -113,7 +113,8 @@ fn process_steps() -> Vec<Step> {
         "run musl.elf epoll",
         "run musl.elf mm",
         "run musl.elf faults",
-        "run musl.elf dri"
+        "run musl.elf dri",
+        "run musl.elf memfd"
     ]
 }
 
@@ -253,6 +254,22 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
     ];
     r.check("CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD", has_all(&o[36], &faults));
     r.check("without Linux's display driver there is no /dev/dri", o[37].contains("dri: no render node, error 2"));
+    let memfd = [
+        "memfd: mappings share true",
+        "memfd: grown by write true",
+        "memfd: private mapping is a copy true",
+        "memfd: hole reads zero true",
+        "memfd: seals 0 2 true true",
+        "memfd: mapping outlives the file true",
+        "memfd: requeue moved 1, wrong value refused true, woken 1, waiter 0",
+        "memfd: inodes are numbers true",
+        "memfd: private part at an offset true",
+        "memfd: write of nothing 0, size 12288",
+        "memfd: long name refused true",
+        "memfd: futex across fork woken 1, child status 0",
+        "memfd: a stale waiter takes no wake true",
+    ];
+    r.check("memfd with shared mappings and seals, futex requeue", has_all(&o[38], &memfd));
     r.check(
         "mprotect, munmap, mremap: rights restrict, memory goes back, late writes are harmless",
         has_all(

@@ -158,6 +158,7 @@ pub const STICK: Group = Group {
         "signalfd, inherited epoll, epoll on the terminal, edge triggering",
         "CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD",
         "without Linux's display driver there is no /dev/dri",
+        "memfd with shared mappings and seals, futex requeue",
         "mprotect, munmap, mremap: rights restrict, memory goes back, late writes are harmless",
         "syscall benchmark runs",
         "Rust std program with musl",

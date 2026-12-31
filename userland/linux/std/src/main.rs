@@ -9,6 +9,7 @@ mod faults;
 mod hostile;
 mod isa;
 mod local;
+mod memfd;
 mod mm;
 mod net;
 mod ping;
@@ -93,6 +94,7 @@ fn main() {
         Some("hostile") => hostile::run(),
         Some("dri") => dri::run(args.get(2).map(String::as_str)),
         Some("isa") => isa::run(),
+        Some("memfd") => memfd::run(),
         Some("perf-exec") => isa::perf::after_exec(),
         Some("avx") => {
             #[target_feature(enable = "avx")]

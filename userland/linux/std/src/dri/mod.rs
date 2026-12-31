@@ -1,6 +1,6 @@
-//! `hello-std dri [card|show|hostile|security|budget|hold]`: the DRM device nodes (/dev/dri) with Linux's ABI: render node, dumb buffers,
-//! mmap, modesetting and page flips, fences (syncobj, sync_file), dma-buf. The same calls work on Linux (from a text
-//! console). Needs a driver: on DerpOS `display linux`.
+//! `hello-std dri [sysfs|card|show|hostile|security|budget|hold]`: the DRM device nodes (/dev/dri) with Linux's
+//! ABI: render node, dumb buffers, mmap, modesetting and page flips, fences (syncobj, sync_file), dma-buf. The same
+//! calls work on Linux (from a text console). Needs a driver: on DerpOS `display linux`.
 
 mod abi;
 mod card;
@@ -13,6 +13,7 @@ pub fn run(part: Option<&str>) {
     match part {
         None => render(),
         Some("card") => card::run(),
+        Some("sysfs") => sysfs(),
         Some("show") => card::show(),
         Some("hostile") => hostile::run(),
         Some("security") => security::run(),
@@ -69,6 +70,40 @@ fn fences(fd: i32) {
     close(merge.fence);
     close(sync);
     ioctl(fd, SYNCOBJ_DESTROY, object.as_mut_ptr());
+}
+
+/// The render node found the way libdrm (and so Mesa) finds it: `/sys/dev/char`, the links to its PCI function, and the files there.
+fn sysfs() {
+    let base = "/sys/dev/char/226:128";
+    let text = |path: String| std::fs::read_to_string(path).unwrap_or_default();
+    let real = |path: String| std::fs::canonicalize(path).map(|p| p.display().to_string()).unwrap_or_default();
+    let subsystem = |path: String| {
+        std::fs::read_link(path).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+    };
+    let drm = std::fs::metadata(format!("{base}/device/drm")).is_ok_and(|m| m.is_dir());
+    let name = text(format!("{base}/uevent")).contains("DEVNAME=dri/renderD128");
+    println!("dri: sysfs node {drm} {name}");
+    println!("dri: sysfs bus {}", subsystem(format!("{base}/device/subsystem")).unwrap_or_default());
+    // ".." leaves what the link leads to (the PCI function), not the node's folder
+    let back = subsystem(format!("{base}/device/drm/renderD128/subsystem"));
+    println!("dri: sysfs class {}", back.unwrap_or_default());
+    // ".." leaves the folder the link leads to: lexically there is no /sys/dev/char/card0
+    let beside = text(format!("{base}/../card0/dev"));
+    println!("dri: sysfs dot-dot {}", beside.trim());
+    let before = std::env::current_dir().unwrap_or_default();
+    let entered = std::env::set_current_dir("/sys/class/drm/card0").is_ok();
+    let here = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let relative = text(String::from("../renderD128/dev"));
+    let _ = std::env::set_current_dir(before);
+    println!("dri: sysfs chdir {entered} {} {}", here.ends_with("/drm/card0"), relative.trim());
+    let function = real(format!("{base}/device"));
+    let slot = function.rsplit('/').next().unwrap_or("");
+    println!(
+        "dri: sysfs PCI {} {} {}",
+        text(format!("{function}/vendor")).trim(),
+        text(format!("{function}/device")).trim(),
+        !slot.is_empty() && text(format!("{function}/uevent")).contains(&format!("PCI_SLOT_NAME={slot}"))
+    );
 }
 
 fn version(fd: i32) -> Option<String> {

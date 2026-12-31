@@ -136,10 +136,15 @@ impl Process {
                     }
                     deadline = Some(futex_deadline(seconds as u64, nanoseconds as u64, op & 127 == 9, op & 256 != 0));
                 }
-                self.futex_wait_until(address, value as u32 as u64, deadline)
+                self.futex_wait_as(address, value as u32 as u64, deadline, op & 128 == 0)
             }
-            1 | 10 if value as u32 as i32 >= 0 => self.futex_wake(address, value.min(1 << 20)),
+            1 | 10 if value as u32 as i32 >= 0 => self.futex_wake_as(address, value.min(1 << 20), op & 128 == 0),
             1 | 10 => EINVAL,
+            3 | 4 => {
+                let (count, more, target) = (value as u32 as u64, a[3] as u32 as u64, BASE + a[4]);
+                let expected = (op & 127 == 4).then_some(a[5] as u32);
+                self.futex_requeue(address, count, more, target, expected, op & 128 == 0)
+            }
             _ => ENOSYS,
         }
     }

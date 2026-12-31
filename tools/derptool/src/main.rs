@@ -32,6 +32,7 @@ mod linuxvm;
 mod lxbuild;
 mod mapgen;
 mod mbrwrap;
+mod mesa;
 mod ne16;
 mod ntpd;
 mod pe32;
@@ -40,6 +41,7 @@ mod regress;
 mod serve;
 mod shotcheck;
 mod sparse;
+mod vmbuild;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -67,6 +69,7 @@ fn main() {
         Some("guestroot") => guestroot::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
         Some("lxbuild") => lxbuild::run(&args[1..]),
+        Some("mesa") => mesa::run(&args[1..]),
         Some("regress") => regress::run(&args[1..]),
         Some("mbrwrap") => mbrwrap::run(&args[1..]),
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
@@ -78,7 +81,7 @@ fn main() {
         Some("pescan") => pescan::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|bochs|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|layout|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers|pescan|debug> [args]"
+                "usage: derptool <drive|bochs|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|layout|fuzz|linuxvm|lxbuild|mesa|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers|pescan|debug> [args]"
             );
             2
         }

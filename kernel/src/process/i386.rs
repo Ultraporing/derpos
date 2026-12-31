@@ -64,6 +64,8 @@ const CALLS: &[(u32, u64, u8)] = &[
     (252, 231, 0), // exit_group
     (258, 218, 1), // set_tid_address
     (355, 318, 1), // getrandom
+    (356, 319, 1), // memfd_create
+    (93, 77, 0),   // ftruncate
     (336, 298, 1), // perf_event_open: perf_event_attr is the same for both
     (403, 228, 2), // clock_gettime64
     // what a dynamic linker and a newer C library use

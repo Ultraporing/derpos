@@ -75,6 +75,11 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
+            // a descriptor of a /sys folder keeps the path behind the links, for `openat` with ".."
+            let path = match sysfs::resolve(&path, true) {
+                Some((real, sysfs::Node::Folder(_))) => real,
+                _ => path,
+            };
             let listing = self.proc_folder(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
             let listing = listing.or_else(|| dri::listing(&path));
             let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
@@ -249,6 +254,9 @@ impl Process {
 
     /// What `path` is, by looking in its directory: (kind, size).
     pub(super) fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
+        if let Some(sysfs::Node::Link(_)) = sysfs::lookup(path, false) {
+            return Ok((b'l', 0));
+        }
         if self.proc_folder(path).is_some() {
             return Ok((b'd', 0));
         }
@@ -376,6 +384,10 @@ impl Process {
 
     /// ftruncate and fsync: the data of a file open for writing.
     pub(super) fn truncate(&mut self, descriptor: u64, length: u64) -> i64 {
+        if let Some(file) = self.memfd_of(descriptor) {
+            let limit = self.memfd_limit();
+            return file.set_size(length, limit);
+        }
         let Some(file) = self.file(descriptor).filter(|f| f.writing) else { return EBADF };
         if file.ranged.is_some() {
             let path = file.path.clone();
@@ -426,6 +438,9 @@ impl Process {
 
     /// pread64: reads at an offset, the position stays.
     pub(super) fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        if let Some(file) = self.memfd_of(descriptor) {
+            return if offset > i64::MAX as u64 { EINVAL } else { self.memfd_read(&file, address, length, offset) };
+        }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else {
             return EBADF;
         };
@@ -466,14 +481,15 @@ impl Process {
         if let Some(file) = self.dri_of(descriptor) {
             return self.dri_seek(&file, offset, whence);
         }
+        let size = self.memfd_of(descriptor).map(|f| f.size());
         let Some(file) = self.file(descriptor) else { return EBADF };
         let base = match whence {
             0 => 0,
             1 => file.at(),
-            2 => file.len() as usize,
+            2 => size.unwrap_or_else(|| file.len()) as usize,
             _ => return EINVAL,
         };
-        let limit = if file.ranged.is_some() { i64::MAX } else { FILE_LIMIT as i64 };
+        let limit = if file.ranged.is_some() || size.is_some() { i64::MAX } else { FILE_LIMIT as i64 };
         match (base as i64).checked_add(offset as i64) {
             Some(at) if (0..=limit).contains(&at) => {
                 file.set_at(at as usize);

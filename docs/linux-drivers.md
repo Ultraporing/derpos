@@ -311,17 +311,50 @@ reserve is touched. A number a driver call has reserved for a new descriptor is 
 on it give `EBUSY`. A program waiting in the driver (a fence, an event) is interrupted by signals and by its end. The
 DRM core checks which client may map which object.
 
-A test program is `hello-std dri [card|show|hostile|security|budget|hold]` (`userland/linux/std/src/dri/`); CI runs it, and it runs on
-Linux too.
+A test program is `hello-std dri [sysfs|card|show|hostile|security|budget|hold]` (`userland/linux/std/src/dri/`); CI
+runs it, and it runs on Linux too.
 
-Not there yet: 32-bit programs (`ENODEV`: the drivers' compat layer is not built); `ioctl`s on `/sys` and udev that
-Mesa's device discovery reads (stage 3); DRM leases and `eventfd` on syncobjs; mappings of memory on the device itself
-(virtio blob "vram").
+**Finding the device.** libdrm, and so Mesa, reads `/sys`: while Linux's driver runs, DerpOS answers for the
+virtio-gpu what Linux has there (`process/sysfs.rs`): `/sys/dev/char/226:*`, `/sys/class/drm`, and the PCI function
+with `vendor`, `device`, `subsystem_*`, `revision`, `class`, `config` (the standard header), `uevent`, its DRM nodes
+and its virtio device, with the symbolic links. Nothing else of `/sys` is made up.
 
-Tested in QEMU only (`virtio-vga` and `virtio-gpu-pci`, 2D; no virgl on a Windows host). Limits: one display device;
+Not there yet: 32-bit programs (`ENODEV`: the drivers' compat layer is not built); udev; DRM leases and `eventfd` on
+syncobjs; mappings of memory on the device itself (virtio blob "vram").
+
+Tested in QEMU only (`virtio-vga`, `virtio-gpu-pci` and `virtio-vga-gl`). Limits: one display device;
 a changed host window size is not followed;
 the panic message of a system on Linux's driver is shown on the firmware's framebuffer only, so not at all with
 `virtio-gpu-pci`. `derptool lxbuild gpu` still lists what `emul.ko` alone lacks for these modules.
+
+### Mesa (stage 3, first step)
+
+`derptool mesa` builds Mesa 26.3.3 in the Linux VM (`userland/mesa/build.sh`) and writes `.scratch/mesa/out/mesa.img`,
+a disk with one ext4 volume, and `manifest.txt` with the checksum of every file. Set `QEMU_ACCEL=whpx` or `kvm`; the
+work disk (16 GiB) keeps the build system and the objects. On the volume: musl and its loader, the Vulkan loader, the
+Vulkan drivers lavapipe (CPU) and venus (virtio-gpu), EGL, GLES and GBM with llvmpipe and virgl, LLVM linked into the
+drivers, and two test programs. The Mesa source is pinned by SHA-256, venus-protocol by its commit; the compiler and
+the libraries are the signed packages of one Alpine release (their versions are in the manifest). Nothing of it is
+committed or shipped; besides Mesa (MIT) the image holds LLVM (Apache-2.0 with LLVM exception), libstdc++ and libgcc
+(GPL-3.0 with runtime exception), musl, libdrm (MIT), zlib, zstd and the Vulkan loader (Apache-2.0).
+
+    derptool mesa
+    derptool drive --work <dir> --disk .scratch/mesa/out/mesa.img --smp 4 --mem 3072 \
+        'cmd:mount d0p1' 'type:run /bin/vkcompute' 'wait:40' 'expect:vkcompute: OK'
+    # OpenGL ES on the host's GPU: a kernel with the Linux drivers
+    derptool drive ... --efi <linux-drivers kernel> --gpu virtio-vga-gl --qemu -display --qemu egl-headless \
+        'cmd:display linux' 'cmd:mount d0p1' 'type:run /bin/eglrender' 'wait:30' 'expect:eglrender: OK'
+
+Which 3D paths can be tested (tried with QEMU 11.1 on a Windows host with an NVIDIA card):
+
+| Path | Where it works | Seen |
+|---|---|---|
+| lavapipe (Vulkan on the CPU) | everywhere, no special device | `vkcompute` passes on DerpOS |
+| virgl (OpenGL through virtio-gpu) | Windows host: `virtio-vga-gl` with `egl-headless` | `eglrender` passes on DerpOS and renders on the host's GPU; OpenGL 2.1 / ES 2.0 in a Linux guest (ANGLE) |
+| venus (Vulkan through virtio-gpu) | not on this host: with `venus=true` a Linux guest's driver times out reading the capability sets | needs a Linux host whose virglrenderer has venus; not tried |
+
+Not done yet: CI does not build Mesa (nor run the test programs); venus has never run on DerpOS; no window system
+(Vulkan and EGL surfaces) and no `libderp` use of it; the shader cache is off where the volume is read-only.
 
 ### Scope (owner's decision)
 

@@ -1,6 +1,6 @@
-//! A driver's memory in a program's address space (`dri.rs`): the frames are the driver's, the mapping is kept until
-//! no page of it is mapped any more. Such pages (`DEVICE`) are shared with a child made by fork, not copied, and are
-//! never freed with the program's own.
+//! Memory that is not the program's own in its address space: a driver's (`dri.rs`) or a memfd's (`memfd.rs`). The
+//! frames belong to their owner, the mapping is kept until no page of it is mapped any more. Such pages (`DEVICE`)
+//! are shared with a child made by fork, not copied, and are never freed with the program's own.
 
 use super::space::leaf;
 use super::*;
@@ -16,7 +16,25 @@ const MAPPINGS_MOST: usize = 65530;
 pub(super) struct Device {
     start: u64,
     pages: u64,
-    _mapping: Arc<dri::Mapping>,
+    _mapping: Arc<Backing>,
+}
+
+/// Holds the frames of a mapping while something else names them (a futex that is waited at).
+pub(super) type Pin = Arc<dyn core::any::Any + Send + Sync>;
+
+/// Who the frames of a mapping belong to.
+pub(super) enum Backing {
+    Driver(dri::Mapping),
+    Memory(memfd::MemMapping),
+}
+
+impl Backing {
+    fn frames(&self) -> &[u64] {
+        match self {
+            Backing::Driver(m) => &m.frames,
+            Backing::Memory(m) => &m.frames,
+        }
+    }
 }
 
 const MAP_FIXED: u64 = 0x10;
@@ -24,6 +42,16 @@ const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
 const ENOMEM: i64 = -12;
 
 impl Process {
+    /// What holds the frames of the mapping at `address`: the latest one there.
+    pub(super) fn pin_of(&self, address: u64) -> Option<Pin> {
+        let device = self.devices.iter().rev().find(|d| (d.start..d.start + d.pages * PAGE).contains(&address))?;
+        Some(match &*device._mapping {
+            // the file, not the mapping: an unmapped one does not count for F_SEAL_WRITE
+            Backing::Memory(mapping) => mapping.file(),
+            Backing::Driver(_) => device._mapping.clone(),
+        })
+    }
+
     fn device_page(&mut self, page: u64) -> bool {
         self.mapped(page).is_some_and(|entry| entry & DEVICE != 0)
     }
@@ -72,9 +100,9 @@ impl Process {
         flags: u64,
         protection: u64,
         may_write: bool,
-        mapping: dri::Mapping,
+        mapping: Backing,
     ) -> i64 {
-        let pages = mapping.frames.len() as u64;
+        let pages = mapping.frames().len() as u64;
         // again: another thread may have mapped while the driver was asked
         if !self.may_map_device(address, flags, pages) || self.devices.try_reserve(1).is_err() {
             return ENOMEM;
@@ -105,7 +133,7 @@ impl Process {
                 }
             }
         };
-        for (i, &frame) in mapping.frames.iter().enumerate() {
+        for (i, &frame) in mapping.frames().iter().enumerate() {
             let Ok(Some(entry)) = self.entry(start + i as u64 * PAGE, true) else {
                 self.unmap(start, i as u64);
                 return ENOMEM;

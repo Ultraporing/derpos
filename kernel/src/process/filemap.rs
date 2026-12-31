@@ -9,10 +9,14 @@ const MAP_PIECE: u64 = 1 << 20;
 pub(super) enum Source {
     Held(Arc<Vec<u8>>),
     Volume(String, u64),
+    Memory(Arc<memfd::MemFd>),
 }
 
 impl Process {
     pub(super) fn mapped_source(&mut self, descriptor: u64) -> Result<Source, i64> {
+        if let Some(file) = self.memfd_of(descriptor) {
+            return Ok(Source::Memory(file));
+        }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return Err(EBADF) };
         Ok(match file.size() {
             Some(size) => Source::Volume(file.path.clone(), size),
@@ -27,6 +31,20 @@ impl Process {
             Source::Held(data) => {
                 let from = offset.min(data.len() as u64) as usize;
                 self.poke(start, &data[from..data.len().min(from.saturating_add(length as usize))]);
+            }
+            // page by page into the new pages: nothing but the mapped range, and no copy in the kernel
+            Source::Memory(file) => {
+                let mut piece = [0u8; PAGE as usize];
+                let length = length.min(file.size().saturating_sub(offset));
+                let mut done = 0;
+                while done < length {
+                    let n = file.read_at(offset + done, &mut piece[..(length - done).min(PAGE) as usize]);
+                    if n == 0 {
+                        break;
+                    }
+                    self.poke(start + done, &piece[..n]);
+                    done += n as u64;
+                }
             }
             Source::Volume(path, size) => {
                 let length = length.min(size.saturating_sub(offset));

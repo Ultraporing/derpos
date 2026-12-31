@@ -38,6 +38,7 @@ mod io;
 mod jobs;
 mod loader;
 mod maphint;
+mod memfd;
 mod memory;
 mod named;
 mod native;
@@ -61,6 +62,7 @@ mod statfs;
 mod statinfo;
 mod stats;
 mod syscalls;
+mod sysfs;
 mod thread_signals;
 mod threads;
 mod tty;
@@ -307,7 +309,7 @@ struct Own {
     alarm_interval: AtomicU64,
     image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,         // pages of memory it holds (its `pages`), for the task manager
-    gpu: Arc<AtomicU64>,        // bytes of GPU buffers it made (dri_calls.rs); the buffers may outlive it
+    gpu: Arc<AtomicU64>,        // bytes of GPU buffers and memfd files it made; they may outlive it
     address: AtomicUsize,       // where its `Process` lies: the `process` of its threads in `task::threads`
     about: Lock<procdir::About>, // for /proc (procdir.rs)
 }
