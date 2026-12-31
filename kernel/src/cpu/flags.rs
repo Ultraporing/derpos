@@ -156,6 +156,7 @@ pub fn linux_flags() -> String {
 }
 
 /// `IsProcessorFeaturePresent` with Windows' numbers (PF_*). `wide`: a 64 bit program asks.
+/// FASTFAIL (23) stays off: `__fastfail` is no exit of its own here, and `abort` ends with code 3 without it.
 pub fn windows_feature(number: u32, wide: bool) -> bool {
     let has = |register: Word, bit: u32| word(register) >> bit & 1 != 0;
     let avx = xsave_mask() & 4 != 0;
@@ -172,7 +173,6 @@ pub fn windows_feature(number: u32, wide: bool) -> bool {
         14 => has(Ecx1, 13),     // COMPARE_EXCHANGE128
         17 => xsave_mask() != 0, // XSAVE
         22 => wide && features::fsgsbase(),
-        23 => true,          // FASTFAIL
         28 => has(Ecx1, 30), // RDRAND
         32 => has(Edx8, 27), // RDTSCP
         33 => has(Ecx7, 22), // RDPID
