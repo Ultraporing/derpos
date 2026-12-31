@@ -18,6 +18,7 @@ const HEADER: i32 = 18;
 /// Bytes the list views of one window may hold, each row counted with a share of its own.
 const BUDGET: usize = 512 * 1024;
 const ROW_COST: usize = 64;
+const CELL_COST: usize = 24;
 const LVN_ITEMCHANGED: i32 = -101;
 const LVN_COLUMNCLICK: i32 = -108;
 const LVIF_STATE: u32 = 8;
@@ -34,7 +35,7 @@ pub struct Row {
 
 impl Row {
     fn cost(&self) -> usize {
-        ROW_COST + self.cells.iter().map(|c| c.len() + 24).sum::<usize>()
+        ROW_COST + self.cells.iter().map(|c| c.len() + CELL_COST).sum::<usize>()
     }
 }
 
@@ -46,10 +47,34 @@ pub struct Data {
 }
 
 impl Data {
-    /// Counts the rows again, after their cells changed all at once (a column came or went).
+    /// Counts columns and rows again, after they changed all at once (a column came or went, the rows left).
     pub fn recount(&mut self) {
-        self.bytes = self.rows.iter().map(Row::cost).sum();
+        let columns: usize = self.columns.iter().map(|c| column_cost(&c.0)).sum();
+        self.bytes = columns + self.rows.iter().map(Row::cost).sum::<usize>();
     }
+}
+
+fn column_cost(name: &str) -> usize {
+    name.len() + CELL_COST
+}
+
+/// Puts a column at `at` (at most the end): its index, or None if the window has no room for it.
+pub fn insert_column(w: &mut Native, index: usize, at: usize, name: String, width: i32) -> Option<usize> {
+    let room = used(w);
+    let list = Arc::make_mut(&mut w.children.get_mut(index)?.common.list);
+    let at = at.min(list.columns.len());
+    // every row that reaches so far gets an empty cell there
+    let cells = list.rows.iter().filter(|r| r.cells.len() > at).count();
+    if list.columns.len() >= COLUMNS || room + column_cost(&name) + cells * CELL_COST > BUDGET {
+        return None;
+    }
+    list.columns.insert(at, (name, width));
+    for row in list.rows.iter_mut().filter(|r| r.cells.len() > at) {
+        row.cells.insert(at, String::new());
+        row.cells.truncate(COLUMNS);
+    }
+    list.recount();
+    Some(at)
 }
 
 /// The state of a list view; shared so that drawing a frame copies no rows.
@@ -87,7 +112,8 @@ pub fn set_cell(w: &mut Native, index: usize, row: usize, column: usize, text: S
     let Some(found) = list.rows.get_mut(row).filter(|_| column < COLUMNS) else { return false };
     let before = found.cost();
     let old = found.cells.get(column).map_or(0, |c| c.len());
-    if room - old + text.len() > BUDGET {
+    let cells = (column + 1).saturating_sub(found.cells.len());
+    if room - old + text.len() + cells * CELL_COST > BUDGET {
         return false;
     }
     if found.cells.len() <= column {
@@ -114,7 +140,7 @@ pub fn delete(child: &mut Child, row: usize) -> bool {
 pub fn clear(child: &mut Child) {
     let list = Arc::make_mut(&mut child.common.list);
     list.rows.clear();
-    list.bytes = 0;
+    list.recount();
     (child.selected, child.top) = (None, 0);
 }
 

@@ -3,7 +3,7 @@
 use super::*;
 use crate::gui::native::{self, Native};
 use crate::gui::native_common as common;
-use crate::gui::native_listview::{self as listview, COLUMNS, ROWS, Row};
+use crate::gui::native_listview::{self as listview, ROWS, Row};
 use alloc::sync::Arc;
 
 const FAILED: u64 = u64::MAX;
@@ -42,7 +42,7 @@ fn at_control<R>(handle: u64, act: impl FnOnce(&mut Native, usize) -> R) -> Opti
 
 fn text_at(p: &mut Process, address: u64) -> String {
     let pointer = p.field_pointer(address);
-    if pointer == 0 || pointer == u64::MAX { String::new() } else { p.wide(pointer, CELL).unwrap_or_default() }
+    if pointer == 0 || pointer == u64::MAX { String::new() } else { p.wide_cut(pointer, CELL).unwrap_or_default() }
 }
 
 /// `LVM_INSERTCOLUMNW`
@@ -54,22 +54,10 @@ fn insert_column(p: &mut Process, handle: u64, at: u64, column: u64) -> u64 {
     let mask = p.peek32(column);
     let width = if mask & LVCF_WIDTH != 0 { (p.peek32(column + 8) as i32).clamp(0, WIDEST) } else { 100 };
     let name = if mask & LVCF_TEXT != 0 { text_at(p, column + text_offset) } else { String::new() };
-    common::control(handle, |child| {
-        let list = Arc::make_mut(&mut child.common.list);
-        if list.columns.len() >= COLUMNS {
-            return FAILED;
-        }
-        let at = (at as u32 as usize).min(list.columns.len());
-        list.columns.insert(at, (name, width));
-        // cells already there move with their columns
-        for row in list.rows.iter_mut().filter(|r| r.cells.len() > at) {
-            row.cells.insert(at, String::new());
-            row.cells.truncate(COLUMNS);
-        }
-        list.recount();
-        at as u64
-    })
-    .unwrap_or(FAILED)
+    let at = at as u32 as usize;
+    at_control(handle, |w, index| listview::insert_column(w, index, at, name, width))
+        .flatten()
+        .map_or(FAILED, |at| at as u64)
 }
 
 /// The fields of an `LVITEMW` the program passes in: mask, item, column.

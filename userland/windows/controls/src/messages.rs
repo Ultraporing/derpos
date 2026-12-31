@@ -7,6 +7,10 @@ fn notify(notice: &ListNotice) {
     let code = notice.header.code as i32;
     let mut line = Line::new("notify ");
     line.number(notice.header.id as isize).number(code as isize);
+    // the selected tab: still the old one while the change is announced
+    if matches!(code, -552 | -551) {
+        line.number(unsafe { SendMessageW(notice.header.from, TCM_GETCURSEL, 0, 0) });
+    }
     // only a list view's structure goes on behind the header
     if notice.header.id == super::LIST as usize && !matches!(code, -7 | -8) {
         line.number(notice.item as isize);

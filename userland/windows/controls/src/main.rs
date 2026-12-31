@@ -176,6 +176,15 @@ fn hostile(window: Handle) {
     let mut entry = ListItem::new(LVIF_TEXT, 0, 0, long.as_mut_ptr(), 0, 0);
     let mut line = Line::new("again ");
     line.number(send(window, LIST, LVM_INSERTITEMW, 0, &mut entry)).say();
+    // a text longer than a cell is cut, not dropped
+    let mut longer = [b'y' as u16; 300];
+    longer[299] = 0;
+    let mut entry = ListItem::new(LVIF_TEXT, 0, 0, longer.as_mut_ptr(), 0, 0);
+    send(window, LIST, LVM_SETITEMTEXTW, 0, &mut entry);
+    let mut buffer = [0u16; 320];
+    let mut wanted = ListItem::new(LVIF_TEXT, 0, 0, buffer.as_mut_ptr(), 320, 0);
+    let mut line = Line::new("cut ");
+    line.number(send(window, LIST, LVM_GETITEMTEXTW, 0, &mut wanted)).say();
     ask(window, LIST, LVM_DELETEALLITEMS, 0);
     let mut line = Line::new("emptied ");
     line.number(ask(window, LIST, LVM_GETITEMCOUNT, 0)).say();
@@ -200,7 +209,14 @@ fn typed(window: Handle, key: u8) {
             let mut line = Line::new("page ");
             line.number(before as isize).number(IsWindowVisible(label) as isize);
             ShowWindow(label, 5);
-            line.number(IsWindowVisible(label) as isize).say();
+            line.number(IsWindowVisible(label) as isize);
+            // a hidden combo box opens no list
+            let combo = item(window, COMBO);
+            ShowWindow(combo, 0);
+            ask(window, COMBO, CB_SHOWDROPDOWN, 1);
+            line.number(ask(window, COMBO, CB_GETDROPPEDSTATE, 0));
+            ShowWindow(combo, 5);
+            line.say();
         },
         b'q' => unsafe {
             DestroyWindow(window);
@@ -215,6 +231,11 @@ unsafe extern "system" fn procedure(window: Handle, message: u32, wparam: usize,
             ValidateRect(window, core::ptr::null());
         },
         WM_CHAR => typed(window, wparam as u8),
+        // a click on the background leaves the focus where it is: the right button gives the window the keys
+        WM_RBUTTONDOWN => unsafe {
+            SetFocus(window);
+        },
+        WM_LBUTTONUP => Line::new("release").say(),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         _ => {
             if !messages::seen(window, message, wparam, lparam) {

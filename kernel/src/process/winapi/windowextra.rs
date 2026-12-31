@@ -49,7 +49,9 @@ impl Process {
         for (id, at) in asked {
             let info: [i32; 10] = core::array::from_fn(|n| self.peek32(at + n as u64 * 4) as i32);
             if info[6..] != DEFAULTS[6..] {
-                apply(id, [info[6], info[7], info[8], info[9]]);
+                // a largest size the program left alone limits nothing
+                let largest = |n: usize| if info[n] == DEFAULTS[n] { i32::MAX } else { info[n] };
+                apply(id, [info[6], info[7], largest(8), largest(9)]);
             }
         }
     }

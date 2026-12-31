@@ -24,7 +24,7 @@ fn store(p: &mut Process, handle: u64, at: u64, item: u64, insert: bool) -> u64 
     let mask = p.peek32(item);
     let text = (mask & TCIF_TEXT != 0).then(|| {
         let address = p.field_pointer(item + text_at);
-        p.wide(address, 128).unwrap_or_default()
+        p.wide_cut(address, 128).unwrap_or_default()
     });
     let param = (mask & TCIF_PARAM != 0).then(|| match p.win32 {
         Some(_) => u64::from(p.peek32(item + param_at)),

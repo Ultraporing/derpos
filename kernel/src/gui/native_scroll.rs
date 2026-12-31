@@ -12,6 +12,10 @@ pub const SCROLL: u8 = 10;
 pub const WIDTH: i32 = 17;
 const WM_HSCROLL: u32 = 0x0114;
 const WM_VSCROLL: u32 = 0x0115;
+const WM_RBUTTONDOWN: u32 = 0x0204;
+const WM_MBUTTONDOWN: u32 = 0x0207;
+/// MK_LBUTTON, MK_RBUTTON and MK_MBUTTON
+const MK_BUTTONS: u64 = 0x13;
 const SB_LINEUP: u64 = 0;
 const SB_LINEDOWN: u64 = 1;
 const SB_PAGEUP: u64 = 2;
@@ -22,7 +26,7 @@ const SB_TOP: u64 = 6;
 const SB_BOTTOM: u64 = 7;
 const SB_ENDSCROLL: u64 = 8;
 /// `Ext::held` and `Drag::bar` are 0 and 1 for the window's bars, and from this on a control's index.
-const CONTROLS: usize = 2;
+pub const CONTROLS: usize = 2;
 
 #[derive(Clone, Copy)]
 pub struct Bar {
@@ -108,6 +112,22 @@ fn set_track(w: &mut Native, bar: usize, track: i32) {
     }
 }
 
+/// What the program changes of a bar. A thumb in the pointer's hand stays where it is.
+pub fn change(w: &mut Native, bar: usize, act: impl FnOnce(&mut Bar)) {
+    let held = w.ext.drag.is_some_and(|drag| drag.bar == bar);
+    let state = match bar.checked_sub(CONTROLS) {
+        Some(index) => w.children.get_mut(index).map(|c| &mut c.common.bar),
+        None => w.ext.bars[bar].as_mut(),
+    };
+    if let Some(state) = state {
+        let track = state.track.filter(|_| held);
+        state.track = None;
+        act(state);
+        state.settle();
+        state.track = track;
+    }
+}
+
 /// `WM_HSCROLL` or `WM_VSCROLL` of this bar with `code` and, for the thumb, its position.
 fn send(w: &mut Native, bar: usize, code: u64, position: i32) {
     let Some((_, vertical, _)) = place(w, bar) else { return };
@@ -174,11 +194,17 @@ pub fn mouse(w: &mut Native, message: u32, keys: u64, x: i32, y: i32) -> bool {
         }
         return true;
     }
-    if message == WM_LBUTTONUP
+    // an arrow is held until the release, which the window may not get: a move without the button or the next press
+    // shows that it was let go
+    let released = message == WM_LBUTTONUP;
+    let missed = message == WM_LBUTTONDOWN || (message == WM_MOUSEMOVE && keys & 1 == 0);
+    if (released || missed)
         && let Some(bar) = w.ext.held.take()
     {
         send(w, bar, SB_ENDSCROLL, 0);
-        return true;
+        if released {
+            return true;
+        }
     }
     let (width, height) = w.client();
     let on_window_bar = (x >= width && w.ext.bars[1].is_some()) || (y >= height && w.ext.bars[0].is_some());
@@ -186,7 +212,9 @@ pub fn mouse(w: &mut Native, message: u32, keys: u64, x: i32, y: i32) -> bool {
         if message == WM_LBUTTONDOWN && !(x >= width && y >= height) {
             down(w, usize::from(x >= width && w.ext.bars[1].is_some()), x, y);
         }
-        return true;
+        // presses and a pointer that only passes are the bar's; a release, or a drag, of a press elsewhere is not
+        let pressed = [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN].contains(&message);
+        return pressed || (message == WM_MOUSEMOVE && keys & MK_BUTTONS == 0);
     }
     let control = child_at(w, x, y).filter(|&i| w.children[i].kind == SCROLL);
     match control {

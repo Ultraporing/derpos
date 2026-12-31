@@ -232,7 +232,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `ShowScrollBar`, and `WM_HSCROLL` or `WM_VSCROLL` for arrows, pages, the dragged thumb and keys. Arrows do not repeat
   while held, a bar with nothing to scroll stays, no `SBM_` messages
 - Tab controls (#240): `SysTabControl32` with `TCM_` messages (W), one row of up to 32 captions, `TCN_SELCHANGING` (its
-  answer is ignored), `TCN_SELCHANGE`, `NM_CLICK` and `TCM_ADJUSTRECT`. No icons
+  answer is ignored; the selection still is the old one until `TCN_SELCHANGE` is taken), `TCN_SELCHANGE`, `NM_CLICK` and `TCM_ADJUSTRECT`. No icons
 - List views (#240): `SysListView32` as a report with `LVM_` messages (W): columns, rows with a number each, one selected
   row, `NM_CLICK`, `NM_DBLCLK`, `LVN_ITEMCHANGED`, `LVN_COLUMNCLICK`, wheel and keys. At most 16 columns and 512 KiB of
   rows a window. No icons, check boxes, selection of several rows, sorting, editing of labels, scroll bars or custom

@@ -5,7 +5,7 @@ use super::*;
 use crate::gui::native;
 use crate::gui::native_common as common;
 use crate::gui::native_place::lparam_pair;
-use crate::gui::native_scroll::{Bar, SCROLL};
+use crate::gui::native_scroll::{self, Bar, CONTROLS, SCROLL};
 
 const SB_CTL: u32 = 2;
 const SB_BOTH: u32 = 3;
@@ -64,28 +64,17 @@ fn show(id: u32, bar: usize, show: bool) {
 
 /// Changes the bar; a window's bar is shown by it.
 fn change(target: &Target, act: impl FnOnce(&mut Bar)) {
-    let apply = |bar: &mut Bar| {
-        bar.track = None;
-        act(bar);
-        bar.settle();
-    };
-    match *target {
+    let (id, bar) = match *target {
         Target::Control(handle) => {
-            common::control(handle, |c| apply(&mut c.common.bar));
+            let at = handle - native::CHILD_BASE;
+            ((at / 256) as u32, CONTROLS + (at % 256) as usize)
         }
         Target::Window(id, bar) => {
             show(id, bar, true);
-            native::with(id, |w| {
-                // a thumb in the pointer's hand stays where it is
-                let held = w.ext.drag.is_some();
-                if let Some(state) = &mut w.ext.bars[bar] {
-                    let track = state.track.filter(|_| held);
-                    apply(state);
-                    state.track = track;
-                }
-            });
+            (id, bar)
         }
-    }
+    };
+    native::with(id, |w| native_scroll::change(w, bar, act));
 }
 
 fn set_info(p: &mut Process, target: &Target, info: u64) -> u64 {

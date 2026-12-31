@@ -36,9 +36,21 @@ fn choose(w: &mut Native, index: usize, n: usize) {
     if w.children[index].selected == Some(n) {
         return;
     }
+    // both are posted: the selection changes when the program takes the second, so that it still sees the old one
+    // while it handles the first
     notify::send(w, index, TCN_SELCHANGING, Notify::default());
-    w.children[index].selected = Some(n);
-    notify::send(w, index, TCN_SELCHANGE, Notify::default());
+    notify::send(w, index, TCN_SELCHANGE, Notify { item: n as i32, ..Notify::default() });
+}
+
+/// The program takes a `WM_NOTIFY` out of its queue.
+pub fn taken(notify: &Notify) {
+    if notify.code == TCN_SELCHANGE {
+        super::native_common::control(notify.from, |child| {
+            if child.kind == TAB && (notify.item as usize) < child.items.len() {
+                child.selected = Some(notify.item as usize);
+            }
+        });
+    }
 }
 
 pub(super) fn press(w: &mut Native, index: usize, x: i32) {

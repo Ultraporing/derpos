@@ -115,7 +115,7 @@ pub fn close(w: &mut Native) {
 pub fn show_dropdown(handle: u64, open: bool) {
     let (id, index) = super::native_children::split(handle);
     with(id, |w| {
-        if !w.children.get(index).is_some_and(|c| c.kind == COMBO && c.enabled) {
+        if !w.children.get(index).is_some_and(|c| c.kind == COMBO && c.enabled && !c.common.hidden) {
             return;
         }
         if open {

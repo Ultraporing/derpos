@@ -6,7 +6,6 @@
 pub use super::native_children::*;
 pub use super::native_draw::columns;
 use super::native_ext::Ext;
-use super::native_focus as focus;
 use super::native_notify::Notify;
 use super::native_place::Place;
 /// Slots of extra bytes of a window: DWLP_MSGRESULT, DWLP_DLGPROC, DWLP_USER, then derpbase.dll's end flag and result.
@@ -328,10 +327,6 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
             (WM_LBUTTONDOWN, Some(index)) => {
                 press_child(w, index, x, y);
                 true
-            }
-            (WM_LBUTTONDOWN, None) => {
-                focus::set(w, None);
-                false
             }
             (WM_LBUTTONUP, _) if w.pressed.is_some() => {
                 release_child(w, over);

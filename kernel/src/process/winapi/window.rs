@@ -192,7 +192,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 }
                 // a control's WM_NOTIFY points to a structure written for this moment
                 let notify = found.as_ref().and_then(|f| f.1.notify);
-                let lparam = notify.map_or(lparam, |n| p.put_notify(&n));
+                let lparam = notify.map_or(lparam, |n| {
+                    crate::gui::native_tabs::taken(&n);
+                    p.put_notify(&n)
+                });
                 let time = (cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32;
                 if !p.put_message(a[0], &Message { hwnd, message, wparam, lparam }, time) {
                     return Done::Return(u64::MAX);
