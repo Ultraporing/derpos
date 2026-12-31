@@ -188,6 +188,7 @@ mod sysinfo;
 mod sysmisc;
 mod system;
 mod tables;
+mod threadcontext;
 mod threadmsg;
 mod threadobj;
 mod threads;
@@ -370,7 +371,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 58] = [
     ntpipes::call,
     procattr::call,
     threadobj::call,
-    extended::call,
+    threadcontext::call,
     memapi::call,
     mapping::call,
     poolapi::call,

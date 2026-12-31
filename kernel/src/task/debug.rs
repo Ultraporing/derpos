@@ -3,9 +3,6 @@
 //! have gets into them: addresses of its own half, no I/O breakpoints, no general detect.
 
 use super::rq::with_local;
-use crate::sync::Lock;
-use alloc::sync::{Arc, Weak};
-use alloc::vec::Vec;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -48,7 +45,7 @@ impl Watches {
 }
 
 impl DebugRegs {
-    fn get(&self) -> Watches {
+    pub(super) fn get(&self) -> Watches {
         Watches {
             address: core::array::from_fn(|i| self.address[i].load(Ordering::Relaxed)),
             status: self.status.load(Ordering::Relaxed),
@@ -56,7 +53,7 @@ impl DebugRegs {
         }
     }
 
-    fn set(&self, watches: Watches) {
+    pub(super) fn set(&self, watches: Watches) {
         let watches = watches.allowed();
         for (slot, value) in self.address.iter().zip(watches.address) {
             slot.store(value, Ordering::Relaxed);
@@ -87,46 +84,27 @@ pub(super) fn load(cpu: usize, regs: Option<&DebugRegs>) {
     ARMED[cpu].store(true, Ordering::Relaxed);
 }
 
-/// The registers of the other threads, by process and thread object.
-static THREADS: Lock<Vec<(usize, u64, Weak<DebugRegs>)>> = Lock::new(Vec::new());
-
-pub(super) fn register(process: usize, object: u64, regs: &Arc<DebugRegs>) {
-    if object != 0 {
-        let mut threads = THREADS.lock();
-        threads.retain(|t| t.2.strong_count() != 0 && (t.0, t.1) != (process, object));
-        threads.push((process, object, Arc::downgrade(regs)));
-    }
-}
-
 /// The debug registers of the running thread (`object` None) or of the thread of this process with that thread object;
 /// None if there is no such thread.
-fn of(object: Option<u64>) -> Option<Arc<DebugRegs>> {
-    let Some(object) = object else {
-        return with_local(|rq, _| unsafe { (*rq.current).user.as_deref().map(|u| u.debug.clone()) }).flatten();
-    };
-    let process = super::current_process();
-    let found = THREADS.lock().iter().find(|t| (t.0, t.1) == (process, object)).map(|t| t.2.clone());
-    found.and_then(|regs| regs.upgrade())
-}
-
 pub fn watches(object: Option<u64>) -> Option<Watches> {
-    of(object).map(|regs| regs.get())
+    super::control::control(object).map(|c| c.debug.get())
+}
+pub fn control_watches(control: &super::Control) -> Watches {
+    control.debug.get()
 }
 
-/// Sets DR0 to DR3 and DR7. The running thread has them at once, another one from its next task switch on.
-pub fn set_watches(object: Option<u64>, watches: Watches) -> bool {
-    let Some(regs) = of(object) else { return false };
-    regs.set(watches);
+/// Sets DR0 to DR3 and DR7 of a thread that holds still (`Control::with_state`), or of one that has ended.
+pub fn set_control_watches(control: &super::Control, watches: Watches) {
+    control.debug.set(watches);
     reload_watches();
-    true
 }
 
 /// The running thread takes its debug registers again: another thread may have set them.
-pub fn reload_watches() {
+pub(super) fn reload_watches() {
     with_local(|rq, cpu| {
         // SAFETY: the running thread of this CPU, whose queue is locked
         let own = unsafe { (*rq.current).user.as_deref() };
-        load(cpu, own.map(|u| &*u.debug));
+        load(cpu, own.map(|u| &u.control.debug));
     });
 }
 
@@ -135,8 +113,8 @@ pub fn take_status() {
     let status: u64;
     // SAFETY: reads DR6 and writes its value after reset
     unsafe { asm!("mov {}, dr6", "mov dr6, {}", out(reg) status, in(reg) 0xFFFF_0FF0u64) }
-    if let Some(regs) = of(None) {
-        regs.status.store(status, Ordering::Relaxed);
+    if let Some(control) = super::control::control(None) {
+        control.debug.status.store(status, Ordering::Relaxed);
     }
 }
 

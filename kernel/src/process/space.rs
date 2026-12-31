@@ -380,6 +380,12 @@ impl Process {
         if fixed && self.page_range(address, length).is_none() {
             return EINVAL;
         }
+        if !anonymous
+            && !fixed
+            && let Some(perf) = self.perf_of(descriptor)
+        {
+            return self.perf_mmap(perf, length, protection, offset);
+        }
         let source = if anonymous {
             None
         } else {

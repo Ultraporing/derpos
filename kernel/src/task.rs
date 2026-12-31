@@ -3,9 +3,11 @@
 //! it, and idle CPUs steal from the busiest queue (`switch`). The target is built without SSE, so a thread's state
 //! is just the register frame the interrupt stub pushes.
 
+mod control;
 mod debug;
 mod identity;
 mod mlfq;
+mod perf;
 mod rq;
 mod spawn;
 mod stats;
@@ -16,6 +18,10 @@ mod vector;
 pub use vector::VectorState;
 mod wait;
 
+pub use control::{Control, control, control_of_tid, must_park};
+pub use perf::{
+    Event, Kind as EventKind, Spec, add_event, breakpoint_hits, count_fault, detach, enable_on_exec, set_enabled,
+};
 pub use spawn::{
     Handle, exit_user, reserve, reserve_tid, spawn, spawn_thread, spawn_thread32, spawn_user, spawn_user16,
     spawn_user32, spawn_win32, spawn_win64,
@@ -35,7 +41,8 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub use debug::{
-    Watches, reload_watches, selftest as debug_selftest, set_watches, take_status as take_debug_status, watches,
+    Watches, control_watches, selftest as debug_selftest, set_control_watches, take_status as take_debug_status,
+    watches,
 };
 pub use identity::IdentityMap;
 use rq::{HINTS, IDLE, RQ, count, set_count};

@@ -18,7 +18,8 @@ programs (they see the processor's own answer).
 | UMONITOR, UMWAIT, TPAUSE | IA32_UMWAIT_CONTROL = 100000 (as Linux) | none | CPUID |
 | MCOMMIT | EFER.MCOMMIT | none | CPUID |
 | Alignment check (EFLAGS.AC) | CR0.AM | flags | `SIGBUS`, `STATUS_DATATYPE_MISALIGNMENT` |
-| Hardware breakpoints (Windows programs) | `SetThreadContext`, `CONTEXT_DEBUG_REGISTERS` | DR0 to DR3, DR6, DR7 | `EXCEPTION_SINGLE_STEP` |
+| Hardware breakpoints | Windows: `SetThreadContext`; Linux: `perf_event_open` | DR0 to DR3, DR6, DR7 | `EXCEPTION_SINGLE_STEP`; counts, `SIGTRAP` |
+| Performance counters (RDPMC) | CR4.PCE while the thread has a mapped event | the general counters, saved per thread | the event's mapped page |
 | BMI1, BMI2, ADX, POPCNT, LZCNT, MOVBE, CMPXCHG16B, RDRAND, RDSEED, CLFLUSH(OPT), CLWB, CLZERO, CLDEMOTE, PREFETCHW, MOVDIRI, MOVDIR64B, SERIALIZE, MONITORX, MWAITX | nothing needed | none | CPUID |
 
 Kernel safety: the kernel never relies on the program's GS base (only `syscall` entry and the way back to a 32 bit

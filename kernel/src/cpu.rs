@@ -8,6 +8,7 @@ mod entry;
 pub mod features;
 pub mod flags;
 pub mod ldt;
+pub mod pmu;
 mod syscall;
 pub mod tlb;
 mod tls;
@@ -81,6 +82,7 @@ pub fn wrmsr(msr: u32, value: u64) {
 }
 
 /// Registers of an interrupted task, as pushed by the CPU and the stubs.
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Frame {
     pub saved: [u64; 15], // r15 first, rax last
@@ -193,7 +195,12 @@ fn compat_code(cs: u64) -> bool {
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     // the CPU left EFLAGS.AC as the interrupted code had it, and a program sets it as it likes
     usercopy::shut();
-    let next = handle(pointer);
+    let mut next = handle(pointer);
+    // suspended while it was in the kernel: parked instead of going back
+    // SAFETY: the frame that is about to be resumed
+    if next == pointer && unsafe { (*next).cs } & 3 == 3 && crate::task::must_park() {
+        next = crate::task::switch(pointer);
+    }
     // A program chooses where its threads, handlers and callbacks start. `iretq` to an address that is none would
     // fault in the kernel: such a program faults in its own mode instead.
     // SAFETY: the frame that is about to be resumed

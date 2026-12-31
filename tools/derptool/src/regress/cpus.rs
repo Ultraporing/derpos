@@ -37,11 +37,27 @@ pub fn g_cpu_isa(r: &mut R) {
         let o = r.boot(extra, steps!["mount d0p1", "run musl.elf isa", "run WINSTD.EXE isa", "echo alive"]);
         let linux = o[1].contains("isa: done, 0 failed")
             && o[1].contains("isa: rdpmc refused true")
-            && ["signal handler starts with initial registers", "signal frame holds the permitted state"]
-                .iter()
-                .all(|line| o[1].contains(&format!("isa: {line} true")));
+            && [
+                "signal handler starts with initial registers",
+                "signal frame holds the permitted state",
+                "software counters",
+                "breakpoints count",
+                "breakpoint on another thread",
+                "breakpoint raises SIGTRAP",
+                "hardware counter or none",
+                "perf refuses",
+            ]
+            .iter()
+            .all(|line| o[1].contains(&format!("isa: {line} true")));
         let context = ["extended state in exceptions", "debug registers", "breakpoint behind mov ss"];
-        let context = context.iter().chain(&["segments and alignment flag"]);
+        let context = context.iter().chain(&["segments and alignment flag", "suspended thread's registers"]);
+        let stopped = [
+            "suspended in a wait",
+            "context before the first instruction",
+            "own context and refused ones",
+            "left suspended",
+        ];
+        let context = context.chain(&stopped);
         let windows = context.clone().all(|line| o[2].contains(&format!("isa: {line} true")))
             && ["features told true", "xstate features true", "optional features true"]
                 .iter()

@@ -26,7 +26,7 @@ pub fn current_tid() -> u32 {
 pub fn set_clear_tid(address: u64) {
     with_user(|u| {
         u.clear_tid = address;
-        super::debug::register(u.process, address, &u.debug);
+        super::control::register(u.process, u.tid, address, &u.control);
     });
 }
 

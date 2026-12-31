@@ -70,20 +70,20 @@ impl Process {
     }
 
     /// CreateThread: a stack, a thread environment block with its own thread local storage, and the thread.
-    /// The handle is a thread object (`sync.rs`); CREATE_SUSPENDED threads go through `ThreadGate` first.
+    /// The handle is a thread object (`sync.rs`); CREATE_SUSPENDED threads start suspended.
     pub(super) fn create_thread(&mut self, [stack_size, function, parameter, flags]: [u64; 4], id_address: u64) -> u64 {
         let fail = |p: &mut Process, code| {
             p.set_error(code);
             0
         };
         let room = crate::limits::thread_room(self.own.live.load(Ordering::Acquire));
-        let Some(slot) = room.then(task::reserve).flatten() else { return fail(self, 8) };
+        let Some(mut slot) = room.then(task::reserve).flatten() else { return fail(self, 8) };
         let stack_size = stack_reserve(stack_size, flags) + super::faults::RESERVE;
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
         // the thread environment block and the array of its thread local storage
         let block = self.mmap(0, BLOCK_SIZE, 3, 0x22, u64::MAX, 0);
         let suspended = flags & 4 != 0;
-        let done = self.new_thread_object(function, suspended);
+        let done = self.new_thread_object(function);
         if stack < 0 || block < 0 || done == 0 {
             return fail(self, 8);
         }
@@ -116,14 +116,10 @@ impl Process {
                 _ => return fail(self, 8),
             },
         };
-        let entry = match suspended {
-            true => match self.stub_for("$thread_gate") {
-                Ok(a) => a,
-                Err(_) => return fail(self, 8),
-            },
-            false => function,
-        };
-        let mut frame = Frame::user(entry, top - 0x28);
+        if suspended {
+            slot.suspended(self.doom());
+        }
+        let mut frame = Frame::user(function, top - 0x28);
         frame.saved[12] = parameter; // rcx
         let pointer = self as *mut Process as usize;
         let (handle, tid) = task::spawn_win64(slot, frame, self.root, pointer, done, block);

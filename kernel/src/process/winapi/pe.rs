@@ -250,7 +250,6 @@ impl Process {
         let named = match name {
             "$thread_return" => "ExitThread",
             "$chain_next" => "ChainNext",
-            "$thread_gate" => "ThreadGate",
             "$process_gate" => "ProcessGate",
             "$dll_init" => "DllInit",
             "$attach_end" => "AttachEnd",

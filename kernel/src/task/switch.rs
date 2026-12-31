@@ -2,7 +2,7 @@
 
 use super::rq::{HINTS, IDLE, RQ, Rq, count, this_cpu, with_local};
 use super::thread::{Link, State, Thread};
-use super::{kernel_root, load_root, mlfq, spawn, stats};
+use super::{control, kernel_root, load_root, mlfq, perf, spawn, stats};
 use crate::cpu::{self, Frame, features};
 use crate::paging;
 use core::ptr::null_mut;
@@ -25,16 +25,24 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
         rq.lift_all();
     }
     let t = unsafe { &mut *current };
-    if t.state == State::Ready && !t.idle && t.link == Link::None {
+    if t.state == State::Ready && !t.idle && t.link == Link::None && !control::parks(&mut rq, current, frame) {
         rq.push(current); // behind the others of its level
     }
-    let mut next = rq.pop(current, false);
-    if next.is_null() {
-        next = steal(cpu, cpus);
-    }
-    if next.is_null() {
-        next = rq.idle;
-    }
+    // a suspended thread that would go back to user mode is parked, and the next one is looked for
+    let next = loop {
+        let mut next = rq.pop(current, false);
+        if next.is_null() {
+            next = steal(cpu, cpus);
+        }
+        if next.is_null() {
+            break rq.idle;
+        }
+        // SAFETY: a thread that was just taken from a queue; its saved frame is current
+        let saved = if next == current { frame } else { unsafe { (*next).frame as *mut Frame } };
+        if !control::parks(&mut rq, next, saved) {
+            break next;
+        }
+    };
     let n = unsafe { &mut *next };
     let bit = 1u64 << cpu;
     if n.idle != (IDLE.load(Ordering::Relaxed) & bit != 0) {
@@ -56,6 +64,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     hint.switches.store(hint.switches.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
     if let Some(user) = &mut t.user {
         user.fpu.save();
+        perf::switch_out(cpu, &user.control);
         if user.compat_root == 0 {
             user.data = cpu::data_selectors();
             // the program may have written its bases itself (WRFSBASE, WRGSBASE)
@@ -70,11 +79,12 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
             }
         }
     }
-    super::debug::load(cpu, n.user.as_deref().map(|u| &*u.debug));
+    super::debug::load(cpu, n.user.as_deref().map(|u| &u.control.debug));
     match &n.user {
         Some(user) => {
             features::set_xfd(cpu, user.fpu.xfd());
             user.fpu.restore();
+            perf::switch_in(cpu, &user.control);
             let compat = (user.compat_root != 0).then_some((user.root, user.compat_root));
             cpu::set_user_mode(cpu, n.stack as u64, compat);
             if compat.is_some() {

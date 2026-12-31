@@ -42,6 +42,7 @@ mod sehmore;
 mod sentquit;
 mod shlwapi;
 mod sizes;
+mod stopped;
 mod suspended;
 mod sxs;
 mod sync;

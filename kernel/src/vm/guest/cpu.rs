@@ -1,6 +1,6 @@
 //! What the guest learns about its processor: CPUID shows only features whose state is private to the guest (an allow
 //! list), and the model specific registers that the hardware does not swap are answered by the host. The vector state
-//! the guest may switch on (XCR0) is x87, SSE, AVX, AVX-512 and the protection keys' PKRU, which `Control` swaps.
+//! the guest may switch on (XCR0) is x87, SSE, AVX, AVX-512, the protection keys' PKRU and AMX's tiles (with XFD), which `Control` swaps.
 
 use super::vcpu::Vcpu;
 use crate::cpu::{features, xsave_mask};
@@ -19,8 +19,13 @@ const AVX_ECX: u32 = bits(&[12, 28, 29]);
 const AVX2: u32 = 1 << 5;
 const CR4_OSXSAVE: u64 = 1 << 18;
 const CR4_PKE: u64 = 1 << 22;
-/// XCR0: x87, SSE, AVX, the three parts of AVX-512, PKRU.
-const XCR0_GUEST: u64 = 7 | AVX512 | features::PKRU;
+/// XCR0: x87, SSE, AVX, the three parts of AVX-512, PKRU, tile configuration and data.
+const XCR0_GUEST: u64 = 7 | AVX512 | features::PKRU | TILES;
+const TILES: u64 = features::TILE_CONFIG | features::TILE_DATA;
+/// Leaf 7, edx, with tiles: AMX-BF16 AMX-TILE AMX-INT8.
+const AMX_EDX: u32 = bits(&[22, 24, 25]);
+const MSR_XFD: u32 = 0x1C4;
+const MSR_XFD_ERR: u32 = 0x1C5;
 const AVX512: u64 = 0xE0;
 const HYPERVISOR: u32 = 1 << 31;
 /// Leaf 7: FSGSBASE BMI1 SMEP BMI2 ERMS RDSEED ADX SMAP CLFLUSHOPT CLWB SHA; UMIP GFNI CLDEMOTE MOVDIRI MOVDIR64B.
@@ -50,7 +55,11 @@ const fn bits(list: &[u8]) -> u32 {
 
 /// What the guest may put into XCR0 (0: it has no XSAVE).
 fn supported() -> u64 {
-    let host = xsave_mask() & XCR0_GUEST;
+    let mut host = xsave_mask() & XCR0_GUEST;
+    // tiles come with XFD, which lets the guest's system give them to its programs one by one
+    if host & TILES != TILES || features::dynamic_mask() == 0 {
+        host &= !TILES;
+    }
     if host & 3 == 3 { host } else { 0 }
 }
 
@@ -61,6 +70,7 @@ fn valid_xcr0(value: u64) -> bool {
         && value & !supported() == 0
         && (value & 4 == 0 || value & 2 != 0)
         && (wide == 0 || wide == AVX512 && value & 4 != 0)
+        && matches!(value & TILES, 0 | TILES)
 }
 
 /// Bytes of an XSAVE area with the components of `xcr0`.
@@ -80,6 +90,7 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, cr4: u64, cpu: u32, cpus: u32, pc: bool
     let avx = xsave & 4 != 0;
     let wide = xsave & AVX512 == AVX512;
     let keys = xsave & features::PKRU != 0;
+    let tiles = xsave & TILES == TILES;
     let enabled = cr4 & CR4_OSXSAVE != 0;
     // beyond the host's highest leaf (also the hypervisor leaves): zeros
     let (a, b, c, d) = if leaf <= __cpuid_count(leaf & 0x8000_0000, 0).eax {
@@ -90,7 +101,20 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, cr4: u64, cpu: u32, cpus: u32, pc: bool
     };
     let word = |s: &[u8; 4]| u32::from_le_bytes(*s);
     match leaf {
-        0 => (a.min(if xsave != 0 { 0xD } else { 7 }), b, c, d),
+        0 => (
+            a.min(if tiles {
+                0x1E
+            } else if xsave != 0 {
+                0xD
+            } else {
+                7
+            }),
+            b,
+            c,
+            d,
+        ),
+        // the tile palettes and what the tile instructions multiply
+        0x1D | 0x1E if tiles => (a, b, c, d),
         // the APIC id and the count of processors; the CLFLUSH line size stays
         1 => {
             let mut features = c & BASIC_ECX | if pc { 0 } else { HYPERVISOR };
@@ -109,14 +133,15 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, cr4: u64, cpu: u32, cpus: u32, pc: bool
             let wait = if crate::vm::vmx::user_wait() { 1 << 5 } else { 0 };
             let ecx =
                 c & (EXTENDED_ECX | vex | if wide { AVX512_ECX } else { 0 } | wait | keys & 1 << 3) | keys & 1 << 4;
-            (0, b & ebx, ecx, if wide { d & AVX512_EDX } else { 0 })
+            let edx = if wide { AVX512_EDX } else { 0 } | if tiles { AMX_EDX } else { 0 };
+            (0, b & ebx, ecx, d & edx)
         }
         // the state components: what XCR0 may hold and the size of the area; XSAVEOPT only (no XSS register)
         0xD if xsave != 0 => match sub {
             0 => (xsave as u32, area(xcr0), area(xsave), 0),
-            1 => (a & 1, 0, 0, 0),
+            1 => (a & (1 | u32::from(tiles) << 4), 0, 0, 0),
             // each component lies where the host has it
-            2..=9 if sub < 64 && xsave >> sub & 1 != 0 => (a, b, c, d),
+            2..=18 if xsave >> sub & 1 != 0 => (a, b, c, d),
             _ => (0, 0, 0, 0),
         },
         0x4000_0000 => (0x4000_0000, word(b"Derp"), word(b"OSVM"), word(b"\0\0\0\0")),
@@ -175,6 +200,8 @@ impl Vcpu {
                 MSR_EFER => self.control.efer(),
                 MSR_PAT => self.control.pat(),
                 MSR_APIC_BASE => 0xFEE0_0000 | u64::from(self.index == 0) << 8 | u64::from(self.apic.enabled) << 11,
+                MSR_XFD => self.control.xfd().0,
+                MSR_XFD_ERR => self.control.xfd().1,
                 _ => mtrr.unwrap_or(0),
             };
             self.control.set_eax(value as u32);
@@ -186,6 +213,7 @@ impl Vcpu {
                 MSR_PAT => value.to_le_bytes().iter().all(|&b| matches!(b, 0 | 1 | 4..=7)),
                 // the APIC stays where it is and has no x2APIC mode
                 MSR_APIC_BASE => value & !0x900 == 0xFEE0_0000,
+                MSR_XFD | MSR_XFD_ERR if supported() & TILES != 0 => value & !features::TILE_DATA == 0,
                 _ => !pc || self.mtrr.write(msr, value) != Some(false),
             };
             if !valid {
@@ -198,6 +226,9 @@ impl Vcpu {
                     self.control.set_efer(value & !EFER_LMA | kept);
                 }
                 MSR_PAT => self.control.set_pat(value),
+                // only the values the check above let through; without tiles they stay 0
+                MSR_XFD if supported() & TILES != 0 => self.control.set_xfd(Some(value), None),
+                MSR_XFD_ERR if supported() & TILES != 0 => self.control.set_xfd(None, Some(value)),
                 MSR_APIC_BASE => {
                     self.apic.enabled = value & 1 << 11 != 0;
                     self.shared.bus.publish(self.index, &self.apic);

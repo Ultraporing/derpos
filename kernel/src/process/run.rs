@@ -106,6 +106,7 @@ pub(super) fn run_with(
             own_view => task::spawn_user32(slot, entry, stack, process.root, own_view, pointer as usize),
         },
     };
+    own.first.store(tid, Ordering::Release);
     own.targets.add(tid, handle.clone());
     own.unlock();
     shared.input_end.store(keys.is_none(), Ordering::Release);

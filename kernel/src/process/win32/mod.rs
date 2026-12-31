@@ -236,11 +236,8 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
             task::exit_user();
             return Some(true);
         }
-        stubs::THREAD_GATE if task::clear_tid() == 0 => Ok(0),
-        stubs::THREAD_GATE => {
-            process.wait_resumed();
-            Ok(0)
-        }
+        // a thread created suspended has not run at all until now
+        stubs::THREAD_GATE => Ok(0),
         stubs::LOADER_LOCK => {
             process.lock_loader();
             Ok(0)

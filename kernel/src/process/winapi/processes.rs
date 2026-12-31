@@ -300,6 +300,7 @@ impl Process {
             }
         };
         own.targets.add(tid, handle.clone());
+        own.first.store(tid, Ordering::Release);
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
         Ok(Started { process, thread, id, tid })
     }
@@ -339,8 +340,16 @@ impl Process {
         true
     }
 
+    /// The first thread of the child behind the thread handle `CreateProcess` gave.
+    pub(super) fn child_first_thread(&mut self, handle: u64) -> Option<Arc<task::Control>> {
+        let id = self.process_handle(handle)?;
+        let own = self.own_of(id).filter(|_| !self.process_ended(id))?;
+        task::control_of_tid(own.first.load(Ordering::Acquire))
+    }
+
     /// `ResumeThread` and `SuspendThread` of the first thread of a child, by the thread handle `CreateProcess`
-    /// gave: the count it had, or `u32::MAX` and an error. Only a child that is still suspended can be suspended again.
+    /// gave: the count it had, or `u32::MAX` and an error. A child started suspended waits at its gate, a running one
+    /// is stopped like any thread.
     pub(super) fn child_thread_count(&mut self, handle: u64, resume: bool) -> u64 {
         let own = self.process_handle(handle).and_then(|id| self.own_of(id));
         let Some(own) = own else {
@@ -348,14 +357,28 @@ impl Process {
             return u64::from(u32::MAX);
         };
         let before = own.suspended.load(Ordering::Acquire);
+        if before == 0 {
+            let thread = self.child_first_thread(handle);
+            let (ends, shared) = (own.clone(), self.shared.clone());
+            let doom = move || ends.exiting.load(Ordering::Acquire) || shared.kill.load(Ordering::Acquire);
+            return match thread {
+                Some(thread) if resume => u64::from(thread.resume()),
+                Some(thread) => match self.suspend_thread(&thread, doom) {
+                    Some(before) => u64::from(before),
+                    None => {
+                        self.set_error(5);
+                        u64::from(u32::MAX)
+                    }
+                },
+                None => 0,
+            };
+        }
         if resume {
-            if before > 0 {
-                own.suspended.store(before - 1, Ordering::Release);
-            }
-        } else if before > 0 && before < 127 {
+            own.suspended.store(before - 1, Ordering::Release);
+        } else if before < 127 {
             own.suspended.store(before + 1, Ordering::Release);
         } else {
-            self.set_error(5); // a running thread cannot be stopped
+            self.set_error(5);
             return u64::from(u32::MAX);
         }
         u64::from(before)

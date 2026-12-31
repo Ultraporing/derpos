@@ -27,7 +27,7 @@ pub(super) struct Shared {
     loader: AtomicU32,
     depth: AtomicU32,
     /// The thread that ends the process; the others are stopped.
-    pub(super) exiting: AtomicU32,
+    pub(super) exiting: Arc<AtomicU32>,
     /// The threads that are on their way out (changed under the process's lock).
     ending: Vec<u32>,
 }
@@ -103,7 +103,10 @@ impl Process {
         flags: u64,
         id_address: u64,
     ) -> Option<u64> {
-        let slot = task::reserve()?;
+        let mut slot = task::reserve()?;
+        if flags & SUSPENDED != 0 {
+            slot.suspended(self.doom());
+        }
         let stack = stack_reserve(size, flags);
         let tls_room = start::tls_room(templates).next_multiple_of(PAGE);
         // block, thread local storage, a page that stays closed, stack
@@ -114,7 +117,7 @@ impl Process {
         }
         let teb = at as u64;
         let started = self.fill_thread(templates, teb, tls_room, length, function, parameter).and_then(|esp| {
-            let handle = self.new_thread_object(function as u64, flags & SUSPENDED != 0);
+            let handle = self.new_thread_object(function as u64);
             let descriptor = UserDesc { entry: u32::MAX, base: (teb - BASE) as u32, limit: 0xFFF, flags: 0x41 };
             let tls = descriptor.descriptor()?;
             (handle != 0).then_some((esp, handle, tls))
@@ -185,6 +188,12 @@ impl Process {
             self.unmap(thread.teb, thread.length / PAGE);
         }
         self.thread_exit(false, code as i32);
+    }
+
+    /// Says when a thread has claimed the end of this 32 bit program.
+    pub(in crate::process) fn ending32(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let exiting = self.win32.as_ref().map(|w| w.shared.exiting.clone());
+        move || exiting.as_ref().is_some_and(|e| e.load(Ordering::Acquire) != 0)
     }
 
     fn shared32(&self) -> Option<&Shared> {
