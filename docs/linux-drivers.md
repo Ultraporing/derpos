@@ -260,7 +260,7 @@ Left out: `r8152` and with it `r8153_ecm` (RTL815x adapters have a CDC ECM confi
 takes, so Linux's driver would get none of them); the old 10/100 chips `pegasus`, `rtl8150`, `ch9200` and the
 host-to-host cables (they build, but every driver in the image is code with all rights of the kernel).
 
-## GPU drivers (DRM, #321): stage 1, virtio-gpu as display
+## GPU drivers (DRM, #321): virtio-gpu as display and `/dev/dri`
 
 A kernel with the Linux drivers can hand the virtio-gpu to Linux's driver: the shell command `display linux` (in
 `/autorun.txt` for every start). DerpOS's own driver (`virtio/gpu.rs`) is the default; if Linux's does not come up,
@@ -281,11 +281,38 @@ them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`)
 | Driver core: buses with match and probe, devices, classes, devres | own, small (`gpu/core.c`); nothing is unplugged |
 | GEM shmem memory | own pages per object (`gpu/gem.c`); `vmap` maps them into a window of the kernel (`paging::VMAP`) |
 | Interrupts | MSI-X, one DerpOS vector per entry, for drivers that ask for MSI-X only |
-| Files, `fd`s, character devices | noted or refused (`gpu/files.c`) until programs can open the device |
+| Files, `fd`s, character devices | `gpu/files.c`; the descriptors are the calling program's |
+| Programs | `gpu/chardev.c`, `emul/user.c` (user memory), `process/dri.rs`, `process/dri_calls.rs` |
 | Display | `gpu/kms.c` is an in-kernel DRM client in the place of `drm_client_setup`: dumb buffer, atomic commits, damage rectangles as `dirtyfb` |
 
+### `/dev/dri` for programs
+
+While Linux's driver runs the display, Linux programs have `/dev/dri/card0` and `/dev/dri/renderD128` with Linux's ABI
+(native programs too: the same system calls): `open`, `stat` (character device 226:0 and 226:128), `ioctl` with its
+nested pointers, `read` of the card's events, `poll`, `mmap` of GEM and dumb buffers (`MAP_SHARED`, writable; shared
+with children after `fork`; kept until the last page is unmapped), and the dma-buf and sync file descriptors the
+driver hands out (`poll`, `lseek`, `mmap`, `ioctl`). Closing, `execve` and the end of the program clean up.
+
+**Rights.** The render node is for every program (programs only run within a session). The card node, which sets
+display modes, is for a program that has the screen: started in the foreground on the text console that is shown,
+with no desktop running; else `EACCES`. When it closes the card (or drops the DRM master), DerpOS's picture comes
+back.
+
+**Programs are hostile.** The drivers never dereference a program's address: module code runs on tables without the
+program's pages, so `copy_from_user`, `get_user` and their relatives go through DerpOS, which checks every page
+against what the program may read or write. Buffers come out of the kernel's memory and fail with `ENOMEM` before its
+reserve is touched. A program waiting in the driver (a fence, an event) is interrupted by signals and by its end. The
+DRM core checks which client may map which object.
+
+A test program is `hello-std dri [card|show|hostile]` (`userland/linux/std/src/dri/`); CI runs it, and it runs on
+Linux too.
+
+Not there yet: 32-bit programs (`ENODEV`: the drivers' compat layer is not built); `ioctl`s on `/sys` and udev that
+Mesa's device discovery reads (stage 3); DRM leases and `eventfd` on syncobjs; mappings of memory on the device itself
+(virtio blob "vram"); switching consoles while a program has the card does not take the screen away from it.
+
 Tested in QEMU only (`virtio-vga` and `virtio-gpu-pci`, 2D; no virgl on a Windows host). Limits: one display device;
-mappings into programs, `/dev/dri` and ioctls are not there (next stage); a changed host window size is not followed;
+a changed host window size is not followed;
 the panic message of a system on Linux's driver is shown on the firmware's framebuffer only, so not at all with
 `virtio-gpu-pci`. `derptool lxbuild gpu` still lists what `emul.ko` alone lacks for these modules.
 
