@@ -107,7 +107,11 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     }
     if let Some(result) = super::i386_calls::translated(number, raw) {
         frame.saved[14] = result as u32 as u64;
-        return killed(frame);
+        let mut after = After::default();
+        if result == EINTR && super::i386_sock::covers(number) && super::i386_sock::restarts(number, raw) {
+            after.restart = Some(number as u64);
+        }
+        return killed_for(current(), frame, after);
     }
     let mut a = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
     let answer = match number {
@@ -153,12 +157,26 @@ pub fn syscall32(frame: &mut Frame) -> bool {
         let result = frame.saved[14] as u32 as u64;
         frame.saved = saved;
         frame.saved[14] = result;
-        if result as u32 as i32 as i64 == EINTR && restartable32(number, saved[10] as u32 as u64) {
+        let timed = matches!(number, 3 | 145) && timed_receive(raw[0]);
+        if result as u32 as i32 as i64 == EINTR && restartable32(number, saved[10] as u32 as u64) && !timed {
             after.restart = Some(number as u64);
         }
     }
     // signals only now: `syscall` leaves them to this, a handler must not see the translated registers
     ended || killed_for(current(), frame, after)
+}
+
+/// Is `descriptor` a socket with a receive timeout, whose `read` does not start again?
+fn timed_receive(descriptor: u64) -> bool {
+    let Some(process) = current() else { return false };
+    cpu::sti();
+    // SAFETY: the process outlives the call (`run` waits for its threads), as in `syscall`
+    let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
+    own.lock();
+    let timed = process.has_receive_timeout(0, descriptor);
+    own.unlock();
+    cpu::cli();
+    timed
 }
 
 /// set_thread_area: the program's thread local storage, a data segment that it then loads into GS.

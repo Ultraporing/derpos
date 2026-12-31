@@ -241,6 +241,7 @@ pub const NET: Group = Group {
         "ping sockets: the network's answers reach a datagram and a raw socket",
         "ping sockets: only echo requests to one machine leave",
         "setuid to root and capget answer, as ping programs need them",
+        "signals, a waiting recv and nanosleep; poll and FIONREAD of a ping socket",
         "sockets of a Linux program: a server on :: is reached by IPv4 and IPv6",
         "sockets of a Linux program: a listening port is reached from the network",
         "sockets of a Linux program: accept names the peer and the port",

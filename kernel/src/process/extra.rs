@@ -169,6 +169,7 @@ impl Process {
             }
             // setuid, setgid, setreuid, setregid, setresuid, setresgid: programs that drop privileges ask for the ids
             // they have, which is root's. No other id is there to change to.
+            105 | 106 if a as u32 == u32::MAX => EINVAL, // -1 is "unchanged" only where there are two ids
             105 | 106 => Self::stays_root(&[a]),
             113 | 114 => Self::stays_root(&[a, b]),
             117 | 119 => Self::stays_root(&[a, b, c]),

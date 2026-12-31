@@ -136,6 +136,7 @@ pub fn g_net(r: &mut R) {
     r.check("ping sockets: the network's answers reach a datagram and a raw socket", said(&["ping network ok"]));
     r.check("ping sockets: only echo requests to one machine leave", said(&["ping hostile ok"]));
     r.check("setuid to root and capget answer, as ping programs need them", said(&["ping privileges ok"]));
+    r.check("signals, a waiting recv and nanosleep; poll and FIONREAD of a ping socket", said(&["ping signals ok"]));
     r.check("sockets of a Linux program: a server on :: is reached by IPv4 and IPv6", served.contains("dual ok"));
     r.check("sockets of a Linux program: a listening port is reached from the network", answered);
     r.check("sockets of a Linux program: accept names the peer and the port", served.contains("serve ok"));

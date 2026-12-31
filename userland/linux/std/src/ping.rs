@@ -17,6 +17,10 @@ unsafe extern "C" {
     fn setitimer(which: i32, new: *const [i64; 4], old: *mut [i64; 4]) -> i32;
     fn getitimer(which: i32, value: *mut [i64; 4]) -> i32;
     fn pause() -> i32;
+    fn connect(fd: i32, address: *const c_void, length: u32) -> i32;
+    fn ioctl(fd: i32, request: i32, ...) -> i32;
+    fn poll(fds: *mut [u32; 2], count: u64, timeout: i32) -> i32;
+    fn nanosleep(time: *const [i64; 2], left: *mut [i64; 2]) -> i32;
 }
 
 static RINGS: AtomicU32 = AtomicU32::new(0);
@@ -212,8 +216,65 @@ fn privileges() -> bool {
         // an unknown version is answered with the one to use
         header[0] = 1;
         let version = syscall(126, header.as_mut_ptr(), data.as_ptr()) == -1 && header[0] == 0x2008_0522;
-        ids && other && got && set && bad && version
+        let unchanged = syscall(105, -1) == -1 && syscall(106, -1) == -1 && syscall(113, -1, -1) == 0;
+        ids && other && got && set && bad && version && unchanged
     }
+}
+
+/// The socket the handler of `answering` sends its request on.
+static LATE: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn send_late(_: i32) {
+    send(LATE.load(Ordering::SeqCst) as i32, &request(8, 1, 1), &v4([127, 0, 0, 1]));
+}
+
+/// In 100 ms, once.
+fn soon() {
+    unsafe { setitimer(0, &[0, 0, 0, 100_000], std::ptr::null_mut()) };
+}
+
+/// What signals do to a waiting `recv` and `nanosleep`, and what `poll` and FIONREAD say about a socket.
+fn signals() -> bool {
+    let fd = unsafe { socket(2, 2, 1) };
+    LATE.store(fd as u32, Ordering::SeqCst);
+    // `signal` of the C library asks for SA_RESTART: the receive goes on and gets what the handler sent
+    unsafe { signal(14, send_late) };
+    soon();
+    let restarted = receive(fd).is_some_and(|(data, _)| data.len() == 64);
+    // with a receive timeout it does not start again
+    timeout(fd, 3);
+    unsafe { signal(14, rang) };
+    soon();
+    let interrupted = receive(fd).is_none() && std::io::Error::last_os_error().raw_os_error() == Some(4);
+    let mut left = [0i64; 2];
+    soon();
+    let slept = unsafe { nanosleep(&[5, 0], &mut left) } == -1 && left[0] == 4 && left[1] > 0;
+    soon();
+    let bad = unsafe { nanosleep(&[5, 0], 8 as *mut [i64; 2]) } == -1;
+    let raw = unsafe { socket(2, 3, 1) };
+    let message = request(8, 2, 2);
+    let mut length = 0i32;
+    let sized = send(raw, &message, &v4([127, 0, 0, 1])) == 64
+        && unsafe { ioctl(raw, 0x541B, &mut length as *mut i32) } == 0
+        && length == 84
+        && receive(raw).is_some();
+    // a reply of the network is not there for a socket that talks to this machine
+    let sent = send(fd, &message, &v4([10, 0, 2, 2])) == 64;
+    let mut wanted = [fd as u32, 1];
+    let there = unsafe { poll(&mut wanted, 1, 2000) } == 1;
+    let to = v4([127, 0, 0, 1]);
+    unsafe { connect(fd, to.as_ptr().cast(), 16) };
+    wanted = [fd as u32, 1];
+    let hidden = unsafe { poll(&mut wanted, 1, 0) } == 0;
+    unsafe {
+        close(fd);
+        close(raw);
+    }
+    let all = restarted && interrupted && slept && bad && sized && sent && there && hidden;
+    if !all {
+        println!("signals: {restarted} {interrupted} {slept} {left:?} {bad} {sized} {length} {sent} {there} {hidden}");
+    }
+    all
 }
 
 pub fn run() {
@@ -222,4 +283,5 @@ pub fn run() {
     say("network", datagram([10, 0, 2, 2]) && raw([10, 0, 2, 2]));
     say("hostile", hostile());
     say("privileges", privileges());
+    say("signals", signals());
 }

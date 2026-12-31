@@ -59,7 +59,12 @@ pub unsafe fn run() {
             && refused(syscall(105, 0, 0xFFFF_F000u32), 14)
             && refused(syscall(104, 0, 0xFFFF_F000u32, 0), 14)
             && refused(syscall(104, 2, every.as_ptr(), 0), 22);
-        printf(c"libc: timers %s\n".as_ptr(), word(once && set && got && refused_all));
+        // nanosleep (162) says what was left when a signal ends it
+        let mut left = [0i32; 2];
+        let five = [5i32, 0];
+        let woken = syscall(27, 1) == 0 && refused(syscall(162, five.as_ptr(), left.as_mut_ptr()), 4);
+        let slept = woken && left[0] >= 3 && left[0] <= 4;
+        printf(c"libc: timers %s\n".as_ptr(), word(once && set && got && refused_all && slept));
         setenv(c"HANDED".as_ptr(), c"on".as_ptr(), 1);
         let arguments = [c"xlibc.elf".as_ptr(), c"timers".as_ptr(), core::ptr::null()];
         execv(c"xlibc.elf".as_ptr(), arguments.as_ptr());

@@ -112,6 +112,20 @@ impl Process {
         }
     }
 
+    /// SO_RCVTIMEO of a socket in ticks; 0: none, or no socket.
+    pub(in super::super) fn receive_timeout(&mut self, descriptor: u64) -> u64 {
+        match self.sock_of(descriptor) {
+            Some(sock) => match &*sock {
+                Sock::Inet(s) => s.state.lock().timeout,
+                Sock::Ping(s) => s.timeout(),
+                Sock::Unix(_) | Sock::Netlink(_) => 0,
+            },
+            None => {
+                self.file(descriptor).and_then(|f| f.pipe.as_ref()).map_or(0, |e| e.timeout.load(Ordering::Acquire))
+            }
+        }
+    }
+
     /// The system calls 41 to 55, 288, 299 and 307.
     pub(super) fn socket_call(&mut self, number: u64, [a, b, c, d, e, f]: [u64; 6]) -> i64 {
         match number {

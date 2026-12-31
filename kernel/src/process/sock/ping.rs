@@ -68,6 +68,10 @@ impl Ping {
         })
     }
 
+    pub(super) fn timeout(&self) -> u64 {
+        self.state.lock().timeout
+    }
+
     pub(super) fn set_timeout(&self, ticks: u64) {
         self.state.lock().timeout = ticks;
     }
@@ -115,14 +119,9 @@ impl Ping {
         state.peer.and_then(|p| p.v4())
     }
 
+    /// The length of what the next read gives: what `poll`, FIONREAD and `recv` see is the same reply.
     pub(super) fn waiting(&self) -> usize {
-        let state = self.state.lock();
-        if let Some((_, message)) = state.here.front() {
-            return message.len();
-        }
-        let filter = Self::filter(&state);
-        drop(state);
-        net::echo_take(self.id, filter, true).map_or(0, |p| p.len())
+        self.take(true).map_or(0, |(_, data)| data.len())
     }
 
     pub(super) fn ready(&self, events: i16) -> i16 {
