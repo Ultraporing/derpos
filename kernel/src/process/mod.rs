@@ -21,9 +21,11 @@ mod events;
 mod extra;
 mod family;
 mod fds;
+mod filemap;
 mod fileops;
 mod files;
 mod fsave;
+mod held;
 mod i386;
 mod i386_calls;
 mod i386_proc;
@@ -100,6 +102,23 @@ const PAGE: u64 = 4096;
 const LOW_START: u64 = 0x20_0000;
 const LOW_END: u64 = 1 << 30;
 
+/// For `limits check`: a new program takes `bytes` of memory, which is given back when it goes. Returns the bytes; the
+/// frames and tables may cost a sixteenth more, not twice as much.
+pub fn memory_check(bytes: u64) -> Result<u64, &'static str> {
+    let mut program = Process::new()?;
+    let before = mem::stats().0;
+    let pages = (bytes / PAGE).max(1);
+    let start = program.allocate(pages, 1, 3).ok_or("refused")?;
+    let taken = (before - mem::stats().0) as u64;
+    if program.translate(start + (pages - 1) * PAGE, true).is_none() {
+        return Err("the last page is not there");
+    }
+    if taken > pages * PAGE + pages * PAGE / 16 + (1 << 20) {
+        return Err("a page costs more than a page");
+    }
+    Ok(pages * PAGE)
+}
+
 /// For the `security` command: a new program's page tables have nothing in the lower half, where the identity map was.
 pub fn starts_without_identity_map() -> Option<bool> {
     Process::new().ok().map(|p| crate::paging::lower_half_empty(p.root))
@@ -110,25 +129,23 @@ pub fn starts_without_identity_map() -> Option<bool> {
 /// `Process::accessible`'s to say.
 pub fn user_range(address: u64, length: u64) -> bool {
     let Some(end) = address.checked_add(length) else { return false };
-    address >= BASE && end <= BASE + elf32::WINDOW32 || address >= LOW_START && end <= LOW_END
+    address >= BASE && end <= END || address >= LOW_START && end <= LOW_END
 }
-/// The user window: 1 GiB in PML4 slot 255.
+/// The user window: 256 GiB in PML4 slot 255 (a 32 bit program has the first 4 GiB of it).
 const BASE: u64 = 0x7F80_0000_0000;
-const END: u64 = BASE + (1 << 30);
+const END: u64 = BASE + (256 << 30);
 const IMAGE: u64 = BASE + 0x40_0000;
-const BRK_BASE: u64 = BASE + 0x0800_0000;
-const BRK_LIMIT: u64 = 64 << 20;
-const MAPPINGS: u64 = BASE + 0x1000_0000;
+const BRK_BASE: u64 = BASE + (4 << 30);
+const MAPPINGS: u64 = BASE + (64 << 30);
+const BRK_LIMIT: u64 = MAPPINGS - BRK_BASE;
 /// Where the dynamic linker lies, from the program's base (past the program's own 128 MiB at most).
-const INTERPRETER: u64 = 0xA00_0000;
+const INTERPRETER: u64 = 0x8000_0000;
 const STACK_TOP: u64 = END - PAGE;
 const STACK_SIZE: u64 = 256 * 1024;
-const PAGE_LIMIT: usize = 512 * 1024 * 1024 / 4096;
 
 /// Files up to this size are held in memory while open (read whole, written back at close); bigger ones are
 /// opened by range: every read and write goes to the volume at its offset, so there is no size limit.
 const FILE_LIMIT: usize = 1 << 20;
-const OPEN_LIMIT: usize = 64;
 const PIPE_SIZE: usize = 64 * 1024;
 /// The path of the NUL device a Windows program opened: reads end at once, writes go nowhere.
 /// The marker of the handle of `\\??\\PIPE\\`, the root that anonymous pipes are made in.
@@ -142,7 +159,8 @@ struct OpenFile {
     pipe: Option<PipeEnd>,
     device: Option<evdev::Device>, // an event device (evdev.rs)
     path: String,
-    data: Vec<u8>,
+    /// Shared by copies of the descriptor until one of them changes it (`Process::buffer`).
+    data: Arc<Vec<u8>>,
     at: Arc<AtomicUsize>, // the position: copies of a handle (dup, fork, a child's) share it
     writing: bool,
     dir: bool,                      // `data` is a listing, read with getdents
@@ -153,7 +171,7 @@ struct OpenFile {
 impl OpenFile {
     /// Stands in `stdio` for a standard handle a Windows program was started without: neither a file nor the terminal.
     fn no_handle() -> OpenFile {
-        let (path, data, at) = (NO_HANDLE_PATH.into(), Vec::new(), Arc::default());
+        let (path, data, at) = (NO_HANDLE_PATH.into(), Arc::default(), Arc::default());
         let (pipe, device, ranged, special) = (None, None, None, None);
         OpenFile { pipe, device, path, data, at, writing: false, dir: false, ranged, special }
     }
@@ -174,7 +192,7 @@ impl OpenFile {
     /// From here on the file is read and written on the volume.
     fn set_ranged(&mut self, size: u64) {
         self.ranged = Some(Arc::new(AtomicU64::new(size)));
-        self.data = Vec::new();
+        self.data = Arc::default();
     }
 
     fn len(&self) -> u64 {
@@ -333,7 +351,6 @@ const ESRCH: i64 = -3;
 const ENOEXEC: i64 = -8;
 const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
-const THREAD_LIMIT: u32 = 64;
 
 impl Process {
     fn new() -> Result<Box<Process>, &'static str> {

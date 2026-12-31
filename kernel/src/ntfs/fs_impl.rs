@@ -168,7 +168,7 @@ impl FileSystem for Ntfs {
         if data.size > max_file() {
             return Err("file too large");
         }
-        let mut out = alloc::vec![0; data.size as usize];
+        let mut out = crate::mem::file_buffer(data.size as usize)?;
         self.read_attr(&data, 0, &mut out)?;
         Ok(out)
     }

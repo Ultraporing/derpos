@@ -66,7 +66,7 @@ impl Process {
 
     pub(super) fn open_named(&mut self, path: String, flags: u64) -> i64 {
         let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-        if free >= OPEN_LIMIT {
+        if free >= crate::limits::open_files() {
             return EMFILE;
         }
         if flags & 0o200000 != 0 {
@@ -91,7 +91,7 @@ impl Process {
                 pipe: None,
                 device: None,
                 path,
-                data,
+                data: Arc::new(data),
                 at: Arc::default(),
                 writing: false,
                 dir: true,
@@ -107,7 +107,7 @@ impl Process {
                 pipe: None,
                 device: None,
                 path,
-                data,
+                data: Arc::new(data),
                 at: Arc::default(),
                 writing: false,
                 dir: false,
@@ -159,7 +159,7 @@ impl Process {
                             pipe: None,
                             device: None,
                             path,
-                            data: Vec::new(),
+                            data: Arc::default(),
                             at: Arc::new(AtomicUsize::new(at)),
                             writing,
                             dir: false,
@@ -210,7 +210,7 @@ impl Process {
                 pipe: None,
                 device: None,
                 path,
-                data,
+                data: Arc::new(data),
                 at: Arc::new(AtomicUsize::new(at)),
                 writing,
                 dir: false,
@@ -219,17 +219,6 @@ impl Process {
             }),
             free,
         )
-    }
-
-    pub(super) fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
-        self.set_inherit(free as u64 + 3, false); // a new handle is private until asked otherwise
-        self.cloexec.remove(&(free as u64 + 3));
-        if free == self.files.len() {
-            self.files.push(file);
-        } else {
-            self.files[free] = file;
-        }
-        free as i64 + 3
     }
 
     /// A directory's entries: (name, kind, size). Err is a system call error number.
@@ -390,7 +379,7 @@ impl Process {
         }
         if length > FILE_LIMIT as u64 {
             // grown past what is held in memory: stored, from here on the volume keeps it
-            let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+            let (path, contents) = (file.path.clone(), Arc::unwrap_or_clone(core::mem::take(&mut file.data)));
             let size = contents.len() as u64;
             if let Err(e) = self.ask(Request::Store(path.clone(), contents)) {
                 return Self::errno(e);
@@ -408,8 +397,7 @@ impl Process {
             }
             return 0;
         }
-        file.data.resize(length as usize, 0);
-        0
+        self.buffer(descriptor, length as usize).map_or_else(|error| error, |_| 0)
     }
 
     pub(super) fn sync_file(&mut self, descriptor: u64) -> i64 {
@@ -417,7 +405,7 @@ impl Process {
         if !file.writing {
             return 0;
         }
-        let (path, data) = (file.path.clone(), file.data.clone());
+        let (path, data) = (file.path.clone(), file.data.to_vec());
         match self.ask(Request::Store(path, data)) {
             Ok(_) => 0,
             Err(e) => Self::errno(e),
@@ -493,7 +481,7 @@ impl Process {
         if file.writing
             && !file.path.is_empty()
             && file.ranged.is_none()
-            && let Err(e) = self.ask(Request::Store(file.path, file.data))
+            && let Err(e) = self.ask(Request::Store(file.path, Arc::unwrap_or_clone(file.data)))
         {
             return Self::errno(e);
         }

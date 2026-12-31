@@ -13,6 +13,10 @@ const ALIGN: usize = 16;
 /// the bottom: what stays allocated after a large block was made never ends up behind it, where it would split the
 /// free memory and keep the next one of that size from fitting.
 const LARGE: usize = 16 << 20;
+/// What an allocation from the bottom must leave in front of its data (alignment) to stay free. Smaller rests remain
+/// part of the block: as free pieces they would lengthen the list and draw small allocations in between stacks and
+/// page tables (guests ran several times slower).
+const FRONT: usize = 64 << 10;
 /// Large blocks stay below this physical address while they fit there (controllers with 32 bit addresses only).
 const DMA32: u64 = 1 << 32;
 
@@ -35,6 +39,81 @@ struct Allocator;
 
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
+
+/// Takes the allocation whose data starts at `data` out of the free block `*link`, which has room for it. What lies
+/// behind the data stays free, and what lies in front of its header if it is at least `front` bytes.
+///
+/// # Safety
+/// The heap is locked, `link` is a link of its free list and the block holds header, back pointer and data.
+unsafe fn carve(heap: &mut Heap, link: *mut *mut Block, data: usize, bytes: usize, front: usize) -> *mut u8 {
+    // SAFETY: the caller's promise
+    unsafe {
+        let block = *link;
+        let (start, limit) = (block as usize, block as usize + (*block).size);
+        // what alignment leaves over behind the data stays free
+        let mut end = (data + bytes + ALIGN - 1) & !(ALIGN - 1);
+        let behind = (limit.saturating_sub(end) >= 64).then_some(end as *mut Block);
+        end = if behind.is_some() { end } else { limit };
+        let mut own = data - size_of::<Block>();
+        if own - start >= front {
+            (*block).size = own - start;
+            if let Some(tail) = behind {
+                tail.write(Block { size: limit - end, next: (*block).next });
+                (*block).next = tail;
+            }
+        } else {
+            own = start;
+            match behind {
+                Some(tail) => {
+                    tail.write(Block { size: limit - end, next: (*block).next });
+                    *link = tail;
+                }
+                None => *link = (*block).next,
+            }
+        }
+        (*(own as *mut Block)).size = end - own;
+        heap.available -= end - own;
+        ((data - size_of::<usize>()) as *mut usize).write(own);
+        data as *mut u8
+    }
+}
+
+/// The lowest allocation of `layout` whose memory lies below the physical address `limit`.
+unsafe fn alloc_bottom(heap: &mut Heap, layout: Layout, limit: u64) -> *mut u8 {
+    let align = layout.align().max(ALIGN);
+    let mut link: *mut *mut Block = &mut heap.free;
+    // SAFETY: the links and blocks of the free list, under the heap lock
+    unsafe {
+        while !(*link).is_null() {
+            let block = *link;
+            let start = block as usize;
+            let data = (start + size_of::<Block>() + align - 1) & !(align - 1);
+            let Some(end) = data.checked_add(layout.size()).and_then(|e| e.checked_add(ALIGN - 1)) else {
+                break;
+            };
+            if phys::of(data as *const u8).saturating_add(layout.size() as u64) > limit {
+                break; // the list is sorted by address: all that follows lies higher
+            }
+            if end & !(ALIGN - 1) <= start + (*block).size {
+                return carve(heap, link, data, layout.size(), FRONT);
+            }
+            link = &mut (*block).next;
+        }
+    }
+    null_mut()
+}
+
+/// Zeroed memory below the physical address `limit`, for devices that cannot address all of it; contiguous, as all of
+/// the heap is. Freed with `alloc::alloc::dealloc` and the same layout.
+pub fn alloc_below(layout: Layout, limit: u64) -> *mut u8 {
+    // SAFETY: the heap is locked for the call
+    let memory = unsafe { alloc_bottom(&mut HEAP.lock(), layout, limit) };
+    if !memory.is_null() {
+        // SAFETY: `layout.size()` bytes were just taken from the heap
+        unsafe { memory.write_bytes(0, layout.size()) }
+    }
+    memory
+}
 
 /// Carves an allocation of `layout` from the end of the highest free block below `DMA32` that has room; null if
 /// none has (the caller then takes the lowest one that does). The result is laid out as that of `alloc`.
@@ -59,40 +138,13 @@ unsafe fn alloc_top(heap: &mut Heap, layout: Layout) -> *mut u8 {
             link = &mut (*block).next;
         }
         let Some((link, data)) = found else { return null_mut() };
-        let block = *link;
-        let (start, limit) = (block as usize, block as usize + (*block).size);
-        // what alignment leaves over behind the data stays free
-        let mut end = (data + layout.size() + ALIGN - 1) & !(ALIGN - 1);
-        let behind = (limit.saturating_sub(end) >= 64).then_some(end as *mut Block);
-        end = if behind.is_some() { end } else { limit };
-        let mut own = data - size_of::<Block>();
-        if own - start >= 64 {
-            (*block).size = own - start;
-            if let Some(tail) = behind {
-                tail.write(Block { size: limit - end, next: (*block).next });
-                (*block).next = tail;
-            }
-        } else {
-            own = start;
-            match behind {
-                Some(tail) => {
-                    tail.write(Block { size: limit - end, next: (*block).next });
-                    *link = tail;
-                }
-                None => *link = (*block).next,
-            }
-        }
-        (*(own as *mut Block)).size = end - own;
-        heap.available -= end - own;
-        ((data - size_of::<usize>()) as *mut usize).write(own);
-        data as *mut u8
+        carve(heap, link, data, layout.size(), 64)
     }
 }
 
 // Layout of an allocation: [Block header ... padding][usize back pointer][data]
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let align = layout.align().max(ALIGN);
         let mut heap = HEAP.lock();
         if layout.size() >= LARGE {
             // SAFETY: the heap is locked
@@ -101,34 +153,8 @@ unsafe impl GlobalAlloc for Allocator {
                 return top;
             }
         }
-        let mut link: *mut *mut Block = &mut heap.free;
-        unsafe {
-            while !(*link).is_null() {
-                let block = *link;
-                let start = block as usize;
-                let data = (start + size_of::<Block>() + align - 1) & !(align - 1);
-                let Some(end) = data.checked_add(layout.size()).and_then(|e| e.checked_add(ALIGN - 1)) else {
-                    break;
-                };
-                let end = end & !(ALIGN - 1);
-                if end <= start + (*block).size {
-                    let rest = start + (*block).size - end;
-                    if rest >= 64 {
-                        let tail = end as *mut Block;
-                        tail.write(Block { size: rest, next: (*block).next });
-                        *link = tail;
-                        (*block).size = end - start;
-                    } else {
-                        *link = (*block).next;
-                    }
-                    heap.available -= (*block).size;
-                    ((data - size_of::<usize>()) as *mut usize).write(start);
-                    return data as *mut u8;
-                }
-                link = &mut (*block).next;
-            }
-        }
-        null_mut()
+        // SAFETY: the heap is locked
+        unsafe { alloc_bottom(&mut heap, layout, u64::MAX) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
@@ -192,6 +218,9 @@ unsafe fn insert(heap: &mut Heap, block: *mut Block) {
     }
 }
 
+/// There is memory above 4 GiB.
+static HIGH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 const BOOT_SERVICES_CODE: u32 = 3;
 const BOOT_SERVICES_DATA: u32 = 4;
 
@@ -227,7 +256,7 @@ pub fn map_lines() -> Vec<alloc::string::String> {
         .collect()
 }
 
-const MAX_REGIONS: usize = 256;
+const MAX_REGIONS: usize = 1024;
 /// The heap's regions (start, end), written only while the heap is set up; read without a lock.
 static REGIONS: [[core::sync::atomic::AtomicU64; 2]; MAX_REGIONS] =
     [const { [core::sync::atomic::AtomicU64::new(0), core::sync::atomic::AtomicU64::new(0)] }; MAX_REGIONS];
@@ -275,6 +304,9 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
             let len = end - start;
             let start = phys::phys_to_virt(start as u64) as usize;
             record_region(start, start + len);
+            if d.physical_start + d.pages * 4096 > DMA32 {
+                HIGH.store(true, core::sync::atomic::Ordering::Relaxed);
+            }
             let block = start as *mut Block;
             unsafe {
                 block.write(Block { size: len, next: null_mut() });
@@ -303,36 +335,106 @@ pub fn reclaim_boot_services(map: &[u8], descriptor_size: usize) {
     add_regions(map, descriptor_size, &[BOOT_SERVICES_CODE, BOOT_SERVICES_DATA]);
 }
 
-const FRAME: Layout = match Layout::from_size_align(4096, 4096) {
-    Ok(layout) => layout,
-    Err(_) => panic!("frame layout"),
-};
+const FRAME: usize = 4096;
 
-/// A zeroed 4 KiB frame for page tables and programs, as its physical address (`phys::ptr` to reach it).
+/// A zeroed 4 KiB frame for page tables and programs, as its physical address (`phys::ptr` to reach it). Frames have
+/// no header: a header in front of each would take a second page for every page. A frame is cut from the end of the
+/// first free block above 4 GiB that holds one, else of the first one at all: what lies below stays for the devices
+/// that reach no further.
 pub fn alloc_frame() -> Option<u64> {
-    // SAFETY: the layout is not empty
-    let at = unsafe { alloc::alloc::alloc_zeroed(FRAME) };
-    (!at.is_null()).then(|| phys::of(at))
+    let mut heap = HEAP.lock();
+    if HIGH.load(core::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: the heap is locked
+        if let Some(page) = unsafe { take_frame(&mut heap, DMA32) } {
+            drop(heap);
+            return Some(zeroed_frame(page));
+        }
+    }
+    // SAFETY: the heap is locked
+    let page = unsafe { take_frame(&mut heap, 0) }?;
+    drop(heap);
+    Some(zeroed_frame(page))
+}
+
+fn zeroed_frame(page: usize) -> u64 {
+    // SAFETY: a frame just taken from the heap
+    unsafe { (page as *mut u8).write_bytes(0, FRAME) };
+    phys::of(page as *const u8)
+}
+
+/// Takes a frame at or above the physical address `from` out of the free list.
+///
+/// # Safety
+/// The heap is locked.
+unsafe fn take_frame(heap: &mut Heap, from: u64) -> Option<usize> {
+    let mut link: *mut *mut Block = &mut heap.free;
+    // SAFETY: the links and blocks of the free list, under the heap lock
+    unsafe {
+        while !(*link).is_null() {
+            let block = *link;
+            let (start, end) = (block as usize, block as usize + (*block).size);
+            let page = end.saturating_sub(FRAME) & !(FRAME - 1);
+            if page >= start && page + FRAME <= end && (from == 0 || phys::of(page as *const u8) >= from) {
+                if end > page + FRAME {
+                    let tail = (page + FRAME) as *mut Block;
+                    tail.write(Block { size: end - page - FRAME, next: (*block).next });
+                    (*block).next = tail;
+                }
+                if page == start {
+                    *link = (*block).next;
+                } else {
+                    (*block).size = page - start;
+                }
+                heap.available -= FRAME;
+                return Some(page);
+            }
+            link = &mut (*block).next;
+        }
+    }
+    None
 }
 
 /// # Safety
 /// `frame` came from `alloc_frame`, is not freed yet and no CPU has a translation that reaches it for a program.
 pub unsafe fn free_frame(frame: u64) {
-    unsafe { alloc::alloc::dealloc(phys::ptr(frame), FRAME) }
+    let block = phys::ptr::<Block>(frame);
+    let mut heap = HEAP.lock();
+    heap.available += FRAME;
+    // SAFETY: the caller's frame is unused memory of the heap
+    unsafe {
+        block.write(Block { size: FRAME, next: null_mut() });
+        insert(&mut heap, block);
+    }
 }
 
-/// The biggest file a driver reads whole: a quarter of the memory, between 32 and 512 MiB (a Windows registry hive
-/// is up to some hundred MiB, a VM disk is not read whole).
+/// The biggest file a driver reads whole: a quarter of the memory, at least 32 MiB.
 pub fn file_limit() -> u64 {
-    ((stats().1 / 4) as u64).clamp(32 << 20, 512 << 20)
+    ((stats().1 / 4) as u64).max(32 << 20)
 }
-
-/// What programs cannot take: the kernel's own allocations have no way to fail gracefully.
-pub const KERNEL_RESERVE: usize = 32 * 1024 * 1024;
 
 /// The free bytes above the kernel's reserve: what a program may ask for.
 pub fn spare() -> usize {
-    stats().0.saturating_sub(KERNEL_RESERVE)
+    let (free, total) = stats();
+    free.saturating_sub(crate::limits::reserve_of(total))
+}
+
+/// A zeroed buffer of a size that a program or a file names: an error, not a panic, when it would eat into the
+/// kernel's reserve or no block of that size is free.
+pub fn file_buffer(length: usize) -> Result<Vec<u8>, &'static str> {
+    const FULL: &str = "out of memory";
+    let mut buffer = Vec::new();
+    if length > spare() || buffer.try_reserve_exact(length).is_err() {
+        return Err(FULL);
+    }
+    buffer.resize(length, 0);
+    Ok(buffer)
+}
+
+/// `bytes` copied into such a buffer.
+pub fn copy(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let mut buffer = file_buffer(bytes.len())?;
+    buffer.copy_from_slice(bytes);
+    Ok(buffer)
 }
 
 /// (free bytes, total bytes)

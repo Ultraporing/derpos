@@ -204,7 +204,10 @@ impl FileSystem for Fat16 {
         if e.size as u64 > crate::mem::file_limit() {
             return Err("file too large");
         }
-        let mut data = Vec::with_capacity(e.size as usize);
+        // the last cluster may reach over the end
+        let room = e.size as usize + self.spc as usize * 512;
+        let mut data = crate::mem::file_buffer(room)?;
+        data.clear();
         for c in self.chain(e.cluster)? {
             if data.len() >= e.size as usize {
                 break;

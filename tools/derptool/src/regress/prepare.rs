@@ -84,7 +84,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             .unwrap_or_else(|e| fatal(&format!("{name}: {e}")));
         file
     };
-    let (big, bigger) = (grown(96 << 20, "big.exe"), grown(300 << 20, "bigger.exe"));
+    let (big, bigger) = (grown(96 << 20, "big.exe"), grown(2100 << 20, "bigger.exe"));
     let forged_tls = work.join("tlsforged.exe");
     let data = fs::read(&winstd).ok().and_then(|d| super::tlsforged::forge(&d));
     let data = data.unwrap_or_else(|| fatal("cannot make the program with a forged TLS index"));

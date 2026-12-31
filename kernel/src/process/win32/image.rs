@@ -12,7 +12,7 @@ mod exports;
 pub use exports::{Budget, Export, Target, Tls};
 
 /// The biggest image a 32 bit program may have.
-pub const IMAGE_LIMIT: u64 = 64 << 20;
+pub const IMAGE_LIMIT: u64 = 0x2800_0000; // ends below the DLLs (dlls.rs)
 const SECTION_LIMIT: u64 = 96;
 const DLL_LIMIT: u64 = 64;
 /// The most imported functions, from all DLLs together.

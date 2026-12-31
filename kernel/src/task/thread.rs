@@ -100,13 +100,21 @@ pub(super) struct User {
     pub blocked: u64,   // the signals it has blocked (bit n-1 is signal n)
 }
 
-/// A stack above an unmapped guard page; returns its top. Never freed.
+/// A stack above an unmapped guard page; returns its top. Never freed. For the kernel's own threads and CPUs.
 pub fn new_stack() -> usize {
-    let layout = Layout::from_size_align(GUARD + STACK_SIZE, GUARD).unwrap();
+    try_stack().expect("out of memory for a thread stack")
+}
+
+/// The same, or nothing where no such block is free.
+pub(super) fn try_stack() -> Option<usize> {
+    let layout = Layout::from_size_align(GUARD + STACK_SIZE, GUARD).ok()?;
+    // SAFETY: the layout has a non-zero size
     let stack = unsafe { alloc_zeroed(layout) };
-    assert!(!stack.is_null(), "out of memory for a thread stack");
+    if stack.is_null() {
+        return None;
+    }
     paging::unmap_page(stack as u64);
-    stack as usize + GUARD + STACK_SIZE
+    Some(stack as usize + GUARD + STACK_SIZE)
 }
 
 /// A frame at the top of `stack` that enters `entry(argument)`.

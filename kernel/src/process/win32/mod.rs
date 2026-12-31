@@ -89,6 +89,10 @@ impl Process {
         line: &str,
         fetch: dlls::Fetch<'_>,
     ) -> Result<Start, &'static str> {
+        // the image is built in the kernel's memory first: its reserve stays
+        if image::size_of(file).is_some_and(|size| size > crate::mem::spare() as u64) {
+            return Err("not enough memory for the program and its DLLs");
+        }
         let mut image = image::load(file, WINDOW, FALLBACK)?;
         self.prepare_compat()?;
         let mut loader = dlls::Loader::new(program);

@@ -20,8 +20,8 @@ include!(concat!(env!("OUT_DIR"), "/lx_builtin.rs"));
 
 const MAX_MANIFEST: usize = 256 * 1024;
 const MAX_ALIASES: usize = 2000;
-const MAX_MODULE: usize = 4 << 20;
-const MAX_MODULES: usize = 64;
+const MAX_MODULE: usize = 64 << 20;
+const MAX_MODULES: usize = 256;
 /// Interface descriptors of one USB device that are looked at.
 const MAX_INTERFACES: usize = 64;
 const EXPONENT: [u8; 3] = [1, 0, 1];

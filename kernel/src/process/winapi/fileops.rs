@@ -81,7 +81,7 @@ impl Process {
         if !file.writing || file.ranged.is_some() {
             return Ok(());
         }
-        let (path, data) = (file.path.clone(), file.data.clone());
+        let (path, data) = (file.path.clone(), file.data.to_vec());
         self.request(Request::Store(path, data)).map(|_| ())
     }
 

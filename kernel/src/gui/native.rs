@@ -123,7 +123,6 @@ pub(super) static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
 const WINDOWS_PER_PROGRAM: usize = 64;
 /// Memory device contexts one program may have at once.
 const MEMORY_PER_PROGRAM: usize = 256;
-const PIXELS_PER_PROGRAM: usize = 24 * 1024 * 1024;
 /// Counts every change of a window, so that the desktop redraws.
 static VERSION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
@@ -234,7 +233,7 @@ fn surface(owner: u32, size: usize, color: u32, hidden: bool) -> Option<Vec<u32>
         });
     if (!hidden && count >= WINDOWS_PER_PROGRAM)
         || (hidden && memory >= MEMORY_PER_PROGRAM)
-        || used + size > PIXELS_PER_PROGRAM
+        || used + size > crate::limits::pixels()
         || crate::mem::spare() / 4 < size
     {
         return None;
@@ -248,7 +247,7 @@ fn surface(owner: u32, size: usize, color: u32, hidden: bool) -> Option<Vec<u32>
 /// A new surface of `size` pixels in place of one of `old` pixels, if the program's share allows it.
 pub fn replacement(owner: u32, old: usize, size: usize, color: u32) -> Option<Vec<u32>> {
     let used: usize = TABLE.lock().iter().filter(|w| w.owner == owner && !w.closed).map(|w| w.pixels.len()).sum();
-    if used.saturating_sub(old) + size > PIXELS_PER_PROGRAM || crate::mem::spare() / 4 < size {
+    if used.saturating_sub(old) + size > crate::limits::pixels() || crate::mem::spare() / 4 < size {
         return None;
     }
     let mut pixels = Vec::new();

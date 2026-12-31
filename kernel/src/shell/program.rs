@@ -40,7 +40,7 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         process::Request::Copy(from, to) => files.copy_file_new(&from, &to).map(|()| Vec::new()),
         process::Request::Stat(path) => files.stat(&path).map(|e| e.size.to_le_bytes().to_vec()),
         process::Request::ReadAt(path, offset, length) => {
-            let mut buffer = alloc::vec![0u8; length];
+            let mut buffer = crate::mem::file_buffer(length)?;
             files.read_at(&path, offset, &mut buffer).map(|n| {
                 buffer.truncate(n);
                 buffer

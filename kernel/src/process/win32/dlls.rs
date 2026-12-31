@@ -338,7 +338,9 @@ impl Loader {
         };
         let Some((path, file)) = found else { return Ok(None) };
         // the size only chooses the place: the file is checked as it is loaded
-        let size = image::size_of(&file).filter(|&s| s <= image::IMAGE_LIMIT).ok_or("not a PE32 DLL")?;
+        let size = image::size_of(&file)
+            .filter(|&s| s <= image::IMAGE_LIMIT.min(crate::mem::spare() as u64))
+            .ok_or("not a PE32 DLL")?;
         let base = self.room(size).ok_or(BIG)?;
         let before = (self.budget.exports, self.budget.names);
         // a file that is refused takes nothing of the budget

@@ -73,7 +73,10 @@ impl Pipe {
     /// Adds all of `data` with `passed`, or gives that back while there is no room.
     pub(super) fn put_passing(&self, data: &[u8], passed: sock::Passed) -> Result<(), sock::Passed> {
         let mut bytes = self.bytes.lock();
-        if bytes.len() + data.len() > PIPE_SIZE {
+        if bytes.len() + data.len() > PIPE_SIZE
+            || crate::mem::spare() < PIPE_SIZE
+            || bytes.try_reserve(data.len()).is_err()
+        {
             return Err(passed);
         }
         self.rights.lock().push_back((bytes.len(), passed));
@@ -124,7 +127,10 @@ impl Pipe {
     /// Adds a whole message if it fits; false when there is not room yet.
     pub(super) fn put_message(&self, data: &[u8]) -> bool {
         let mut bytes = self.bytes.lock();
-        if bytes.len() + data.len() > PIPE_SIZE {
+        if bytes.len() + data.len() > PIPE_SIZE
+            || crate::mem::spare() < PIPE_SIZE
+            || bytes.try_reserve(data.len()).is_err()
+        {
             return false;
         }
         bytes.extend(data);

@@ -10,7 +10,7 @@ const SNAPSHOTS: usize = 32;
 const SNAP_PROCESS: u64 = 2;
 const SNAP_THREAD: u64 = 4;
 const THREAD_ENTRY: usize = 28;
-/// Most threads a snapshot lists (a process has no more than THREAD_LIMIT, a family only so many processes).
+/// Most threads a snapshot lists (a process has no more than `limits::threads`, a family only so many processes).
 const THREADS: usize = 4096;
 const SNAP_MODULE: u64 = 8 | 0x10;
 const NO_MORE_FILES: u32 = 18;

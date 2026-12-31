@@ -6,9 +6,9 @@ use super::*;
 pub(super) const REG_BASE: u64 = 0x5000_0000;
 
 /// Where DLLs are placed: after the program's image, before the import stubs.
-pub(super) const DLL_AREA: u64 = IMAGE + 0x1000_0000;
-/// Where a Windows program's memory (heap, mappings) begins: past the stubs, 384 MiB into the window.
-pub(super) const WIN_MAPPINGS: u64 = BASE + 0x1800_0000;
+pub(super) const DLL_AREA: u64 = IMAGE + 0x8000_0000;
+/// Where a Windows program's memory (heap, mappings) begins at the earliest: past the stubs.
+pub(super) const WIN_MAPPINGS: u64 = BASE + 0x1_0000_0000;
 /// The most TLS callbacks and `DllMain` calls at the start of a program: the list lies on its stack.
 pub(super) const DLL_CALLS: usize = 256;
 

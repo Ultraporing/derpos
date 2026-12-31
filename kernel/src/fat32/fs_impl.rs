@@ -48,7 +48,7 @@ impl FileSystem for Fat32 {
         if chain.len() != count {
             return Err("damaged cluster chain");
         }
-        let mut data = alloc::vec![0u8; count * bytes];
+        let mut data = crate::mem::file_buffer(count * bytes)?;
         // one request per run of clusters that follow each other, all of them as one batch
         let mut requests = Vec::new();
         let (mut rest, mut i) = (&mut data[..], 0);

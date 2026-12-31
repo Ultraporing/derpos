@@ -120,10 +120,10 @@ impl Xfs {
     /// Only logical blocks below `limit_block` (the data part of a directory) are read.
     pub(super) fn content(&self, inode: &Inode, max: u64, limit_block: u64) -> Result<Vec<u8>> {
         if inode.format == 1 {
-            return Ok(inode.fork.get(..(inode.size as usize).min(inode.fork.len())).ok_or(BAD)?.to_vec());
+            return crate::mem::copy(inode.fork.get(..(inode.size as usize).min(inode.fork.len())).ok_or(BAD)?);
         }
         let size = inode.size.min(max);
-        let mut out = alloc::vec![0u8; size as usize];
+        let mut out = crate::mem::file_buffer(size as usize)?;
         for e in self.extent_list(inode)? {
             if e.unwritten || e.start >= limit_block {
                 continue;
@@ -133,7 +133,7 @@ impl Xfs {
                 continue;
             }
             let length = (e.count * self.block_size).min(size - start);
-            let mut chunk = alloc::vec![0u8; length as usize];
+            let mut chunk = crate::mem::file_buffer(length as usize)?;
             // an extent does not cross an allocation group
             self.read_raw(self.block_offset(e.block)?, &mut chunk)?;
             out[start as usize..(start + length) as usize].copy_from_slice(&chunk);

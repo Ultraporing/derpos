@@ -8,8 +8,6 @@ const POLLOUT: i16 = 4;
 const POLLERR: i16 = 8;
 const POLLHUP: i16 = 0x10;
 const POLLNVAL: i16 = 0x20;
-/// The most entries of one poll call.
-const POLL_LIMIT: u64 = 256;
 /// The most descriptors of one select call (`FD_SETSIZE`).
 const SELECT_LIMIT: u64 = 1024;
 /// The longest wait: an hour, as with `nanosleep`.
@@ -100,7 +98,7 @@ impl Process {
 
     /// poll (milliseconds, negative: no limit) and ppoll (`timespec`, the signal mask is accepted and not used).
     pub(super) fn poll(&mut self, entries: u64, count: u64, wait: u64, ppoll: bool, mask: u64, mask_size: u64) -> i64 {
-        if count > POLL_LIMIT {
+        if count > crate::limits::open_files() as u64 {
             return EINVAL;
         }
         let (never, deadline) = if ppoll {

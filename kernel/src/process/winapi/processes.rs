@@ -280,6 +280,7 @@ impl Process {
         if process == 0 || thread == 0 {
             return Err(8);
         }
+        let slot = task::reserve().ok_or(8u32)?;
         child.own.live.store(1, Ordering::Release);
         let own = child.own.clone();
         let pointer = &mut *child as *mut Process as usize;
@@ -288,14 +289,14 @@ impl Process {
         // in the family before this call returns: only then has the program a handle to look it up with
         let (handle, tid) = match first {
             First::Bits64 { entry, stack } => {
-                task::spawn_win64(Frame::user(entry, stack), child.root, pointer, 0, child.gs_base)
+                task::spawn_win64(slot, Frame::user(entry, stack), child.root, pointer, 0, child.gs_base)
             }
             First::Bits32(start) => {
                 let tid = task::reserve_tid();
                 child.name_thread(start.teb, tid);
                 let frame = Frame::user32(start.entry, start.stack);
                 let (root, view) = (child.root, child.compat_root);
-                task::spawn_win32(frame, root, view, pointer, start.tls, start.teb, 0, tid)
+                task::spawn_win32(slot, frame, root, view, pointer, start.tls, start.teb, 0, tid)
             }
         };
         own.targets.add(tid, handle.clone());
