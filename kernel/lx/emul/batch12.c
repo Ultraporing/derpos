@@ -60,7 +60,6 @@ LX(int, unregister_inetaddr_notifier, (void *nb)) { return 0; }
 LX(int, register_fib_notifier, (void *net, void *nb, void *cb, void *extack)) { return 0; }
 LX(int, unregister_fib_notifier, (void *net, void *nb)) { return 0; }
 LX(int, call_netdevice_notifiers, (unsigned long val, void *dev)) { return 0; }
-LX(void, unregister_netdevice_queue, (void *dev, void *head)) { unregister_netdev(dev); }
 LX(void, unregister_netdevice_many, (void *head)) { }
 LX(int, __dev_queue_xmit, (struct sk_buff *skb, void *sb_dev)) { kfree_skb(skb); return -ENETDOWN; }
 LX(int, eth_prepare_mac_addr_change, (void *dev, void *addr)) { return 0; }

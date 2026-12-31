@@ -57,6 +57,9 @@ static int irq_thread(void *argument)
 		a->thread_fn(a->irq, a->data);
 		a->running = false;
 		wake_up_all(&irq_idle);
+		// a one-shot line was not asked while this ran: what came meanwhile is asked for now
+		if (a->flags & IRQF_ONESHOT)
+			lx_softirq_raise();
 	}
 	__set_current_state(TASK_RUNNING);
 	return 0;
@@ -129,6 +132,7 @@ const void *free_irq(unsigned int irq, void *data)
 			if (a->thread)
 				kthread_stop(a->thread); // after the run it is in
 			kfree(a);
+			wake_up_all(&irq_idle); // a run that was only wanted never happens now
 			return name;
 		}
 	return NULL;
@@ -184,6 +188,9 @@ static void run_handlers(void)
 
 // ---- tasklets
 static struct tasklet_struct *tasklets, **tasklets_end = &tasklets;
+static struct tasklet_struct *batch; // taken off the list above, not run yet
+static struct task_struct *tasklet_runner;
+static DECLARE_WAIT_QUEUE_HEAD(tasklet_idle);
 
 static void append(struct tasklet_struct *t)
 {
@@ -221,38 +228,52 @@ void __tasklet_hi_schedule(struct tasklet_struct *t)
 	__tasklet_schedule(t);
 }
 
+// where the list at `at` ends without `t`
+static struct tasklet_struct **unlink(struct tasklet_struct **at, struct tasklet_struct *t)
+{
+	while (*at) {
+		if (*at == t)
+			*at = t->next;
+		else
+			at = &(*at)->next;
+	}
+	return at;
+}
+
+// after this it neither runs nor will run, also if it was in the round that is running
 void tasklet_kill(struct tasklet_struct *t)
 {
-	struct tasklet_struct **at;
-
-	for (at = &tasklets; *at; at = &(*at)->next)
-		if (*at == t) {
-			*at = t->next;
-			if (tasklets_end == &t->next)
-				tasklets_end = at;
-			break;
-		}
+	if (tasklet_runner != derp_current_task)
+		wait_event(tasklet_idle, !test_bit(TASKLET_STATE_RUN, &t->state));
+	unlink(&batch, t);
+	tasklets_end = unlink(&tasklets, t);
 	clear_bit(TASKLET_STATE_SCHED, &t->state);
 }
 
 void lx_tasklets_run(void)
 {
-	struct tasklet_struct *now = tasklets, *next;
-
+	batch = tasklets;
 	tasklets = NULL;
 	tasklets_end = &tasklets;
-	for (; now; now = next) {
-		next = now->next;
+	tasklet_runner = derp_current_task;
+	while (batch) {
+		struct tasklet_struct *now = batch;
+
+		batch = now->next;
 		if (atomic_read(&now->count)) { // disabled: it waits
 			append(now);
 			continue;
 		}
 		clear_bit(TASKLET_STATE_SCHED, &now->state);
+		set_bit(TASKLET_STATE_RUN, &now->state);
 		if (now->use_callback)
 			now->callback(now);
 		else
 			now->func(now->data);
+		clear_bit(TASKLET_STATE_RUN, &now->state);
+		wake_up_all(&tasklet_idle);
 	}
+	tasklet_runner = NULL;
 }
 
 // ---- irq_work: a call from a bottom half soon (SRCU uses it)

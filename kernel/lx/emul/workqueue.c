@@ -4,7 +4,11 @@
 // the other bottom halves (irq.c).
 //
 // work_struct.data: bit 0 pending (work_pending() looks at it), bits 6-47 the queue, bits 52-57 how often the item is
-// disabled, bits 58-63 the queue's flush epoch at the time it was queued.
+// disabled, bits 58-63 the colour it was queued with.
+//
+// Flushing, as Linux does it: a queue counts what is queued or running per colour. __flush_workqueue moves on to the
+// next colour, once nothing of that colour is left from 64 flushes ago, and waits for the colours before. flush_work
+// follows the one instance it waits for from the queue to the worker that runs it.
 #include <linux/workqueue.h>
 #include <linux/kthread.h>
 #include <linux/sched.h>
@@ -14,27 +18,7 @@
 #include <linux/rcupdate.h>
 #include "derp.h"
 #include "lx_sched.h"
-
-#define PENDING 1UL
-#define QUEUE_BITS 0x0000ffffffffffc0UL
-#define DISABLE_ONE (1UL << 52)
-#define DISABLE_BITS (0x3fUL << 52)
-#define EPOCH_SHIFT 58
-
-struct workqueue_struct {
-	unsigned int flags;
-	int max_active, active;
-	unsigned int epoch; // raised by every flush
-	char name[24];
-} __aligned(64);
-
-struct worker {
-	struct list_head list;
-	struct work_struct *work; // what it runs
-	struct workqueue_struct *queue;
-	unsigned int epoch;
-	struct task_struct *task;
-};
+#include "workqueue.h"
 
 #define SYSTEM_QUEUE(symbol, flag)                                                                             \
 	static struct workqueue_struct the_##symbol = { .flags = flag, .max_active = WQ_DFL_ACTIVE, .name = #symbol }; \
@@ -54,44 +38,17 @@ SYSTEM_QUEUE(system_bh_highpri_wq, WQ_BH | WQ_HIGHPRI);
 
 static LIST_HEAD(pending);    // queued for the workers, oldest first
 static LIST_HEAD(bh_pending); // queued for the bottom halves
-static LIST_HEAD(workers);
+LIST_HEAD(lx_workers);
+DECLARE_WAIT_QUEUE_HEAD(lx_work_done);
+struct work_struct *lx_bh_work; // what the bottom halves run
 static DECLARE_WAIT_QUEUE_HEAD(more_work);
-static DECLARE_WAIT_QUEUE_HEAD(work_done);
 static int idle, starting;
-static struct work_struct *bh_running;
-static struct workqueue_struct *bh_queue;
-static unsigned int bh_epoch;
-
-static unsigned long *bits(struct work_struct *work)
-{
-	return (unsigned long *)&work->data;
-}
-
-static struct workqueue_struct *queue_of(struct work_struct *work)
-{
-	return (struct workqueue_struct *)(*bits(work) & QUEUE_BITS);
-}
-
-static bool queued(struct work_struct *work)
-{
-	return work_pending(work) && !list_empty(&work->entry);
-}
-
-static struct worker *running(struct work_struct *work)
-{
-	struct worker *w;
-
-	list_for_each_entry(w, &workers, list)
-		if (w->work == work)
-			return w;
-	return NULL;
-}
 
 struct work_struct *current_work(void)
 {
 	struct worker *w;
 
-	list_for_each_entry(w, &workers, list)
+	list_for_each_entry(w, &lx_workers, list)
 		if (w->task == derp_current_task)
 			return w->work;
 	return NULL;
@@ -130,7 +87,7 @@ static void kick(void)
 		return;
 	}
 	starting++;
-	list_add_tail(&w->list, &workers);
+	list_add_tail(&w->list, &lx_workers);
 	wake_up_process(w->task);
 }
 
@@ -159,16 +116,17 @@ static int worker_fn(void *argument)
 		list_del_init(&work->entry);
 		w->work = work;
 		w->queue = queue;
-		w->epoch = *bits(work) >> EPOCH_SHIFT;
+		w->colour = *bits(work) >> COLOUR_SHIFT;
 		*bits(work) &= ~PENDING;
 		queue->active++;
+		lx_work_taken(work, w);
 		if (next_work())
 			kick();
 		fn = work->func; // the item may be freed by its function
 		fn(work);
 		queue->active--;
 		w->work = NULL;
-		wake_up_all(&work_done);
+		lx_work_retire(queue, w->colour, w);
 		cond_resched();
 	}
 	return 0;
@@ -176,8 +134,10 @@ static int worker_fn(void *argument)
 
 static void insert(struct workqueue_struct *queue, struct work_struct *work)
 {
-	*bits(work) = (*bits(work) & DISABLE_BITS) | (unsigned long)queue | PENDING |
-		      (unsigned long)queue->epoch << EPOCH_SHIFT;
+	unsigned long colour = queue->sequence % COLOURS;
+
+	*bits(work) = (*bits(work) & DISABLE_BITS) | (unsigned long)queue | PENDING | colour << COLOUR_SHIFT;
+	queue->in_flight[colour]++;
 	if (queue->flags & WQ_BH) {
 		list_add_tail(&work->entry, &bh_pending);
 		lx_softirq_raise();
@@ -198,13 +158,14 @@ void lx_bh_run(void)
 		struct work_struct *work = list_first_entry(&now, struct work_struct, entry);
 
 		list_del_init(&work->entry);
-		bh_running = work;
-		bh_queue = queue_of(work);
-		bh_epoch = *bits(work) >> EPOCH_SHIFT;
+		lx_bh_work = work;
+		struct workqueue_struct *bh_queue = queue_of(work);
+		unsigned int bh_colour = *bits(work) >> COLOUR_SHIFT;
 		*bits(work) &= ~PENDING;
+		lx_work_taken(work, BH_OWNER);
 		work->func(work);
-		bh_running = NULL;
-		wake_up_all(&work_done);
+		lx_bh_work = NULL;
+		lx_work_retire(bh_queue, bh_colour, BH_OWNER);
 	}
 }
 
@@ -256,9 +217,12 @@ bool cancel_work(struct work_struct *work)
 {
 	if (!work_pending(work))
 		return false;
-	list_del_init(&work->entry);
+	if (!list_empty(&work->entry)) { // queued, not only on its way (timer, grace period)
+		list_del_init(&work->entry);
+		lx_work_dropped(work);
+	}
 	*bits(work) &= ~PENDING;
-	wake_up_all(&work_done);
+	wake_up_all(&lx_work_done);
 	return true;
 }
 
@@ -282,9 +246,9 @@ bool mod_delayed_work_on(int cpu, struct workqueue_struct *queue, struct delayed
 // waits until no worker runs it any more (not for the item that asks about itself)
 static void wait_until_done(struct work_struct *work)
 {
-	if (current_work() == work || bh_running == work)
+	if (current_work() == work || lx_bh_work == work)
 		return;
-	wait_event(work_done, !running(work));
+	wait_event(lx_work_done, !running(work));
 }
 
 bool cancel_work_sync(struct work_struct *work)
@@ -349,69 +313,11 @@ bool enable_delayed_work(struct delayed_work *dwork)
 	return enable_work(&dwork->work);
 }
 
-// was `epoch` current at or before `flush`? (six bits that wrap)
-static bool before(unsigned int epoch, unsigned int flush)
-{
-	return ((flush - epoch) & 63) < 32;
-}
-
-// is an item of `queue` queued or running that was queued before the flush of `epoch`? `work`: only this one
-static bool outstanding(struct workqueue_struct *queue, unsigned int epoch, struct work_struct *work)
-{
-	struct work_struct *item;
-	struct worker *w;
-
-	list_for_each_entry(item, &pending, entry)
-		if ((!work || item == work) && queue_of(item) == queue && before(*bits(item) >> EPOCH_SHIFT, epoch))
-			return true;
-	list_for_each_entry(item, &bh_pending, entry)
-		if ((!work || item == work) && queue_of(item) == queue && before(*bits(item) >> EPOCH_SHIFT, epoch))
-			return true;
-	list_for_each_entry(w, &workers, list)
-		if (w->work && (!work || w->work == work) && w->queue == queue && before(w->epoch, epoch) &&
-		    w->task != derp_current_task)
-			return true;
-	return bh_running && (!work || bh_running == work) && bh_queue == queue && before(bh_epoch, epoch);
-}
-
-bool flush_work(struct work_struct *work)
-{
-	struct workqueue_struct *queue;
-	struct worker *w;
-	unsigned int epoch;
-
-	if (current_work() == work || bh_running == work)
-		return false;
-	if (queued(work))
-		queue = queue_of(work);
-	else if ((w = running(work)))
-		queue = w->queue;
-	else
-		return false;
-	epoch = queue->epoch++;
-	wait_event(work_done, !outstanding(queue, epoch, work));
-	return true;
-}
-
 bool flush_delayed_work(struct delayed_work *dwork)
 {
 	if (timer_delete(&dwork->timer))
 		insert(dwork->wq, &dwork->work);
 	return flush_work(&dwork->work);
-}
-
-void __flush_workqueue(struct workqueue_struct *queue)
-{
-	unsigned int epoch = queue->epoch++;
-
-	wait_event(work_done, !outstanding(queue, epoch, NULL));
-}
-
-void drain_workqueue(struct workqueue_struct *queue)
-{
-	do
-		__flush_workqueue(queue);
-	while (outstanding(queue, queue->epoch, NULL));
 }
 
 struct workqueue_struct *alloc_workqueue_noprof(const char *format, unsigned int flags, int max_active, ...)
@@ -445,7 +351,7 @@ void workqueue_set_max_active(struct workqueue_struct *queue, int max_active)
 unsigned int work_busy(struct work_struct *work)
 {
 	return (work_pending(work) ? WORK_BUSY_PENDING : 0) |
-	       (running(work) || bh_running == work ? WORK_BUSY_RUNNING : 0);
+	       (running(work) || lx_bh_work == work ? WORK_BUSY_RUNNING : 0);
 }
 
 static void rcu_work_ready(struct rcu_head *head)

@@ -164,6 +164,8 @@ static int thread_steps(void)
 	return 0;
 }
 
+#include "threads_races.h"
+
 // Stays asleep after the test driver is loaded: the network must go on meanwhile.
 static int slow_device(void *unused)
 {
@@ -175,6 +177,9 @@ static int slow_device(void *unused)
 static void test_threads(void)
 {
 	int failed = thread_steps();
+
+	if (!failed)
+		failed = race_steps();
 
 	if (failed)
 		pr_info("probe: threads step %d failed\n", failed);

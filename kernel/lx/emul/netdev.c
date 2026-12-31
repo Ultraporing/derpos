@@ -95,18 +95,25 @@ int register_netdev(struct net_device *dev)
 	return 0;
 }
 
-void unregister_netdev(struct net_device *dev)
+// with the rtnl lock held, as cfg80211, VLAN and the drivers' own error paths call it
+void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
 {
 	// as Linux does: a device that is up is stopped first, so that its URBs, timers and work end
 	if (dev->flags & IFF_UP) {
-		rtnl_lock();
 		clear_bit(__LINK_STATE_START, &dev->state);
 		if (dev->netdev_ops->ndo_stop)
 			dev->netdev_ops->ndo_stop(dev);
 		dev->flags &= ~IFF_UP;
-		rtnl_unlock();
 	}
 	free_netdev(dev);
+}
+
+void unregister_netdev(struct net_device *dev)
+{
+	// the lock first: an open that is under way (and sleeps) finishes, then the device is up and gets stopped
+	rtnl_lock();
+	unregister_netdevice_queue(dev, NULL);
+	rtnl_unlock();
 }
 
 void dev_addr_mod(struct net_device *dev, unsigned int offset, const void *address, size_t length)
@@ -254,11 +261,17 @@ unsigned int lx_net_serial(int place)
 int lx_net_open(int place, unsigned char *mac)
 {
 	struct net_device *device = at(place);
+	unsigned int serial = lx_net_serial(place);
 	int error;
 
 	if (!device)
 		return -ENODEV;
 	rtnl_lock();
+	// gone while this waited for the lock (a USB adapter pulled out)
+	if (at(place) != device || lx_net_serial(place) != serial) {
+		rtnl_unlock();
+		return -ENODEV;
+	}
 	set_bit(__LINK_STATE_PRESENT, &device->state);
 	set_bit(__LINK_STATE_START, &device->state);
 	error = device->netdev_ops->ndo_open(device);
