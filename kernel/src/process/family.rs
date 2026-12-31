@@ -106,6 +106,7 @@ impl Process {
         core::mem::swap(&mut self.space, &mut new.space);
         self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         core::mem::swap(&mut self.low, &mut new.low);
+        self.native = new.native;
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
         (self.brk_limit, self.map_limit, self.compat_root) = (new.brk_limit, new.map_limit, new.compat_root);
         (self.windows, self.cmdline, self.gs_base) = (new.windows, new.cmdline, new.gs_base);

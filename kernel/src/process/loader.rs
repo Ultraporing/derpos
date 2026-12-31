@@ -29,6 +29,11 @@ impl Process {
         if bytes(0, 6)? != b"\x7fELF\x02\x01" || number(18, 2)? != 0x3E {
             return Err("not a 64-bit x86 ELF program");
         }
+        // the DerpOS mark (native.rs): a program with a newer ABI is refused, here for every way of starting it
+        if let Some(abi) = super::native::mark(file) {
+            super::native::accept(abi)?;
+            self.native = true;
+        }
         let fixed = match number(16, 2)? {
             3 => false,
             2 => true,
@@ -46,6 +51,7 @@ impl Process {
             let (offset, address) = (number(h + 8, 8)?, number(h + 16, 8)?);
             let (in_file, in_memory) = (number(h + 32, 8)?, number(h + 40, 8)?);
             match kind {
+                3 if self.native => return Err("a DerpOS program must be linked statically"),
                 3 => {
                     let name = bytes(offset, in_file.min(256))?;
                     let name = name.split(|&b| b == 0).next().unwrap_or(&[]);

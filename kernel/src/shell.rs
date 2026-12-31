@@ -15,6 +15,7 @@ mod line;
 mod linux;
 mod linuxjobs;
 mod mux;
+mod native;
 mod netcmd;
 mod program;
 mod selftests;
@@ -333,6 +334,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "schedbench" => crate::schedbench::run(),
         "run" => run_program(args, runtime, files),
         "linux" => linux::run_linux(args, files),
+        "native" => native::run_native(args, runtime, files),
+        "testreport" => native::testreport(args, files),
         "int3" => {
             unsafe { core::arch::asm!("int3") }
             println!("returned from breakpoint");

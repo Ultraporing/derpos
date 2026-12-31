@@ -62,6 +62,7 @@ The root stays small: a new top-level entry needs a reason, a line here and in `
 | --- | --- |
 | `kernel/` | the kernel, its build script, the Linux driver layer (`lx/`) and the stick files |
 | `userland/linux/` | Linux test programs (`demo`, `std`) |
+| `userland/derpos/` | the SDK of native DerpOS programs: `libderp` and the `template` test program (docs/sdk.md) |
 | `userland/libc32/` | the 32-bit C library test program (built by `derptool regress`: target `i686-unknown-linux-musl`, or `DERP_I686_SYSROOT`) |
 | `userland/windows/` | Windows test programs and DerpOS's own DLLs |
 | `userland/doom/` | the Doom port |
