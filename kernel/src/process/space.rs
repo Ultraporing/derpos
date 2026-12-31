@@ -91,7 +91,7 @@ impl Space {
 }
 
 /// The page table entry of a page with the rights `protection` (PROT_READ, PROT_WRITE, PROT_EXEC).
-fn leaf(frame: u64, protection: u64) -> u64 {
+pub(super) fn leaf(frame: u64, protection: u64) -> u64 {
     // no rights: present for the kernel only
     if protection & 7 == 0 {
         return frame | PRESENT | WRITABLE | NO_EXECUTE | NONE | EXACT;
@@ -269,6 +269,9 @@ impl Process {
         if !self.flush_pages(start, pages) {
             return true; // gone for the program; the frames stay its own until it ends
         }
+        if !self.devices.is_empty() {
+            self.sweep_devices();
+        }
         for frame in frames {
             if self.pages.remove(&frame) {
                 // SAFETY: allocated by `page`, no longer mapped, and no CPU has a translation to it
@@ -308,7 +311,7 @@ impl Process {
         // a read only view of another block stays read only
         let protection = if entry & ALIAS != 0 { protection & !2 } else { protection };
         let key = key.map_or(entry & KEY, |key| key << 59);
-        let mut new = leaf(entry & ADDRESS, protection) | (entry & ALIAS) | key;
+        let mut new = leaf(entry & ADDRESS, protection) | (entry & (ALIAS | DEVICE)) | key;
         if entry & PRESENT == 0 {
             new &= !PRESENT; // a guard page of a stack stays one
         }
@@ -386,6 +389,9 @@ impl Process {
         {
             return self.perf_mmap(perf, length, protection, offset);
         }
+        if !anonymous && let Some(file) = self.dri_of(descriptor) {
+            return self.dri_mmap(&file, address, pages, protection, flags, offset);
+        }
         let source = if anonymous {
             None
         } else {
@@ -440,6 +446,10 @@ impl Process {
             return if self.unmap(kept, have - want) { old as i64 } else { ENOMEM };
         }
         let grow = want - have;
+        // a driver's mapping does not grow (VM_DONTEXPAND)
+        if self.any_device_page(old, have) {
+            return EFAULT;
+        }
         if flags & 1 == 0 || want > crate::limits::program_pages() as u64 || grow + want / 512 + 4 > self.page_budget()
         {
             return ENOMEM;

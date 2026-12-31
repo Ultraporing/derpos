@@ -227,19 +227,6 @@ unsigned long _find_first_zero_bit(const unsigned long *address, unsigned long s
 	return size;
 }
 
-// drivers never get user pointers here
-unsigned long _copy_from_user(void *to, const void __user *from, unsigned long n)
-{
-	memcpy(to, (const void __force *)from, n);
-	return 0;
-}
-
-unsigned long _copy_to_user(void __user *to, const void *from, unsigned long n)
-{
-	memcpy((void __force *)to, from, n);
-	return 0;
-}
-
 // ---- packets
 void derp_consume_skb(struct sk_buff *skb) __asm__("consume_skb");
 void derp_consume_skb(struct sk_buff *skb)

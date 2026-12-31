@@ -25,7 +25,30 @@ static LIST_HEAD(retired);
 
 DEFINE_MUTEX(lx_kms_lock);
 
-static const struct drm_client_funcs funcs = { .owner = THIS_MODULE };
+// DerpOS's picture again, after a program that had the screen; -EBUSY while one still is the DRM master
+static int restore_picture(void)
+{
+	int error = -ENODEV;
+
+	mutex_lock(&lx_kms_lock);
+	if (lx_kms.ready && lx_kms.shown)
+		error = drm_client_modeset_commit(&lx_kms.client);
+	mutex_unlock(&lx_kms_lock);
+	return error;
+}
+
+// the last file of the device was closed
+static int restore_client(struct drm_client_dev *client, bool force)
+{
+	return restore_picture();
+}
+
+static const struct drm_client_funcs funcs = { .owner = THIS_MODULE, .restore = restore_client };
+
+void lx_kms_restore(void)
+{
+	restore_picture();
+}
 
 void drm_client_setup(struct drm_device *dev, const struct drm_format_info *format)
 {
@@ -191,7 +214,12 @@ static int flush(unsigned int x, unsigned int y, unsigned int width, unsigned in
 	rect.y2 = rect.y1 + min(height, fb->height - rect.y1);
 	if (rect.x1 == rect.x2 || rect.y1 == rect.y2)
 		return 0;
-	return drm_client_framebuffer_flush(lx_kms.shown, &rect);
+	{
+		int error = drm_client_framebuffer_flush(lx_kms.shown, &rect);
+
+		// a program is the DRM master: the screen is its, and ours is drawn again when it gives it back
+		return error == -EBUSY ? 0 : error;
+	}
 }
 
 int lx_kms_flush(unsigned int x, unsigned int y, unsigned int width, unsigned int height)

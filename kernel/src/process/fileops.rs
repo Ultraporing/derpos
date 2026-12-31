@@ -147,6 +147,9 @@ impl Process {
         out[32..40].copy_from_slice(&inode.to_le_bytes());
         out[40..48].copy_from_slice(&size.to_le_bytes());
         out[48..56].copy_from_slice(&size.div_ceil(512).to_le_bytes());
+        let device = super::dri::device_number(inode);
+        out[128..132].copy_from_slice(&((device >> 8) as u32).to_le_bytes());
+        out[132..136].copy_from_slice(&((device & 0xFF) as u32).to_le_bytes());
         self.put(buffer, &out)
     }
 }

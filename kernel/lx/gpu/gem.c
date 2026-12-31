@@ -228,27 +228,12 @@ void kfree_const(const void *memory)
 	kfree(memory);
 }
 
-// no programs hand pointers in yet (no /dev/dri)
-void *memdup_user(const void __user *from, size_t length)
-{
-	return ERR_PTR(-EFAULT);
-}
-
-void *vmemdup_user(const void __user *from, size_t length)
-{
-	return ERR_PTR(-EFAULT);
-}
-
-// ---- mappings into programs: none yet
+// ---- mappings into programs (gpu/chardev.c has vmf_insert_pfn). Memory on the device itself (virtio blob "vram") is
+// not mapped into programs yet.
 int remap_pfn_range(struct vm_area_struct *vma, unsigned long address, unsigned long pfn, unsigned long size,
 		    pgprot_t prot)
 {
 	return -EINVAL;
-}
-
-vm_fault_t vmf_insert_pfn(struct vm_area_struct *vma, unsigned long address, unsigned long pfn)
-{
-	return VM_FAULT_SIGBUS;
 }
 
 void unmap_mapping_range(struct address_space *mapping, loff_t const start, loff_t const length, int even_cows)

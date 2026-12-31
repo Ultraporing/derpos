@@ -13,6 +13,10 @@
 mod alarm;
 mod archstate;
 mod devfs;
+mod devmap;
+mod dri;
+#[cfg(feature = "linux-drivers")]
+mod dri_calls;
 mod elf32;
 mod environ;
 mod epoll;
@@ -37,6 +41,7 @@ mod maphint;
 mod memory;
 mod named;
 mod native;
+mod own;
 mod perf;
 mod pipe;
 mod poll;
@@ -69,6 +74,8 @@ pub fn winapi_selftest() -> bool {
     winapi::selftest() && win16::selftest()
 }
 
+#[cfg(feature = "linux-drivers")]
+pub use dri_calls::address as dri_address;
 pub use i386::syscall32;
 pub use jobs::{
     answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,
@@ -211,6 +218,7 @@ const ALIAS: u64 = 1 << 9; // the frame belongs to another mapping
 const NONE: u64 = 1 << 10; // no rights: present for the kernel only
 const RETIRED: u64 = 1 << 11; // released: shows the sink page
 const EXACT: u64 = 1 << 52; // the rights were set on purpose and are not widened
+const DEVICE: u64 = 1 << 53; // a driver's frame, shared: never copied or freed with the program's (devmap.rs)
 const KEY: u64 = 0xF << 59; // the protection key (the CPU ignores it without CR4.PKE)
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
@@ -249,6 +257,8 @@ pub struct Process {
     cloexec: BTreeSet<u64>,              // the descriptors that execve closes
     perf_mapped: Vec<Arc<perf::PerfFd>>, // events whose metadata page is mapped
     passed: Option<sock::Passed>, // the descriptors the last read of a socket brought, until `recvmsg` takes them
+    devices: Vec<devmap::Device>, // driver memory it has mapped (dri.rs)
+    screen: bool,                 // it was started in the foreground of a text console: it may set display modes
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -333,18 +343,6 @@ struct Child {
     process: Box<Process>,
 }
 
-impl Own {
-    fn lock(&self) {
-        while self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            task::yield_now();
-        }
-    }
-
-    fn unlock(&self) {
-        self.busy.store(false, Ordering::Release);
-    }
-}
-
 const EROFS: i64 = -30;
 const EAGAIN: i64 = -11;
 const ECHILD: i64 = -10;
@@ -392,6 +390,8 @@ impl Process {
             cloexec: BTreeSet::new(),
             passed: None,
             perf_mapped: Vec::new(),
+            devices: Vec::new(),
+            screen: false,
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private

@@ -107,6 +107,7 @@ impl Process {
             // the other end of a pipe must see the close
             self.files.clear();
             self.stdio = [None, None, None];
+            self.drop_devices();
         }
         if last && !self.own.exiting.load(Ordering::Acquire) {
             self.own.exit_code.store(code, Ordering::Release);

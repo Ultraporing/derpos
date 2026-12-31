@@ -75,6 +75,7 @@ impl Process {
                 return EINVAL;
             }
             let listing = self.proc_folder(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
+            let listing = listing.or_else(|| dri::listing(&path));
             let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
@@ -120,6 +121,9 @@ impl Process {
             return result;
         }
         if let Some(result) = self.open_device(&path, flags, free) {
+            return result;
+        }
+        if let Some(result) = self.open_dri(&path, flags, free) {
             return result;
         }
         // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
@@ -451,6 +455,9 @@ impl Process {
     /// lseek. Seeking past the end of a written file fills it with zeros on the
     /// next write.
     pub(super) fn seek(&mut self, descriptor: u64, offset: u64, whence: u64) -> i64 {
+        if let Some(file) = self.dri_of(descriptor) {
+            return self.dri_seek(&file, offset, whence);
+        }
         let Some(file) = self.file(descriptor) else { return EBADF };
         let base = match whence {
             0 => 0,

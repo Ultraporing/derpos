@@ -69,6 +69,7 @@ pub(super) enum Special {
     Signal(Arc<signalfd::SignalFd>),
     Socket(Arc<sock::Sock>),
     Perf(Arc<perf::PerfFd>),
+    Dri(Arc<dri::DriFile>),
 }
 
 impl Special {
@@ -78,6 +79,7 @@ impl Special {
             Special::Timer(t) => Some(&t.nonblock),
             Special::Signal(s) => Some(&s.nonblock),
             Special::Socket(s) => Some(s.nonblock()),
+            Special::Dri(d) => Some(&d.nonblock),
             Special::Epoll(_) | Special::Perf(_) => None,
         }
     }
@@ -88,7 +90,7 @@ impl Special {
             Special::Event(e) => Some(e.written.load(Ordering::Acquire)),
             Special::Timer(t) => Some(t.state.lock().latest(cpu::ticks())),
             Special::Socket(s) => Some(s.activity()),
-            Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) => None,
+            Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) | Special::Dri(_) => None,
         }
     }
 
@@ -107,6 +109,7 @@ impl Special {
                 }
             }
             Special::Socket(s) => s.ready(events),
+            Special::Dri(d) => d.ready(events),
             // signalfd needs the process: poll.rs
             Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) => 0,
         }
@@ -267,6 +270,9 @@ impl Process {
         if let Special::Perf(perf) = special {
             return self.perf_read(perf, address, length);
         }
+        if let Special::Dri(file) = special {
+            return self.dri_read(file, address, length);
+        }
         if length < 8 {
             return EINVAL;
         }
@@ -283,7 +289,7 @@ impl Process {
                 }
                 Special::Timer(t) => t.state.lock().take(cpu::ticks()),
                 Special::Signal(s) => return self.read_signals(s, address, length),
-                Special::Epoll(_) | Special::Socket(_) | Special::Perf(_) => return EINVAL,
+                Special::Epoll(_) | Special::Socket(_) | Special::Perf(_) | Special::Dri(_) => return EINVAL,
             };
             if got > 0 {
                 if let Special::Event(e) = special {

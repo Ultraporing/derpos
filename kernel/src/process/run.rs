@@ -44,6 +44,7 @@ pub(super) fn run_with(
     let slot = task::reserve().ok_or("out of memory for the program's thread")?;
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
+    process.screen = job.is_none() && keys.is_some() && output_terminal == console::NO_TERMINAL;
     process.shared.inet.listen.store(listen, Ordering::Release);
     // a job's thread does not say which console started it
     let console = job.and_then(|id| JOBS.lock().iter().find(|j| j.id == id).map(|j| j.console));
@@ -159,6 +160,8 @@ pub(super) fn run_with(
             task::wait(key(&shared.request), 1);
         }
     }
+    // what the program left of /dev/dri (files of a program a fault ended are dropped with interrupts off)
+    super::dri::drain();
     tty::clear_foreground(&shared);
     shared.events.end();
     shared.table.lock().clear();

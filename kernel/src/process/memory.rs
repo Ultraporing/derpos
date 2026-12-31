@@ -199,6 +199,13 @@ impl Process {
 
     /// A page of `child` at `address` with the content of the page `pte` and the same rights.
     fn inherit(child: &mut Process, address: u64, pte: u64) -> Result<(), &'static str> {
+        // a driver's memory is shared, as the mapping is (`Process::devices`)
+        if pte & DEVICE != 0 {
+            let entry = child.entry(address, true)?.ok_or("no page table")?;
+            // SAFETY: an entry of the child's tables
+            unsafe { *entry = pte }
+            return Ok(());
+        }
         let frame = child.page()?;
         let entry = child.entry(address, true)?.ok_or("no page table")?;
         // SAFETY: an entry of the child's tables, and two different frames

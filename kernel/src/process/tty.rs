@@ -159,6 +159,9 @@ impl Process {
         if let Some(perf) = self.perf_of(descriptor) {
             return self.perf_ioctl(&perf, request, argument);
         }
+        if let Some(file) = self.dri_of(descriptor) {
+            return self.dri_ioctl(descriptor, &file, request, argument);
+        }
         if let Some((which, _)) = self.device(descriptor) {
             return self.device_ioctl(which, request, argument);
         }

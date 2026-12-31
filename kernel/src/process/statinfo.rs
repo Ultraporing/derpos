@@ -18,6 +18,9 @@ impl Process {
         if evdev::is_device(&path) {
             return Ok((0o020640, 0, inode_of(&path))); // an event device
         }
+        if let Some(info) = dri::info(&path) {
+            return Ok(info);
+        }
         if devfs::is_device(&path) {
             return Ok((0o020666, 0, inode_of(&path)));
         }
@@ -63,6 +66,9 @@ impl Process {
     /// (mode, size, inode) of an open descriptor.
     pub(super) fn fd_info(&mut self, descriptor: u64) -> Result<(u32, u64, u64), i64> {
         let inode = self.file(descriptor).map_or(descriptor + 1, |f| inode_of(&f.path));
+        if let Some(file) = self.dri_of(descriptor) {
+            return Ok(self.dri_stat(&file));
+        }
         Ok(if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
             (0o020620u32, 0u64, inode) // a terminal
         } else if self.file(descriptor).is_some_and(|f| devfs::is_device(&f.path)) {
@@ -92,6 +98,7 @@ impl Process {
         stat[8..16].copy_from_slice(&inode.to_le_bytes());
         stat[16..24].copy_from_slice(&1u64.to_le_bytes()); // one link
         stat[24..28].copy_from_slice(&mode.to_le_bytes());
+        stat[40..48].copy_from_slice(&dri::device_number(inode).to_le_bytes());
         stat[48..56].copy_from_slice(&size.to_le_bytes());
         stat[56..64].copy_from_slice(&4096u64.to_le_bytes());
         stat[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());

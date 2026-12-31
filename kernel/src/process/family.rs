@@ -26,6 +26,8 @@ impl Process {
             self.write_through(descriptor);
         }
         child.files = self.files.clone();
+        child.devices = self.devices.clone();
+        child.screen = self.screen;
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
         (child.signal_stack, child.name, child.keys) = (self.signal_stack, self.name, self.keys);
@@ -107,6 +109,7 @@ impl Process {
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
         core::mem::swap(&mut self.space, &mut new.space);
+        core::mem::swap(&mut self.devices, &mut new.devices); // the old ones go with the old tables
         self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         core::mem::swap(&mut self.low, &mut new.low);
         self.native = new.native;
