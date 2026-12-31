@@ -166,6 +166,7 @@ pub fn modeless() -> Vec<u8> {
     let (main, dialog, first) = (p.room_for(2), p.room_for(2), p.room_for(2));
     let (table, second) = (p.room_for(2), p.room_for(2));
     let (menu, item) = (p.room_for(2), p.text("grayed"));
+    let armed = p.room_for(2);
     let (moved, sized) = (p.text("win16: moved\n"), p.text("win16: sized\n"));
 
     p.put(&[0x31, 0xED, 0x55]); // xor bp, bp; push bp
@@ -188,11 +189,6 @@ pub fn modeless() -> Vec<u8> {
     p.store_ax(main);
     p.api(177, &[Word(1), Word(0), Word(9)]);
     p.store_ax(table);
-    // a menu whose item 103 is grayed
-    p.api(151, &[]);
-    p.store_ax(menu);
-    p.api(411, &[Mem(menu), Word(1), Word(103), Text(item)]);
-    p.api(158, &[Mem(main), Mem(menu)]);
     // PM_NOREMOVE leaves the message in the queue
     p.api(110, &[Mem(main), Word(0x0400), Word(7), Word(0), Word(0)]);
     for remove in [0, 1] {
@@ -203,6 +199,11 @@ pub fn modeless() -> Vec<u8> {
         p.word(&[0xA1], message + 2);
         p.expect(0x0400);
     }
+    // a menu whose item 103 is grayed
+    p.api(151, &[]);
+    p.store_ax(menu);
+    p.api(411, &[Mem(menu), Word(1), Word(103), Text(item)]);
+    p.api(158, &[Mem(main), Mem(menu)]);
     // CreateDialogParam(1, MAKEINTRESOURCE(5), main, procedure, 1)
     let create = |p: &mut Program, parameter: u16| -> usize {
         p.put(&[0x6A, 0x01, 0x6A, 0x00, 0x6A, 0x05]);
@@ -260,6 +261,7 @@ pub fn modeless() -> Vec<u8> {
     p.api(56, &[Arg(14), Word(30), Word(40), Word(300), Word(160), Word(1)]); // MoveWindow
     p.expect(1);
     p.debug("win16: accelerator f5\n");
+    p.word(&[0xFF, 0x06], armed);
     answer(&mut p, 0);
     p.land(not_move);
     let not_grayed = command(&mut p, 103);
@@ -271,11 +273,15 @@ pub fn modeless() -> Vec<u8> {
     p.say(moved);
     answer(&mut p, 0);
     p.land(next);
-    let next = is(&mut p, 0x0005); // WM_SIZE
+    let next = is(&mut p, 0x0005); // WM_SIZE, the one of MoveWindow: the menu has sent one before
+    p.word(&[0x83, 0x3E], armed);
+    p.put(&[0]);
+    let early = p.jump(0x84);
     p.say(sized);
     let third_at = create(&mut p, 3);
     p.api(53, &[Arg(14)]); // DestroyWindow
     p.expect(1);
+    p.land(early);
     answer(&mut p, 0);
     p.land(next);
     let next = is(&mut p, 0x0002); // WM_DESTROY
