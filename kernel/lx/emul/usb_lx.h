@@ -5,11 +5,24 @@
 #include <linux/slab.h>
 #include <linux/list.h>
 #include "derp.h"
+#include "lx_sched.h"
 
 #define DEVICES 32
 #define CONFIG_MAX 2048			// the longest configuration descriptor read
 
 struct lxurb;
+
+// A call of DerpOS during which the others run (a control transfer, and what is made of them): `current` and the
+// preempt count are the caller's again afterwards.
+#define LX_WAITING(call)                                  \
+	({                                                \
+		struct task_struct *me = derp_current_task; \
+		int count = __preempt_count;              \
+		int result = (call);                      \
+		derp_current_task = me;                   \
+		__preempt_count = count;                  \
+		result;                                   \
+	})
 
 struct endpoint {
 	int index;			// device
@@ -20,6 +33,7 @@ struct endpoint {
 	bool orphan;			// ... but its URB was cancelled
 	bool zlp;			// ... it is the empty packet that ends the URB's data
 	struct lxurb *active;
+	struct lxurb *control;		// the control URB a thread is transferring right now
 	unsigned char *bounce;
 };
 

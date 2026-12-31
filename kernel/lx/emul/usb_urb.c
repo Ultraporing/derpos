@@ -197,11 +197,57 @@ static void end_transfer(struct endpoint *ep)
 	finish(ep, u, 0);
 }
 
+// A control URB is transferred by the calling thread, and the others run meanwhile: it can be unlinked, or its device
+// can go, before the transfer ends. So the transfer has a buffer of its own and the URB a reference of its own.
+static void run_control(struct endpoint *ep, struct lxurb *u)
+{
+	struct usb_ctrlrequest *s = (void *)u->urb.setup_packet;
+	unsigned int length = le16_to_cpu(s->wLength);
+	bool in = s->bRequestType & USB_DIR_IN;
+	unsigned char *buffer;
+	int got;
+
+	if (length > CONTROL || length > u->urb.transfer_buffer_length) {
+		finish(ep, u, -EMSGSIZE);
+		return;
+	}
+	buffer = dk_alloc(CONTROL, CONTROL);
+	if (!buffer) {
+		finish(ep, u, -ENOMEM);
+		return;
+	}
+	if (!in && length)
+		memcpy(buffer, u->urb.transfer_buffer, length);
+	usb_get_urb(&u->urb);
+	u->started = true;
+	ep->busy = true;
+	ep->active = u;
+	ep->control = u;
+	got = lx_usb_control(ep->index, s->bRequestType, s->bRequest, le16_to_cpu(s->wValue), le16_to_cpu(s->wIndex),
+			     buffer, length);
+	if (ep->control == u) { // the entry is still this device's
+		ep->control = NULL;
+		ep->busy = false;
+		ep->orphan = false;
+		if (ep->active == u) { // not unlinked, not flushed
+			ep->active = NULL;
+			if (in && got > 0)
+				memcpy(u->urb.transfer_buffer, buffer, min_t(int, got, length));
+			u->urb.actual_length = got > 0 ? got : 0;
+			finish(ep, u, got < 0 ? failure(got) : 0);
+		}
+	}
+	usb_free_urb(&u->urb);
+	dk_free(buffer);
+}
+
 static void run_endpoint(struct endpoint *ep)
 {
 	struct lxurb *u;
 	int status;
 
+	if (ep->control) // its thread sees to it
+		return;
 	if (ep->busy) {
 		end_transfer(ep);
 		return;
@@ -210,12 +256,7 @@ static void run_endpoint(struct endpoint *ep)
 		return;
 	u = list_first_entry(&ep->urbs, struct lxurb, queue);
 	if (usb_pipecontrol(u->urb.pipe)) {
-		struct usb_ctrlrequest *s = (void *)u->urb.setup_packet;
-		int got = lx_usb_control(ep->index, s->bRequestType, s->bRequest, le16_to_cpu(s->wValue),
-					 le16_to_cpu(s->wIndex), u->urb.transfer_buffer, le16_to_cpu(s->wLength));
-
-		u->urb.actual_length = got > 0 ? got : 0;
-		finish(ep, u, got < 0 ? failure(got) : 0);
+		run_control(ep, u);
 		return;
 	}
 	if (u->urb.transfer_buffer_length > BOUNCE) {
@@ -253,12 +294,19 @@ void lx_usb_flush(struct lxdev *ld)
 	}
 }
 
+bool lx_usb_active(void)
+{
+	for (int i = 0; i < DEVICES; i++)
+		if (lx_devices[i].used)
+			return true;
+	return false;
+}
+
 void lx_usb_run(void)
 {
 	for (int i = 0; i < DEVICES; i++) {
-		if (!lx_devices[i].used)
-			continue;
-		for (int e = 0; e < ARRAY_SIZE(lx_devices[i].endpoints); e++)
+		// asked for each endpoint: the device can go while a control transfer waits
+		for (int e = 0; e < ARRAY_SIZE(lx_devices[i].endpoints) && lx_devices[i].used; e++)
 			run_endpoint(&lx_devices[i].endpoints[e]);
 	}
 }
@@ -316,6 +364,6 @@ int usb_string(struct usb_device *dev, int index, char *buf, size_t size)
 // the setup packet as one number: DerpOS's calls take six arguments at most
 int lx_usb_control(int index, u8 type, u8 request, u16 value, u16 at, void *buffer, u16 length)
 {
-	return dk_usb_control(index, (u64)type | (u64)request << 8 | (u64)value << 16 | (u64)at << 32 | (u64)length << 48,
-			      buffer);
+	return LX_WAITING(dk_usb_control(
+		index, (u64)type | (u64)request << 8 | (u64)value << 16 | (u64)at << 32 | (u64)length << 48, buffer));
 }

@@ -123,18 +123,8 @@ LX(int, pcim_iomap_regions, (struct pci_dev *dev, int mask, const char *name))
 	return 0;
 }
 
-// ---- locks that do nothing on one thread, waiting, bit helpers
-LX(void, down_read, (void *sem)) { }
-LX(void, up_read, (void *sem)) { }
-LX(void, down_write, (void *sem)) { }
-LX(void, up_write, (void *sem)) { }
-LX(void, __init_rwsem, (void *sem, const char *name, void *key)) { }
+// ---- bit helpers
 LX(void, __rwlock_init, (void *lock, const char *name, void *key)) { }
-LX(int, _mutex_trylock_nest_lock, (void *lock, void *nest)) { return 1; }
-LX(bool, mutex_is_locked, (void *lock)) { return false; }
-LX(bool, rtnl_trylock, (void)) { return true; }
-LX(void, wait_for_completion, (struct completion *x)) { while (!wait_for_completion_timeout(x, HZ)) ; }
-LX(bool, flush_work, (struct work_struct *work)) { return false; }
 LX(unsigned long, __usecs_to_jiffies, (const unsigned int u)) { return ((unsigned long long)u * HZ + 999999) / 1000000; }
 LX(unsigned long, _find_next_zero_bit, (const unsigned long *addr, unsigned long size, unsigned long offset))
 {

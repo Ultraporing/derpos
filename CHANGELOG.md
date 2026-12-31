@@ -6,6 +6,10 @@
   `SetThreadContext` handle every register including vector state, `InitializeContext` and `CopyContext`; Linux
   `perf_event_open` with hardware breakpoints, software counters and performance counters with RDPMC (the counter
   driver is untested: no emulator here has one); AMX in guests (untested) ([docs/cpu-features.md](docs/cpu-features.md)).
+- Linux drivers (#321, part): the driver layer has real sleeping kernel threads instead of one busy-waiting thread.
+  `kthread`s, work queues, mutexes, completions, wait queues, rwsems, semaphores, SRCU, timers, hrtimers and threaded
+  interrupts work, most of them Linux's own code; a driver that waits for its device no longer stops the network
+  (docs/linux-drivers.md).
 - No small fixed limits (#330, [docs/limits.md](docs/limits.md)): memory of a program, threads, open files, `/tmp`, image and segment sizes, driver pages and contiguous DMA memory come from the installed RAM; device BARs are mapped whole; a page of program memory no longer costs two. The new shell command `limits` shows, checks and grants them. Asking for more than there is gives the program an error: its open files count against its memory, and mappings, file readers and thread stacks allocate fallibly.
 - CPU: programs can use the instructions their processor has (#94): FSGSBASE, protection keys (with `pkey_*`), AMX
   (permission as on Linux and Windows, XSAVE area sized from CPUID, signal frames; untested: no emulator here has it), WAITPKG,

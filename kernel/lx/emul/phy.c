@@ -16,24 +16,12 @@ struct mii_bus *devm_mdiobus_alloc_size(struct device *dev, int size)
 {
 	struct mii_bus *bus = kzalloc(sizeof(*bus) + size, GFP_KERNEL);
 
-	if (bus && size)
-		bus->priv = (void *)(bus + 1);
+	if (bus) {
+		mutex_init(&bus->mdio_lock);
+		if (size)
+			bus->priv = (void *)(bus + 1);
+	}
 	return bus;
-}
-
-int mdiobus_read(struct mii_bus *bus, int addr, u32 reg)
-{
-	return bus->read ? bus->read(bus, addr, reg) : -EOPNOTSUPP;
-}
-
-int mdiobus_write(struct mii_bus *bus, int addr, u32 reg, u16 value)
-{
-	return bus->write ? bus->write(bus, addr, reg, value) : -EOPNOTSUPP;
-}
-
-int __mdiobus_write(struct mii_bus *bus, int addr, u32 reg, u16 value)
-{
-	return mdiobus_write(bus, addr, reg, value);
 }
 
 // one PHY per address the bus does not mask; an address nobody answers on reads as all ones
@@ -56,6 +44,7 @@ int __devm_mdiobus_register(struct device *dev, struct mii_bus *bus, struct modu
 		phy = kzalloc(sizeof(*phy), GFP_KERNEL);
 		if (!phy)
 			return -ENOMEM;
+		mutex_init(&phy->lock);
 		phy->mdio.bus = bus;
 		phy->mdio.addr = addr;
 		phy->phy_id = id;
@@ -93,93 +82,6 @@ static int write(struct phy_device *phy, u32 reg, u16 value)
 	return mdiobus_write(phy->mdio.bus, phy->mdio.addr, reg, value);
 }
 
-int phy_modify(struct phy_device *phy, u32 reg, u16 mask, u16 set)
-{
-	int old = read(phy, reg);
-
-	if (old < 0)
-		return old;
-	return write(phy, reg, (old & ~mask) | set);
-}
-
-int __phy_modify_mmd(struct phy_device *phy, int devad, u32 reg, u16 mask, u16 set);
-static int mmd_address(struct phy_device *phy, int devad, u32 reg)
-{
-	write(phy, MII_MMD_CTRL, devad);
-	write(phy, MII_MMD_DATA, reg);
-	return write(phy, MII_MMD_CTRL, MII_MMD_CTRL_NOINCR | devad);
-}
-
-int __phy_write_mmd(struct phy_device *phy, int devad, u32 reg, u16 value)
-{
-	mmd_address(phy, devad, reg);
-	return write(phy, MII_MMD_DATA, value);
-}
-
-int __phy_modify_mmd(struct phy_device *phy, int devad, u32 reg, u16 mask, u16 set)
-{
-	int old;
-
-	mmd_address(phy, devad, reg);
-	old = read(phy, MII_MMD_DATA);
-	if (old < 0)
-		return old;
-	return write(phy, MII_MMD_DATA, (old & ~mask) | set);
-}
-
-int phy_write_mmd(struct phy_device *phy, int devad, u32 reg, u16 value)
-{
-	return __phy_write_mmd(phy, devad, reg, value);
-}
-
-int phy_modify_mmd(struct phy_device *phy, int devad, u32 reg, u16 mask, u16 set)
-{
-	return __phy_modify_mmd(phy, devad, reg, mask, set);
-}
-
-int __phy_modify(struct phy_device *phy, u32 reg, u16 mask, u16 set)
-{
-	return phy_modify(phy, reg, mask, set);
-}
-
-// the pages of the Realtek PHY: register 31 selects one
-int phy_select_page(struct phy_device *phy, int page)
-{
-	int old = read(phy, 31);
-
-	write(phy, 31, page);
-	return old;
-}
-
-int phy_restore_page(struct phy_device *phy, int old, int ret)
-{
-	if (old >= 0)
-		write(phy, 31, old);
-	return ret;
-}
-
-int phy_read_paged(struct phy_device *phy, int page, u32 reg)
-{
-	int old = phy_select_page(phy, page), value = read(phy, reg);
-
-	return phy_restore_page(phy, old, value);
-}
-
-int phy_write_paged(struct phy_device *phy, int page, u32 reg, u16 value)
-{
-	int old = phy_select_page(phy, page), ret = write(phy, reg, value);
-
-	return phy_restore_page(phy, old, ret);
-}
-
-int phy_modify_paged(struct phy_device *phy, int page, u32 reg, u16 mask, u16 set)
-{
-	int old = phy_select_page(phy, page), ret = phy_modify(phy, reg, mask, set);
-
-	return phy_restore_page(phy, old, ret);
-}
-
-
 int genphy_soft_reset(struct phy_device *phy)
 {
 	int i;
@@ -215,7 +117,7 @@ static u16 advertised(const struct phy_device *phy, int bit, u16 value)
 
 // advertise everything the PHY can, 2.5 Gbit/s included, and let it negotiate. A phylink MAC may not do every speed:
 // then exactly the modes left in phy->advertising.
-int phy_start_aneg(struct phy_device *phy)
+static int start_aneg(struct phy_device *phy)
 {
 	u16 slow = ADVERTISE_10HALF | ADVERTISE_10FULL | ADVERTISE_100HALF | ADVERTISE_100FULL;
 	u16 gigabit = ADVERTISE_1000FULL;
@@ -240,16 +142,31 @@ int phy_start_aneg(struct phy_device *phy)
 	return phy_modify(phy, MII_BMCR, 0, BMCR_ANENABLE | BMCR_ANRESTART);
 }
 
-void phy_start(struct phy_device *phy)
+int phy_start_aneg(struct phy_device *phy)
 {
-	phy->state = PHY_UP;
-	phy_start_aneg(phy);
-	last_poll = 0;
+	int result;
+
+	mutex_lock(&phy->lock);
+	result = start_aneg(phy);
+	mutex_unlock(&phy->lock);
+	return result;
 }
 
+void phy_start(struct phy_device *phy)
+{
+	mutex_lock(&phy->lock);
+	phy->state = PHY_UP;
+	start_aneg(phy);
+	last_poll = 0;
+	mutex_unlock(&phy->lock);
+}
+
+// after this the poll below does not report this PHY any more
 void phy_stop(struct phy_device *phy)
 {
+	mutex_lock(&phy->lock);
 	phy->state = PHY_HALTED;
+	mutex_unlock(&phy->lock);
 }
 
 int phy_connect_direct(struct net_device *dev, struct phy_device *phy, void (*handler)(struct net_device *),
@@ -283,11 +200,13 @@ void phy_disconnect(struct phy_device *phy)
 {
 	int i;
 
+	mutex_lock(&phy->lock);
 	for (i = 0; i < ARRAY_SIZE(attached); i++)
 		if (attached[i] == phy)
 			attached[i] = NULL;
 	phy->attached_dev = NULL;
 	phy->adjust_link = NULL;
+	mutex_unlock(&phy->lock);
 }
 
 // speed and duplex as the Realtek PHY reports them in its status register (page 0xa43, 0x12)
@@ -333,10 +252,20 @@ static void poll(struct phy_device *phy)
 	int link;
 	int speed = SPEED_UNKNOWN, duplex = DUPLEX_UNKNOWN;
 
-	if (realtek(phy))
-		phy_select_page(phy, 0);
-	read(phy, MII_BMSR);
-	link = read(phy, MII_BMSR) & BMSR_LSTATUS;
+	if (realtek(phy)) {
+		// the status is on page 0: read there, and no paged access of the driver in between
+		int old = phy_select_page(phy, 0);
+
+		__mdiobus_read(phy->mdio.bus, phy->mdio.addr, MII_BMSR);
+		link = __mdiobus_read(phy->mdio.bus, phy->mdio.addr, MII_BMSR);
+		link = phy_restore_page(phy, old, link);
+	} else {
+		read(phy, MII_BMSR);
+		link = read(phy, MII_BMSR);
+	}
+	if (link < 0)
+		return;
+	link &= BMSR_LSTATUS;
 	if (link) {
 		if (realtek(phy))
 			realtek_speed(phy, &speed, &duplex);
@@ -363,9 +292,16 @@ void lx_phy_run(void)
 	if (!due)
 		return;
 	last_poll = jiffies + HZ / 2;
-	for (i = 0; i < ARRAY_SIZE(attached); i++)
-		if (attached[i] && attached[i]->state == PHY_UP)
-			poll(attached[i]);
+	for (i = 0; i < ARRAY_SIZE(attached); i++) {
+		struct phy_device *phy = attached[i];
+
+		if (!phy)
+			continue;
+		mutex_lock(&phy->lock);
+		if (attached[i] == phy && phy->state == PHY_UP) // not stopped while this waited
+			poll(phy);
+		mutex_unlock(&phy->lock);
+	}
 }
 
 void phy_mac_interrupt(struct phy_device *phy)

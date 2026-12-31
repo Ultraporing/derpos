@@ -18,9 +18,6 @@
 
 LX(struct sk_buff *, slab_build_skb, (void *data)) { return napi_build_skb(data, 0); }
 LX(void, pcim_iounmap_region, (struct pci_dev *dev, int bar)) { }
-LX(bool, hrtimer_active, (const struct hrtimer *timer)) { return false; }
-LX(u64, hrtimer_forward, (struct hrtimer *timer, ktime_t now, ktime_t interval)) { return 0; }
-LX(ktime_t, hrtimer_cb_get_time, (struct hrtimer *timer)) { return 0; }
 LX(struct sk_buff *, skb_realloc_headroom, (struct sk_buff *skb, unsigned int headroom))
 {
 	struct sk_buff *copy = alloc_skb(headroom + skb->len, GFP_ATOMIC);
@@ -54,7 +51,6 @@ struct resource derp_iomem_resource __asm__("iomem_resource");
 struct resource derp_iomem_resource = { .name = "PCI mem", .start = 0, .end = -1, .flags = IORESOURCE_MEM };
 
 LX(u16, pci_find_next_ext_capability, (struct pci_dev *dev, u16 start, int cap)) { return 0; }
-LX(void, yield, (void)) { }
 LX(void, native_io_delay, (void)) { udelay(1); }
 LX(void, do_trace_rdpmc, (u32 counter, u64 value, u64 error)) { }
 LX(__wsum, csum_partial_copy_nocheck, (const void *src, void *dst, int len))
