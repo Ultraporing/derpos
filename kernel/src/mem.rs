@@ -194,18 +194,6 @@ unsafe fn insert(heap: &mut Heap, block: *mut Block) {
 
 const BOOT_SERVICES_CODE: u32 = 3;
 const BOOT_SERVICES_DATA: u32 = 4;
-const ACPI_RECLAIM: u32 = 9;
-const ACPI_NVS: u32 = 10;
-
-/// Programs that are not position independent (ELF type EXEC) are linked to
-/// addresses from `LOW_START` up. Their pages replace the identity mapping of the same
-/// addresses in their own page tables, so the kernel must never use the RAM that
-/// lies there: it is kept out of the heap. The range ends at the first 2 MiB slot the
-/// firmware uses (at most `LOW_LIMIT`) and must be at least 4 MiB. ACPI memory does
-/// not end it: the kernel reads it through the physical map, not at these addresses.
-pub const LOW_START: u64 = 0x20_0000;
-const LOW_LIMIT: u64 = 0x200_0000;
-static LOW_END: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 static MAP: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
 
@@ -237,39 +225,6 @@ pub fn map_lines() -> Vec<alloc::string::String> {
             )
         })
         .collect()
-}
-
-/// End of the range kept free for programs that are not position independent (0: none).
-pub fn low_end() -> u64 {
-    LOW_END.load(core::sync::atomic::Ordering::Relaxed)
-}
-
-pub fn low_reserved() -> bool {
-    low_end() != 0
-}
-
-/// How far does free memory (no firmware data, loaded image or device) reach from `LOW_START`?
-fn low_range_end(map: &[u8], descriptor_size: usize) -> u64 {
-    let free = |from: u64, to: u64| {
-        let mut covered = 0;
-        for chunk in map.chunks_exact(descriptor_size) {
-            let d = unsafe { (chunk.as_ptr() as *const MemoryDescriptor).read_unaligned() };
-            let (start, end) = (d.physical_start.max(from), (d.physical_start + d.pages * 4096).min(to));
-            if start < end {
-                let usable = [CONVENTIONAL_MEMORY, BOOT_SERVICES_CODE, BOOT_SERVICES_DATA, ACPI_RECLAIM, ACPI_NVS];
-                if !usable.contains(&d.kind) {
-                    return false;
-                }
-                covered += end - start;
-            }
-        }
-        covered == to - from
-    };
-    let mut end = LOW_START;
-    while end < LOW_LIMIT && free(end, end + (2 << 20)) {
-        end += 2 << 20;
-    }
-    if end - LOW_START >= 4 << 20 { end } else { 0 }
 }
 
 const MAX_REGIONS: usize = 256;
@@ -316,26 +271,17 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
         }
         let start = (d.physical_start as usize).max(0x10_0000);
         let end = d.physical_start as usize + d.pages as usize * 4096;
-        // without the range that non-PIE programs use
-        let (low_start, low_end) = (LOW_START as usize, self::low_end() as usize);
-        let pieces = if low_reserved() {
-            [(start, end.min(low_start)), (start.max(low_end), end)]
-        } else {
-            [(start, end), (0, 0)]
-        };
-        for (start, end) in pieces {
-            if end > start {
-                let len = end - start;
-                let start = phys::phys_to_virt(start as u64) as usize;
-                record_region(start, start + len);
-                let block = start as *mut Block;
-                unsafe {
-                    block.write(Block { size: len, next: null_mut() });
-                    insert(&mut heap, block);
-                }
-                heap.total += len;
-                heap.available += len;
+        if end > start {
+            let len = end - start;
+            let start = phys::phys_to_virt(start as u64) as usize;
+            record_region(start, start + len);
+            let block = start as *mut Block;
+            unsafe {
+                block.write(Block { size: len, next: null_mut() });
+                insert(&mut heap, block);
             }
+            heap.total += len;
+            heap.available += len;
         }
     }
 }
@@ -343,7 +289,6 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
 /// `map` is the memory map returned by GetMemoryMap. Only free memory is used:
 /// the firmware's stack and page tables are still live in boot services memory.
 pub fn init(map: &[u8], descriptor_size: usize) {
-    LOW_END.store(low_range_end(map, descriptor_size), core::sync::atomic::Ordering::Relaxed);
     add_regions(map, descriptor_size, &[CONVENTIONAL_MEMORY]);
 }
 

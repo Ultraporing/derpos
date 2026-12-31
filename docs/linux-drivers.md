@@ -12,6 +12,10 @@ kernel does not contain it (feature `linux-drivers`).
 | The few functions the emulation layer asks of DerpOS (`dk_*`) | `kernel/lx/derp.h`, `kernel/src/lx/exports.rs` | cargo |
 | Loader | `kernel/src/lx/load.rs` | cargo |
 
+Module code runs on the identity map, which the kernel's page tables and the programs' do not have: every call into it
+goes through `lx::code()`, which takes the one turn there is and switches the calling thread to the tables with the
+map (`task::IdentityMap`). A new call path into a module has to use it.
+
 DerpOS never mirrors a Linux structure: whatever depends on one is C in the emulation layer. A Linux version change
 is a rebuild.
 

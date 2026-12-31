@@ -1,6 +1,6 @@
 //! Starts the other CPUs listed in the ACPI MADT with INIT and start-up IPIs.
 //! They enter through a trampoline copied to a free page below 1 MiB, which
-//! goes from real mode straight to long mode on the kernel's page tables.
+//! goes from real mode straight to long mode on the page tables with the identity map (`task::run_idle` leaves them).
 
 use crate::efi::{CONVENTIONAL_MEMORY, MemoryDescriptor};
 use crate::{acpi, cpu, paging, phys, println, task};
@@ -112,8 +112,10 @@ pub fn init(low_page: Option<u64>) {
         println!("smp: no free page below 1 MiB");
         return;
     };
-    let (cr0, cr3, cr4): (u64, u64, u64);
-    unsafe { asm!("mov {}, cr0", "mov {}, cr3", "mov {}, cr4", out(reg) cr0, out(reg) cr3, out(reg) cr4) }
+    let (cr0, cr4): (u64, u64);
+    unsafe { asm!("mov {}, cr0", "mov {}, cr4", out(reg) cr0, out(reg) cr4) }
+    // the trampoline goes on at its own physical address once paging is on
+    let cr3 = paging::identity_root();
     if cr3 >> 32 != 0 {
         println!("smp: page tables above 4 GiB");
         return;

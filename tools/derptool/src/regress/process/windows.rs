@@ -109,6 +109,8 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe chainforged 1",
         "echo alive",
         "run winstd.exe names",
+        "run ZTLSIDX.EXE",
+        "echo alive",
     ]
 }
 
@@ -328,6 +330,10 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         "Windows program: a forged list of DLL calls ends the program only",
         [99, 100].iter().all(|&s| owin[s].contains("chainforged: ") && !owin[s].contains("still here"))
             && owin[101].contains("alive"),
+    );
+    r.check(
+        "Windows program: a TLS index that lies in the kernel's memory is refused",
+        owin[103].contains("the thread local storage is broken") && owin[104].contains("alive"),
     );
     r.check(
         "Windows program: an exception nobody handles ends the program with its code",

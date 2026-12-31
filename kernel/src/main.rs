@@ -241,6 +241,8 @@ extern "win64" fn machine(handover: u64) -> ! {
 }
 
 extern "win64" fn run(boot: &'static Boot) -> ! {
+    // on a stack of the kernel now: nothing points into the identity map any more
+    paging::drop_identity();
     mem::reclaim_boot_services(boot.map, boot.descriptor_size);
     console::enable_shadow();
     let boot_screen = splash::show();

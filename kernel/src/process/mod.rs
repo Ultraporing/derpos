@@ -5,11 +5,10 @@
 //! collects it there and `close` stores it. The mounted volume belongs to the
 //! thread waiting in `run`, which serves these requests.
 //!
-//! The kernel's identity map occupies the low addresses, so programs normally live
-//! in a window high up and must be position independent. Programs linked at fixed
-//! addresses (ELF type EXEC, most older Linux binaries) can run if they fit in
-//! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
-//! program's private page tables map its pages there in place of the identity map.
+//! A program's page tables have nothing of the kernel in the lower half. Programs
+//! normally live in a window high up in it and must be position independent; those
+//! linked at fixed addresses (ELF type EXEC, most older Linux binaries) run if they
+//! fit in `LOW_START..LOW_END`.
 
 mod alarm;
 mod devfs;
@@ -74,14 +73,13 @@ pub use request::{NOT_OF_SYSTEM, Request, Response, encode_listing};
 pub use run::run;
 use sigfault::exit_code_of;
 use signals::killed_for;
-pub use space::write_to_restricted;
+pub use space::{user_page, write_to_restricted};
 pub use statfs::encode_space;
 pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
 
 use crate::cpu::Frame;
-use crate::mem::LOW_START;
 use crate::sync::Lock;
 use crate::{console, cpu, mem, phys, println, procfs, task, text, usercopy};
 use alloc::boxed::Box;
@@ -93,13 +91,22 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsiz
 use pipe::{Pipe, PipeEnd};
 
 const PAGE: u64 = 4096;
+/// Where programs that are not position independent may lie: below lies the guard against null pointers, and the
+/// end is what one page directory reaches.
+const LOW_START: u64 = 0x20_0000;
+const LOW_END: u64 = 1 << 30;
+
+/// For the `security` command: a new program's page tables have nothing in the lower half, where the identity map was.
+pub fn starts_without_identity_map() -> Option<bool> {
+    Process::new().ok().map(|p| crate::paging::lower_half_empty(p.root))
+}
 
 /// Whether the range lies where programs have memory at all (the window of any program, or the fixed range of those
 /// that are not position independent): the least `usercopy` asks of an address. Whether the pages are there is
 /// `Process::accessible`'s to say.
 pub fn user_range(address: u64, length: u64) -> bool {
     let Some(end) = address.checked_add(length) else { return false };
-    address >= BASE && end <= BASE + elf32::WINDOW32 || address >= LOW_START && end <= mem::low_end()
+    address >= BASE && end <= BASE + elf32::WINDOW32 || address >= LOW_START && end <= LOW_END
 }
 /// The user window: 1 GiB in PML4 slot 255.
 const BASE: u64 = 0x7F80_0000_0000;
@@ -185,7 +192,7 @@ const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,                   // the first GiB of its page tables is private (see mem::LOW_START)
+    low: bool,                   // it has memory in `LOW_START..LOW_END`
     compat_root: u64,            // a 32 or 16 bit program: its own view of its memory (elf32.rs), else 0
     win16: Option<win16::Win16>, // a 16 bit Windows program: its segments
     win32: Option<win32::Win32>, // a 32 bit Windows program: its imports

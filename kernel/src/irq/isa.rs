@@ -9,8 +9,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 fn register(base: u64, index: u32) -> *mut u32 {
     // SAFETY: the MADT's IOAPIC lies below 4 GiB, which is mapped uncached; the caller checked the address
     unsafe {
-        (base as *mut u32).write_volatile(index);
-        (base + 0x10) as *mut u32
+        crate::phys::ptr::<u32>(base).write_volatile(index);
+        crate::phys::ptr::<u32>(base + 0x10)
     }
 }
 

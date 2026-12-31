@@ -268,7 +268,8 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
             if vector == 3 { crate::console::BLUE } else { crate::console::RED },
         );
         crate::println!("\nCPU exception {vector}, error {:x}, RIP {:016x}, CR2 {cr2:016x}", frame.error, frame.rip);
-        if vector == 14 && !through_door && crate::process::user_range(cr2, 1) {
+        // SMAP stops accesses to pages that are there (error bit 0) and belong to a program
+        if vector == 14 && !through_door && frame.error & 1 != 0 && crate::process::user_page(cr2) {
             crate::println!("SMAP: the kernel touched a program's memory outside usercopy");
         }
         if vector != 3 {

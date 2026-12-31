@@ -81,6 +81,7 @@ mod sound;
 mod system;
 mod tab_complete;
 mod textedit;
+mod tlsforged;
 mod uas;
 mod usb;
 mod volumes;

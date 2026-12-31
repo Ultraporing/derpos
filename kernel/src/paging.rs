@@ -1,6 +1,8 @@
-//! The kernel's own page tables: an identity map (physical == virtual) of all
-//! memory the firmware reported, the first 4 GiB, device registers and the
-//! framebuffer, in 2 MiB pages. Page 0 stays unmapped to catch null pointers.
+//! The kernel's own page tables: a map of all memory the firmware reported, the first 4 GiB, device registers and the
+//! framebuffer, in 2 MiB pages, in the upper half (`phys::BASE`). A second root has the same tables as an identity map
+//! (physical == virtual, page 0 unmapped) too: only for the code that needs it, which is the firmware's runtime
+//! services, the Linux driver modules and the start of the other CPUs (`task::IdentityMap`). The kernel's root, and
+//! so every program's page tables, has nothing in the lower half.
 //! Only RAM is mapped write-back; everything else is explicitly uncached, so
 //! that device registers do not depend on the MTRRs. The framebuffer is mapped
 //! write-combining.
@@ -12,6 +14,7 @@ use crate::phys;
 use crate::sync::Lock;
 use alloc::alloc::{Layout, alloc_zeroed};
 use core::arch::asm;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const PRESENT_WRITE: u64 = 3;
 const HUGE: u64 = 0x80;
@@ -20,6 +23,36 @@ const PAT_HUGE: u64 = 1 << 12; // selects PAT entry 4 in a 2 MiB page
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 const LARGE: u64 = 2 << 20;
 const LIMIT: u64 = phys::SPAN;
+/// PML4 slots of the lower half: the identity map's, and the programs'.
+const LOWER_HALF: usize = 256;
+
+// Physical addresses of the two roots; 0 before they exist.
+static IDENTITY: AtomicU64 = AtomicU64::new(0);
+static KERNEL: AtomicU64 = AtomicU64::new(0);
+
+/// The root that has the identity map beside everything the kernel's has.
+pub fn identity_root() -> u64 {
+    IDENTITY.load(Ordering::Relaxed)
+}
+
+/// Is there nothing at all in the lower half of the tables at `root`?
+pub fn lower_half_empty(root: u64) -> bool {
+    // SAFETY: a root table, read through the physical map
+    (0..LOWER_HALF).all(|slot| unsafe { phys::ptr::<u64>(root).add(slot).read_volatile() } == 0)
+}
+
+/// Switches to the kernel's root: from here on no address of the lower half means anything. Once, when the last
+/// pointer the boot code took from the identity map (its stack) is out of use.
+pub fn drop_identity() {
+    let kernel = table();
+    // SAFETY: a new table that gets the upper half of the active one, which holds everything the kernel runs on
+    unsafe {
+        let identity = phys::ptr::<u64>(identity_root());
+        core::ptr::copy_nonoverlapping(identity.add(LOWER_HALF), kernel.add(LOWER_HALF), 512 - LOWER_HALF);
+        KERNEL.store(phys::of(kernel), Ordering::Relaxed);
+        asm!("mov cr3, {}", in(reg) phys::of(kernel));
+    }
+}
 
 /// A zeroed 4 KiB table that is never freed.
 fn table() -> *mut u64 {
@@ -73,7 +106,7 @@ pub fn init_cpu() {
 
 static TABLES: Lock<()> = Lock::new(());
 
-/// Makes one 4 KiB page of the identity map inaccessible (stack guard).
+/// Makes one 4 KiB page of the physical map (and with it of the identity map) inaccessible (stack guard).
 pub fn unmap_page(address: u64) {
     // Other CPUs keep stale TLB entries: they merely delay the guard there.
     let _tables = TABLES.lock();
@@ -103,11 +136,13 @@ pub fn unmap_page(address: u64) {
 /// framebuffer). Nothing of it was cached; other CPUs may keep their uncached entries for a while, which is only slow.
 pub fn map_write_combining(start: u64, size: u64) {
     let _tables = TABLES.lock();
-    // SAFETY: the kernel's tables are active and only changed under TABLES; the range is a device's memory
+    // SAFETY: the kernel's tables are only changed under TABLES; the range is a device's memory
     unsafe {
-        let root: u64;
-        asm!("mov {}, cr3", out(reg) root);
-        map(phys::ptr(root & ADDRESS), start, start.saturating_add(size), PAT_HUGE);
+        let identity = phys::ptr::<u64>(identity_root());
+        map(identity, start, start.saturating_add(size), PAT_HUGE);
+        // a PML4 slot of the physical map that was new has to be in the kernel's root too
+        let kernel = phys::ptr::<u64>(KERNEL.load(Ordering::Relaxed));
+        core::ptr::copy_nonoverlapping(identity.add(LOWER_HALF), kernel.add(LOWER_HALF), higher::SLOT - LOWER_HALF);
         asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _);
     }
 }
@@ -115,10 +150,52 @@ pub fn map_write_combining(start: u64, size: u64) {
 /// Where the pages needed to enter the kernel have a second, supervisor only mapping (the last PML4 slot), which the
 /// page tables of 32 bit programs share: a kernel address is found at `alias(address)`.
 const ALIAS: u64 = 0xFFFF_FF80_0000_0000;
+const ALIAS_SLOT: usize = (ALIAS >> 39 & 511) as usize;
 const NO_EXECUTE: u64 = 1 << 63;
 
 pub fn alias(address: u64) -> u64 {
     ALIAS | phys::virt_to_phys(address)
+}
+
+/// The entry of the 4 KiB page at `at` in the tables of `root`, created if absent.
+unsafe fn leaf(root: *mut u64, at: u64) -> *mut u64 {
+    let index = |shift: u32| (at >> shift & 511) as usize;
+    // SAFETY: tables that the caller may change
+    unsafe {
+        let pdpt = next(root.add(index(39)));
+        let directory = next(pdpt.add(index(30)));
+        next(directory.add(index(21))).add(index(12))
+    }
+}
+
+/// The window on the kernel's image as it stays: each section in 4 KiB pages with its own rights, nothing else.
+unsafe fn map_image(root: *mut u64) {
+    higher::parts(|part| {
+        let write = if part.writable { PRESENT_WRITE } else { 1 };
+        let flags = write | if part.executable { 0 } else { NO_EXECUTE };
+        for page in (part.physical..part.physical + part.length).step_by(4096) {
+            // SAFETY: the caller's tables
+            unsafe { *leaf(root, higher::WINDOW + page) = page | flags }
+        }
+    });
+}
+
+/// For the `security` command: the window on the image has 4 KiB pages only, none both writable and executable.
+pub fn image_is_protected(root: u64) -> bool {
+    fn walk(table: u64, level: u32) -> bool {
+        (0..512).all(|i| {
+            // SAFETY: a table of the kernel's own, read through the physical map
+            let entry = unsafe { phys::ptr::<u64>(table).add(i).read_volatile() };
+            match level {
+                _ if entry & 1 == 0 => true,
+                0 => entry & 2 == 0 || entry & NO_EXECUTE != 0,
+                _ => entry & HUGE == 0 && walk(entry & ADDRESS, level - 1),
+            }
+        })
+    }
+    // SAFETY: as above
+    let entry = unsafe { phys::ptr::<u64>(root).add(higher::SLOT).read_volatile() };
+    entry & 1 != 0 && walk(entry & ADDRESS, 2)
 }
 
 /// Maps the page of `address` (below 512 GiB) at its alias too: code read-only, data without execution.
@@ -130,11 +207,7 @@ pub fn alias_page(address: u64, execute: bool) {
     unsafe {
         let root: u64;
         asm!("mov {}, cr3", out(reg) root);
-        let index = |shift: u32| (at >> shift & 511) as usize;
-        let pdpt = next(phys::ptr::<u64>(root & ADDRESS).add(index(39)));
-        let directory = next(pdpt.add(index(30)));
-        let table = next(directory.add(index(21)));
-        *table.add(index(12)) = page | if execute { 1 } else { PRESENT_WRITE | NO_EXECUTE };
+        *leaf(phys::ptr(root & ADDRESS), at) = page | if execute { 1 } else { PRESENT_WRITE | NO_EXECUTE };
     }
 }
 
@@ -203,7 +276,9 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
 
         init_cpu();
         map(root, framebuffer, framebuffer.saturating_add(framebuffer_size), PAT_HUGE);
-        *root.add(higher::SLOT) = higher::entry();
+        map_image(root);
+        next(root.add(ALIAS_SLOT)); // exists before the kernel's root is copied from this one
+        IDENTITY.store(root as u64, Ordering::Relaxed);
 
         asm!("wbinvd", "mov cr3, {}", in(reg) root as u64);
         phys::enable();

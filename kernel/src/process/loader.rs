@@ -35,7 +35,7 @@ impl Process {
             _ => return Err("not an executable ELF program"),
         };
         if fixed {
-            self.prepare_low()?;
+            self.low = true;
         }
         let image = if fixed { 0 } else { IMAGE }; // where address 0 of the program lies
         let (headers, size, count) = (number(32, 8)?, number(54, 2)?, number(56, 2)?);
@@ -56,11 +56,9 @@ impl Process {
                     if in_file > in_memory || in_memory > 1 << 26 || (!fixed && address > 1 << 27) {
                         return Err(BAD);
                     }
-                    if fixed
-                        && !(address >= LOW_START
-                            && address.checked_add(in_memory).is_some_and(|e| e <= mem::low_end()))
+                    if fixed && !(address >= LOW_START && address.checked_add(in_memory).is_some_and(|e| e <= LOW_END))
                     {
-                        return Err("the program is linked outside the addresses the range kept free (see memmap)");
+                        return Err("the program is linked outside the addresses of such programs (2 MiB to 1 GiB)");
                     }
                     let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
                     let start = image + address;
@@ -113,7 +111,7 @@ impl Process {
         }
         let entry = image
             .checked_add(number(24, 8)?)
-            .filter(|&e| e < MAPPINGS && (!fixed || (LOW_START..mem::low_end()).contains(&e)))
+            .filter(|&e| e < MAPPINGS && (!fixed || (LOW_START..LOW_END).contains(&e)))
             .ok_or(BAD)?;
         self.aux[1..4].copy_from_slice(&[size, count, entry]);
         let Some(name) = interpreter else { return Ok(entry) };

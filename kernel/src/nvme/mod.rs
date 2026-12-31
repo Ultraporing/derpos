@@ -1,7 +1,7 @@
 //! NVMe: one admin and one I/O queue pair per controller. 512-byte and 4 KiB namespaces.
 //!
-//! Reads and writes go straight between the device and the caller's buffer when that is heap memory (identity
-//! mapped) and dword aligned: one command per `max_bytes` (the controller's MDTS, at most 1 MiB), up to `BATCH` of
+//! Reads and writes go straight between the device and the caller's buffer when that is heap memory (physically
+//! contiguous) and dword aligned: one command per `max_bytes` (the controller's MDTS, at most 1 MiB), up to `BATCH` of
 //! them in flight behind one doorbell. Other buffers go through a bounce buffer, one command at a time.
 
 mod queue;

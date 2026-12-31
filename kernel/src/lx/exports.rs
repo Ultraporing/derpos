@@ -7,8 +7,8 @@ use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-// The drivers take a pointer for the physical address (lx/derp.h), and their code runs in the identity map: what they
-// are given is the identity pointer of the heap memory, not the one in the physical map.
+// The drivers take a pointer for the physical address (lx/derp.h), and their code runs in the identity map
+// (`super::code`): what they are given is the identity pointer of the heap memory, not the one in the physical map.
 
 /// In front of each allocation: its size and alignment, so that `dk_free` needs only the pointer.
 const HEADER: usize = 16;
@@ -114,7 +114,7 @@ extern "sysv64" fn dk_pci_bar(index: u32, bar: u32, start: *mut u64, io: *mut i3
 }
 
 /// A Linux driver's device sends one MSI message. It may come at any time, so the DerpOS handler only wakes the
-/// network's waiter (which then runs the driver's handler under `lx::CODE`); it cannot ask the device whether the
+/// network's waiter (which then runs the driver's handler under `lx::code`); it cannot ask the device whether the
 /// message is its own, so it always claims it.
 fn lx_message(_: u64) -> crate::irq::Claim {
     crate::net::arrived()
