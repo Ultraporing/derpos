@@ -4,7 +4,7 @@
 
 use super::draw::{Canvas, Rect};
 use super::native::{Native, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE};
-use super::native_children::{Child, child_at};
+use super::native_children::Child;
 use crate::text;
 
 pub const SCROLL: u8 = 10;
@@ -14,6 +14,8 @@ const WM_HSCROLL: u32 = 0x0114;
 const WM_VSCROLL: u32 = 0x0115;
 const WM_RBUTTONDOWN: u32 = 0x0204;
 const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_RBUTTONUP: u32 = 0x0205;
+const WM_MBUTTONUP: u32 = 0x0208;
 /// MK_LBUTTON, MK_RBUTTON and MK_MBUTTON
 const MK_BUTTONS: u64 = 0x13;
 const SB_LINEUP: u64 = 0;
@@ -176,6 +178,43 @@ fn down(w: &mut Native, bar: usize, x: i32, y: i32) {
 
 /// The mouse on a scroll bar; true if it is used up.
 pub fn mouse(w: &mut Native, message: u32, keys: u64, x: i32, y: i32) -> bool {
+    // what follows a press on a bar stays the bar's, wherever the pointer goes, until that button is up
+    let held = w.ext.captured;
+    // a button-up message follows its button-down in the numbering
+    let released = held != 0 && is_release(message) && button(message - 1) == held;
+    let moved = message == WM_MOUSEMOVE && keys & held != 0;
+    let gone = message == WM_MOUSEMOVE && keys & held == 0;
+    if released || gone || button(message) == held {
+        w.ext.captured = 0;
+    }
+    let used = act(w, message, keys, x, y);
+    used || released || moved
+}
+
+/// The `MK_` bit of the button a press message is about, 0 for other messages.
+fn button(message: u32) -> u64 {
+    match message {
+        WM_LBUTTONDOWN => 1,
+        WM_RBUTTONDOWN => 2,
+        WM_MBUTTONDOWN => 0x10,
+        _ => 0,
+    }
+}
+
+/// Is it a button-up message?
+fn is_release(message: u32) -> bool {
+    [WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP].contains(&message)
+}
+
+/// The scroll bar control at (x, y), also a disabled one.
+fn bar_at(w: &Native, x: i32, y: i32) -> Option<usize> {
+    w.children.iter().position(|c| {
+        let (left, top, width, height) = c.rect;
+        c.kind == SCROLL && !c.common.hidden && x >= left && y >= top && x < left + width && y < top + height
+    })
+}
+
+fn act(w: &mut Native, message: u32, keys: u64, x: i32, y: i32) -> bool {
     if let Some(Drag { bar, grab }) = w.ext.drag {
         let released = message == WM_LBUTTONUP || (message == WM_MOUSEMOVE && keys & 1 == 0);
         if let Some(((left, top, width, height), vertical, state)) = place(w, bar) {
@@ -213,12 +252,19 @@ pub fn mouse(w: &mut Native, message: u32, keys: u64, x: i32, y: i32) -> bool {
             down(w, usize::from(x >= width && w.ext.bars[1].is_some()), x, y);
         }
         // presses and a pointer that only passes are the bar's; a release, or a drag, of a press elsewhere is not
-        let pressed = [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN].contains(&message);
+        let pressed = button(message) != 0;
+        if pressed {
+            w.ext.captured = button(message);
+        }
         return pressed || (message == WM_MOUSEMOVE && keys & MK_BUTTONS == 0);
     }
-    let control = child_at(w, x, y).filter(|&i| w.children[i].kind == SCROLL);
-    match control {
-        Some(index) if message == WM_LBUTTONDOWN => down(w, CONTROLS + index, x, y),
+    match bar_at(w, x, y) {
+        Some(index) if message == WM_LBUTTONDOWN => {
+            w.ext.captured = button(message);
+            if w.children[index].enabled {
+                down(w, CONTROLS + index, x, y);
+            }
+        }
         _ => return false,
     }
     true

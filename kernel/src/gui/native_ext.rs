@@ -12,6 +12,8 @@ pub struct Ext {
     pub drag: Option<Drag>,
     /// The bar whose arrow or page the button is on: its release ends the scrolling.
     pub held: Option<usize>,
+    /// The button (`MK_` bit) whose press began on a scroll bar: its drag and release are not the program's.
+    pub captured: u64,
     /// The smallest and the largest client area the program allows: width, height, width, height.
     pub limits: Option<[i32; 4]>,
     /// The program's `MINMAXINFO`, still to be read after its window procedure had it.

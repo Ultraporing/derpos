@@ -33,9 +33,12 @@ fn at(child: &Child, x: i32) -> Option<usize> {
 
 /// The user picks tab `n`.
 fn choose(w: &mut Native, index: usize, n: usize) {
-    if w.children[index].selected == Some(n) {
+    // a pick that is still queued counts; without room for both messages there is no pick
+    let child = &w.children[index];
+    if child.common.pending.or(child.selected) == Some(n) || w.events.len() > 254 {
         return;
     }
+    w.children[index].common.pending = Some(n);
     // both are posted: the selection changes when the program takes the second, so that it still sees the old one
     // while it handles the first
     notify::send(w, index, TCN_SELCHANGING, Notify::default());
@@ -46,8 +49,11 @@ fn choose(w: &mut Native, index: usize, n: usize) {
 pub fn taken(notify: &Notify) {
     if notify.code == TCN_SELCHANGE {
         super::native_common::control(notify.from, |child| {
-            if child.kind == TAB && (notify.item as usize) < child.items.len() {
-                child.selected = Some(notify.item as usize);
+            let item = notify.item as usize;
+            // nothing pending: the program has set the selection or changed the tabs since the pick
+            if child.kind == TAB && child.common.pending.is_some() && item < child.items.len() {
+                child.selected = Some(item);
+                child.common.pending = child.common.pending.filter(|&p| p != item);
             }
         });
     }
@@ -64,7 +70,7 @@ pub(super) fn press(w: &mut Native, index: usize, x: i32) {
 
 pub(super) fn key(w: &mut Native, index: usize, c: char) -> bool {
     let child = &w.children[index];
-    let (count, selected) = (child.items.len(), child.selected);
+    let (count, selected) = (child.items.len(), child.common.pending.or(child.selected));
     let to = match c {
         text::LEFT => selected.map_or(0, |n| n.saturating_sub(1)),
         text::RIGHT => selected.map_or(0, |n| n + 1),

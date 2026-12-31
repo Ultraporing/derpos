@@ -51,6 +51,8 @@ pub struct Common {
     pub bar: Bar,
     /// The number the program keeps with each tab; the captions are the control's items.
     pub params: Vec<u64>,
+    /// The tab the user picked whose `TCN_SELCHANGE` the program has not taken yet.
+    pub pending: Option<usize>,
     /// A list view: columns and rows, whether it has no header, and the last click (row, time).
     pub list: List,
     pub headerless: bool,

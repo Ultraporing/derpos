@@ -39,6 +39,7 @@ fn store(p: &mut Process, handle: u64, at: u64, item: u64, insert: bool) -> u64 
             let at = at.min(child.items.len());
             child.items.insert(at, text.unwrap_or_default());
             child.common.params.insert(at, param.unwrap_or(0));
+            child.common.pending = None;
             child.selected = Some(child.selected.map_or(0, |s| s + usize::from(s >= at)));
             return Some(at as u64);
         }
@@ -108,12 +109,16 @@ pub(super) fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, l
                 0x1304 => count as u64,
                 0x130B => chosen(child.selected),
                 // TCM_SETCURSEL: the tab that was chosen before
-                0x130C if at < count => chosen(child.selected.replace(at)),
+                0x130C if at < count => {
+                    child.common.pending = None;
+                    chosen(child.selected.replace(at))
+                }
                 0x130C => FAILED,
                 // TCM_DELETEITEM
                 0x1308 if at < count => {
                     child.items.remove(at);
                     child.common.params.remove(at);
+                    child.common.pending = None;
                     child.selected = child.selected.filter(|&s| s != at).map(|s| s - usize::from(s > at));
                     1
                 }
@@ -121,6 +126,7 @@ pub(super) fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, l
                 0x1309 => {
                     child.items.clear();
                     child.common.params.clear();
+                    child.common.pending = None;
                     child.selected = None;
                     1
                 }
