@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 
 const CORE: usize = 176;
 const BIGTIME: u64 = 1 << 3;
+/// An inode of the file system itself, in the metadata directory.
+const METADATA: u64 = 1 << 5;
 pub const NREXT64: u64 = 1 << 4;
 pub const LOCAL: u8 = 1;
 pub const EXTENTS: u8 = 2;
@@ -85,6 +87,10 @@ impl Dinode {
     }
     pub fn attr_fork(&self) -> core::ops::Range<usize> {
         self.data_fork().end..self.raw.len()
+    }
+    /// The attribute fork starts `border` times 8 bytes behind the core. The caller stores both forks anew.
+    pub fn set_border(&mut self, border: u8) {
+        self.raw[82] = border;
     }
 
     pub fn extent_count(&self) -> u64 {
@@ -199,6 +205,9 @@ impl Txn<'_> {
         let inode = self.verified(number)?;
         if inode.mode() == 0 || inode.data_fork().is_empty() {
             return Err("damaged XFS: bad inode");
+        }
+        if inode.flags2() & METADATA != 0 {
+            return Err("damaged XFS: a name leads to a file of the file system itself");
         }
         Ok(inode)
     }
