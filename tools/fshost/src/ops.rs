@@ -64,6 +64,11 @@ pub fn parents() -> Vec<Op> {
     // names that fit into the inode of the folder until its own name takes the room
     out.extend((0..6).map(|i| write(&format!("/s/a-name-in-the-short-folder-{i}"), i, 10)));
     out.push(rename("/s".into(), long("/s")));
+    // a folder in pieces (files written between its blocks), moved to another folder under a name that leaves so
+    // little room that its extent list becomes a tree
+    out.push(op("mkdir /t", |fs| fs.mkdir("/t")));
+    out.extend((0..90).map(|i| write(&format!("/t/{}-{i}", "t".repeat(200)), i, 4096)));
+    out.push(rename("/t".into(), format!("/d/{}", "t".repeat(254))));
     out.extend([
         rename("/d/link1".into(), "/d/link-renamed".into()),
         remove("/d/link2"),
@@ -82,6 +87,11 @@ pub fn parents() -> Vec<Op> {
         op("mkdir long", move |fs| fs.mkdir(&long("/h"))),
         refused("rename a file of many names", "names or attributes", |fs| fs.rename("/many", "/more").map(|_| ())),
         refused("remove one of many names", "names or attributes", |fs| fs.remove("/many")),
+        // it would leave the data less than Linux leaves it
+        refused("rename to a name that leaves the data no room", "names or attributes", |fs| {
+            let from = format!("/d/{}", "l".repeat(120));
+            fs.rename(&from, &format!("/d/{}", "l".repeat(200))).map(|_| ())
+        }),
     ]);
     out
 }

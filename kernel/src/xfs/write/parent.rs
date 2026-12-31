@@ -15,6 +15,10 @@ const PARENT: u8 = 0x08;
 const VALUE: usize = 12;
 /// Header of the short form: total size, number of entries, padding.
 const HEADER: usize = 4;
+/// What the data fork keeps at least, as in Linux (the root of an extent tree with three pointers); a device keeps
+/// the eight bytes of its number.
+const MIN_DATA: usize = 56;
+const MIN_DEVICE: usize = 8;
 const NO_ROOM: &str = "XFS: the file has too many names or attributes for its inode; DerpOS cannot change its names";
 
 /// A name a file has: in which folder, and which.
@@ -106,7 +110,8 @@ impl Txn<'_> {
     /// in what is left: a short folder may become a block, an extent list a tree.
     fn widen_attributes(&mut self, inode: &mut Dinode, need: usize) -> Result<()> {
         let whole = inode.data_fork().len() + inode.attr_fork().len();
-        let data = whole.checked_sub(need.next_multiple_of(8)).filter(|&n| n >= 8).ok_or(NO_ROOM)?;
+        let least = if inode.format() == 0 { MIN_DEVICE } else { MIN_DATA };
+        let data = whole.checked_sub(need.next_multiple_of(8)).filter(|&n| n >= least).ok_or(NO_ROOM)?;
         let border = u8::try_from(data / 8).map_err(|_| NO_ROOM)?;
         match inode.format() {
             LOCAL if inode.is_dir() => {
@@ -130,10 +135,6 @@ impl Txn<'_> {
                 let had = list.iter().try_fold(tree.len() as u64, |sum, e| sum.checked_add(e.count));
                 let others = had.and_then(|n| inode.blocks().checked_sub(n));
                 let others = others.ok_or("damaged XFS: the block count is wrong")?;
-                // too small for the list and for the root of a tree
-                if list.len() * 16 > data && data < 20 {
-                    return Err(NO_ROOM);
-                }
                 inode.set_border(border);
                 let tree = self.store_extents(inode, &list, &tree)?;
                 inode.set_fork_blocks(&list, tree, others)

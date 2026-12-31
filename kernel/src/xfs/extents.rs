@@ -5,6 +5,9 @@ use crate::block::Result;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
+/// Where the blocks of an extent tree come from: the disk, or a change that has not reached it yet.
+pub(super) type TreeReader<'a> = &'a dyn Fn(u64) -> Result<Vec<u8>>;
+
 impl Xfs {
     fn decode_extent(record: &[u8]) -> Result<Extent> {
         let (hi, lo) = (be64(record, 0)?, be64(record, 8)?);
@@ -18,6 +21,10 @@ impl Xfs {
 
     /// The extent list of a file, whatever the format of its fork.
     pub(super) fn extent_list(&self, inode: &Inode) -> Result<Vec<Extent>> {
+        self.extent_list_from(inode, &|fsblock| self.block(fsblock))
+    }
+
+    pub(super) fn extent_list_from(&self, inode: &Inode, read: TreeReader) -> Result<Vec<Extent>> {
         let mut list = Vec::new();
         match inode.format {
             2 => {
@@ -39,7 +46,7 @@ impl Xfs {
                 for i in 0..count {
                     pointers.push(be64(fork, 4 + max * 8 + i * 8)?);
                 }
-                self.collect(level, &pointers, &mut list, &mut BTreeSet::new())?;
+                self.collect(read, level, &pointers, &mut list, &mut BTreeSet::new())?;
             }
             _ => return Err("unsupported XFS fork format"),
         }
@@ -61,7 +68,14 @@ impl Xfs {
 
     /// Walks the B+tree blocks below `pointers` (blocks at `level`) and gathers the extents. No block is read twice:
     /// pointers that lead to one block again and again would be read without end.
-    fn collect(&self, level: u32, pointers: &[u64], list: &mut Vec<Extent>, seen: &mut BTreeSet<u64>) -> Result<()> {
+    fn collect(
+        &self,
+        read: TreeReader,
+        level: u32,
+        pointers: &[u64],
+        list: &mut Vec<Extent>,
+        seen: &mut BTreeSet<u64>,
+    ) -> Result<()> {
         // a level never exceeds 8 in a sound tree; it falls by one at each step
         if level > 8 {
             return Err(BAD);
@@ -70,7 +84,7 @@ impl Xfs {
             if list.len() > 1 << 20 || seen.len() >= 1 << 16 || !seen.insert(fsblock) {
                 return Err("damaged XFS: the extent tree loops or is too big");
             }
-            let block = self.block(fsblock)?;
+            let block = read(fsblock)?;
             let magic = be32(&block, 0)?;
             if magic != 0x424D4150 && magic != 0x424D4133 {
                 return Err("damaged XFS: bad B+tree block");
@@ -96,7 +110,7 @@ impl Xfs {
                 for i in 0..count {
                     next.push(be64(&block, header + max * 8 + i * 8)?);
                 }
-                self.collect(node_level, &next, list, seen)?;
+                self.collect(read, node_level, &next, list, seen)?;
             }
         }
         Ok(())
@@ -130,7 +144,7 @@ impl Xfs {
 
 impl Xfs {
     /// The blocks of a fork's extent tree (not the data).
-    pub(super) fn tree_blocks(&self, inode: &Inode, out: &mut Vec<u64>) -> Result<()> {
+    pub(super) fn tree_blocks(&self, inode: &Inode, read: TreeReader, out: &mut Vec<u64>) -> Result<()> {
         let fork = &inode.fork;
         let (level, count) = (be16(fork, 0)?, be16(fork, 2)? as usize);
         let max = fork.len().saturating_sub(4) / 16;
@@ -146,7 +160,7 @@ impl Xfs {
                 return Err("damaged XFS: the extent tree loops or is too big");
             }
             out.push(fsblock);
-            let block = self.block(fsblock)?;
+            let block = read(fsblock)?;
             if be32(&block, 0)? != 0x424D4133 || be16(&block, 4)? != level {
                 return Err("damaged XFS: bad B+tree block");
             }

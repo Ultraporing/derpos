@@ -249,7 +249,10 @@ block that Linux spread over separate blocks stays where it is, so names can be 
 Parent pointers and the metadata directory (both defaults of `mkfs.xfs` 7) are written too: each name of a file is
 also kept as an attribute in its inode, and the data moves over if a longer name needs the room. Attributes that no
 longer fit into the inode are Linux's business: such a file (with many hard links, or large other attributes) cannot
-be renamed or lose one of several names; removing its last name works if they are not in an attribute tree.
+be renamed or lose one of several names; removing its last name works if they are not in an attribute tree. The names
+leave the data of a file at least 56 bytes of its inode (a longer name than that is refused). There an extent tree has
+three leaves at most: about 750 extents (about 170 with 1 KiB blocks) instead of 5000 for a file or folder whose names
+and attributes take that much room.
 
 Refused for writing, with a message (reading still works): XFS version 4, blocks larger than 4 KiB, directory
 blocks of another size than 4 KiB, quotas, a realtime device, an external log, case-insensitive names and unknown
