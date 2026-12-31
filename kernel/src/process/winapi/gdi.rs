@@ -23,7 +23,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let Some(id) = window_of(p, a[0]) else { return none };
             let Some((width, height, erase, wndproc, filled)) = crate::gui::native::with(id, |w| {
                 w.paint = false;
-                (w.width, w.height, core::mem::take(&mut w.erase), w.wndproc, w.background.is_some())
+                let (width, height) = w.client();
+                (width, height, core::mem::take(&mut w.erase), w.wndproc, w.background.is_some())
             }) else {
                 return none;
             };

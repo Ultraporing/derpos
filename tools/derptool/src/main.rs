@@ -11,6 +11,7 @@ mod bochs;
 mod c32;
 mod check;
 mod children;
+mod controls;
 mod cvescan;
 mod debug;
 mod deflate;

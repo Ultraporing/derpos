@@ -3,6 +3,8 @@
 
 use super::native::{Native, with};
 use super::native_children::{Child, LIST_ROW, note};
+use super::native_listview::List;
+use super::native_scroll::Bar;
 use crate::text;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -20,6 +22,9 @@ pub const PARTS: usize = 16;
 const DEFAULT_ROWS: usize = 8;
 
 const CBN_SELCHANGE: u64 = 1;
+const CBN_EDITCHANGE: u64 = 5;
+/// Units of text in the field of an editable combo box.
+const EDIT_LIMIT: usize = 1024;
 const CBN_DROPDOWN: u64 = 7;
 const CBN_CLOSEUP: u64 = 8;
 
@@ -33,6 +38,25 @@ pub struct Common {
     pub step: i32,
     /// The right edges of a status bar's parts, -1 for the rest of the width. Their texts are the control's items.
     pub parts: Vec<i32>,
+    /// Without `WS_VISIBLE`, or hidden with `ShowWindow`.
+    pub hidden: bool,
+    /// `BS_NOTIFY`: a button tells about the focus.
+    pub notify: bool,
+    /// A combo box whose field can be typed into (its text is the control's).
+    pub editable: bool,
+    /// The characters the user may type there (`CB_LIMITTEXT`), 0 for as many as fit.
+    pub limit: usize,
+    /// A scroll bar control: its direction and state.
+    pub vertical: bool,
+    pub bar: Bar,
+    /// The number the program keeps with each tab; the captions are the control's items.
+    pub params: Vec<u64>,
+    /// The tab the user picked whose `TCN_SELCHANGE` the program has not taken yet.
+    pub pending: Option<usize>,
+    /// A list view: columns and rows, whether it has no header, and the last click (row, time).
+    pub list: List,
+    pub headerless: bool,
+    pub clicked: (Option<usize>, u64),
 }
 
 impl Common {
@@ -93,21 +117,23 @@ pub fn close(w: &mut Native) {
 pub fn show_dropdown(handle: u64, open: bool) {
     let (id, index) = super::native_children::split(handle);
     with(id, |w| {
-        if !w.children.get(index).is_some_and(|c| c.kind == COMBO && c.enabled) {
+        if !w.children.get(index).is_some_and(|c| c.kind == COMBO && c.enabled && !c.common.hidden) {
             return;
         }
-        if open && w.focus != Some(index) {
-            close(w);
-            w.focus = Some(index);
+        if open {
+            super::native_focus::set(w, Some(index));
         }
         set_dropped(w, index, open);
     });
 }
 
-/// The left button on a combo box: its list opens.
-pub fn press(w: &mut Native, index: usize) {
-    w.focus = Some(index);
-    set_dropped(w, index, true);
+/// The left button on a combo box: its list opens; in the field of an editable one it only gets the focus.
+pub fn press(w: &mut Native, index: usize, x: i32) {
+    super::native_focus::set(w, Some(index));
+    let child = &w.children[index];
+    if !child.common.editable || x >= child.rect.0 + child.rect.2 - FIELD {
+        set_dropped(w, index, true);
+    }
 }
 
 /// A press while a list is open: a row chooses it, anywhere else closes the list. True if the press is used up (in the
@@ -129,11 +155,15 @@ pub fn press_dropped(w: &mut Native, x: i32, y: i32) -> bool {
         }
     }
     set_dropped(w, index, false);
-    in_list || on_field
+    // a press into an editable field goes on: it places the focus there
+    in_list || (on_field && !(w.children[index].common.editable && x < cx + cw - FIELD))
 }
 
 fn choose(w: &mut Native, index: usize, row: usize) {
     let child = &mut w.children[index];
+    if child.common.editable {
+        child.text = child.items[row].clone();
+    }
     if child.selected.replace(row) != Some(row) {
         tell(w, index, CBN_SELCHANGE);
     }
@@ -154,6 +184,26 @@ pub(super) fn key(w: &mut Native, index: usize, c: char) -> bool {
         if to < count {
             child.top = child.top.clamp(to.saturating_sub(rows - 1), to);
             choose(w, index, to);
+        }
+        return true;
+    }
+    let typed = !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c);
+    if child.common.editable && (typed || c == '\x08') {
+        let limit = match child.common.limit {
+            0 => EDIT_LIMIT,
+            n => n.min(EDIT_LIMIT),
+        };
+        let changed = match c {
+            '\x08' => child.text.pop().is_some(),
+            _ if child.text.chars().count() < limit => {
+                child.text.push(c);
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            child.selected = None;
+            tell(w, index, CBN_EDITCHANGE);
         }
         return true;
     }

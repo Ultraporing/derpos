@@ -19,6 +19,8 @@ pub(super) fn create(p: &mut Process, rsp: u64, a: [u64; 4], class: &str, parent
         p.set_error(1400);
     } else {
         children::set_child_style(handle, auto, a[3] as u32);
+        // WS_VISIBLE
+        children::show_child(handle, a[3] & 0x1000_0000 != 0);
     }
     Some(Done::Return(handle))
 }
