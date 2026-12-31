@@ -14,9 +14,12 @@ mod help;
 mod limits;
 mod line;
 
-/// A command that asks a question reads the answer like a command line.
-pub(crate) fn ask_line(files: &mut crate::files::Files) -> alloc::string::String {
-    line::read_line(files)
+/// Asks `question`; only the person at the machine can answer (`line::read_answer`).
+pub(crate) fn ask(question: &str) -> Option<alloc::string::String> {
+    // before the question is on the screen: what is there now was typed without having seen it
+    crate::input::flush(crate::input::console_target());
+    crate::print!("{question}");
+    line::read_answer()
 }
 mod linux;
 mod linuxjobs;

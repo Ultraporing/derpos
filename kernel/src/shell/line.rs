@@ -87,6 +87,39 @@ pub fn replace_line(line: &mut String, new: &str) {
     show_change("", line);
 }
 
+/// The answer to a question that only the person at the machine may give: what was typed before the question is
+/// thrown away, and only keys of a keyboard or the serial line count (never autorun.txt, nothing DerpOS types
+/// itself). None: given up with Ctrl+C.
+pub(super) fn read_answer() -> Option<String> {
+    let target = input::console_target();
+    let mut line = String::new();
+    loop {
+        let seen = process::background_events();
+        let Some(c) = input::next_typed_by_user(target) else {
+            crate::irq::sleep_unless(process::background_key(), IDLE_TICKS, || process::background_events() != seen);
+            continue;
+        };
+        match c {
+            '\r' | '\n' => break,
+            '\x03' => return None,
+            '\x08' | '\x7F' => {
+                let old = line.clone();
+                text::erase_char(&mut line);
+                show_change(&old, &line);
+            }
+            c if line.len() < 16 => {
+                let old = line.clone();
+                if text::type_char(&mut line, c) {
+                    show_change(&old, &line);
+                }
+            }
+            _ => {}
+        }
+    }
+    console::put('\n');
+    Some(line)
+}
+
 pub(super) fn read_line(files: &mut Files) -> String {
     let mut line = String::new();
     // while browsing the history: the number of steps back

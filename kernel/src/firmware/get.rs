@@ -30,7 +30,7 @@ fn download(item: &Item, release: &str) -> Result<Vec<u8>, String> {
     }
     let ip = net::parse_ip(&host).map_or_else(|| net::resolve(&host).map_err(String::from), Ok)?;
     // no redirects are followed; the size limit is the manifest's
-    let response = web::get(&url, ip, item.size)?;
+    let response = web::get_until(&url, ip, item.size, &crate::script::interrupted)?;
     if response.status != 200 {
         return Err(format!("the server answered {}", response.status));
     }
@@ -53,7 +53,12 @@ pub fn fetch(files: &mut Files, folder: Option<&str>, item: &Item, release: &str
     if let Some(data) = folder.and_then(|f| local(files, f, item)).filter(|d| store::is(item, d)) {
         return Ok(data);
     }
-    let data = download(item, release).map_err(|e| format!("{}: {e}", item.path))?;
+    // Ctrl+C also while the connection is being made, which then ends by itself
+    let answer = download(item, release);
+    if crate::script::interrupted() {
+        return Err(String::from("stopped"));
+    }
+    let data = answer.map_err(|e| format!("{}: {e}", item.path))?;
     if !store::is(item, &data) {
         return Err(format!("{}: not the file the manifest names (size or SHA-256 differ)", item.path));
     }

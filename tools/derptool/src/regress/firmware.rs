@@ -66,7 +66,9 @@ fn disks(r: &mut R, tls: &Tls, firmware: &str) -> (String, String) {
     }
     r.tool_ok("mkdisk", &[s_(&r.work.join(&stick)), format!("K.EFI={}", efi.display())]);
     let ca = format!("CA.DER={}", tls.ca.display());
-    r.tool_ok("mkdisk", &[s_(&r.work.join(&data)), ca, format!("HELLO.BIN={}", hello.display())]);
+    let musl = project_root().join("userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std");
+    let files = [ca, format!("HELLO.BIN={}", hello.display()), format!("MUSL.ELF={}", musl.display())];
+    r.tool_ok("mkdisk", &[&[s_(&r.work.join(&data))][..], &files].concat());
     let made = r.boot(
         r.ide(&stick, false),
         steps!["mount d0p1 -w", "mkdir EFI", "mkdir EFI/BOOT", "cp K.EFI EFI/BOOT/BOOTX64.EFI", "ls EFI/BOOT"],
@@ -78,6 +80,13 @@ fn disks(r: &mut R, tls: &Tls, firmware: &str) -> (String, String) {
 }
 
 fn run(r: &mut R, extra: Vec<String>, tls: &Tls, firmware: &str) {
+    // takes the connection and never answers
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|_| fatal("cannot start the silent server"));
+    let silent = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    std::thread::spawn(move || {
+        let _open: Vec<_> = listener.incoming().flatten().take(4).collect();
+        sleep(std::time::Duration::from_secs(300));
+    });
     const ASK: &str = "Type yes to accept these terms and load the files: ";
     let url = |folder: &str| format!("set FIRMWARE_URL=test.derpos@10.0.2.2:{}/{folder}", tls.port);
     let sha = sha_hex(firmware.as_bytes());
@@ -129,6 +138,23 @@ fn run(r: &mut R, extra: Vec<String>, tls: &Tls, firmware: &str) {
     s.c("echo -");
     s.c("set FIRMWARE_URL=test.derpos@10.0.2.2:1/fw");
     let offline = s.c("firmware get derptest");
+    // what was typed before the question is no answer to it
+    s.c(&url("fw"));
+    s.c("umount");
+    s.c("firmware remove derptest");
+    s.list.push(Step::N(b"firmware get derptest\ryes\r".to_vec()));
+    s.list.extend([Step::A(ASK, 30.0), Step::N(b"no\r".to_vec()), Step::U("derp> ", 30.0)]);
+    let ahead = s.c("echo -");
+    let full = s.c("firmware get nouveau");
+    // Ctrl+C while the server says nothing
+    s.c(&format!("set FIRMWARE_URL=test.derpos@10.0.2.2:{silent}/fw"));
+    s.list.extend([Step::N(b"firmware get derptest\r".to_vec()), Step::W(3.0), Step::N(vec![3])]);
+    s.list.push(Step::U("derp> ", 40.0));
+    let stopped = s.c("echo -");
+    s.c("mount d0p1 -w");
+    let program = s.c("run musl.elf firmware");
+    let folders = s.c("ls");
+    s.c("umount");
     let selftest = s.c("selftest");
     let o = r.boot(extra, s.list);
 
@@ -148,11 +174,12 @@ fn run(r: &mut R, extra: Vec<String>, tls: &Tls, firmware: &str) {
         "firmware: the licence is shown first; no, or a pipe, loads nothing",
         has_all(&o[after_no], &["DerpOS test licence", "not accepted, nothing installed", "not installed"])
             && o[refused] == o[after_no]
-            && o[scripted].contains("has to be read and accepted"),
+            && o[scripted].contains("has to be accepted"),
     );
     r.check(
         "firmware: after yes the files and the acceptance are on the boot volume",
         o[installed].contains("derptest installed: 1 files")
+            && o[installed].contains("present, not verified")
             && o[got] == o[installed]
             && o[stored].contains(&sha)
             && has_all(&o[record], &["derpos-firmware-accepted 1", "group derptest", "licence LICENSES/", "time "]),
@@ -178,6 +205,19 @@ fn run(r: &mut R, extra: Vec<String>, tls: &Tls, firmware: &str) {
     r.check(
         "firmware: without the server nothing happens but a message",
         o[offline].contains("firmware: ") && !o[offline].contains(ASK) && !o[offline].contains("installed"),
+    );
+    r.check(
+        "firmware: an answer typed before the question does not count",
+        o[ahead].contains("not accepted, nothing installed") && !o[ahead].contains("installed: 1 files"),
+    );
+    r.check(
+        "firmware: a set the boot volume cannot hold is refused before the question",
+        o[full].contains("not enough room") && !o[full].contains(ASK),
+    );
+    r.check("firmware: Ctrl+C stops a download", o[stopped].contains("firmware: stopped"));
+    r.check(
+        "firmware: a program cannot make, move or forge the firmware folder",
+        o[program].contains("firmware folder is closed") && !o[folders].to_lowercase().contains("firmware"),
     );
     r.check("firmware: manifest self test", o[selftest].contains(" passed") && !o[selftest].contains("FAIL"));
 }

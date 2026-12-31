@@ -391,7 +391,7 @@ pub const DISPLAY_VIRTIO: Group = Group {
 
 pub const FIRMWARE: Group = Group {
     name: "firmware",
-    needs: 0,
+    needs: PROGS,
     heavy: false,
     weight: 20,
     checks: &[
@@ -405,6 +405,10 @@ pub const FIRMWARE: Group = Group {
         "firmware: the licence can be read again, remove takes everything away",
         "firmware: from a folder of another disk, after the same question",
         "firmware: without the server nothing happens but a message",
+        "firmware: an answer typed before the question does not count",
+        "firmware: a set the boot volume cannot hold is refused before the question",
+        "firmware: Ctrl+C stops a download",
+        "firmware: a program cannot make, move or forge the firmware folder",
         "firmware: manifest self test",
     ],
     run: crate::regress::firmware::g_firmware,

@@ -150,6 +150,11 @@ fn dechunk(body: &mut Vec<u8>) -> Option<()> {
 
 /// One GET request; the whole answer is read (at most `limit` bytes of body).
 pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
+    get_until(url, ip, limit, &|| false)
+}
+
+/// `get` that the user can stop: `stop` is asked between the pieces of the answer.
+pub fn get_until(url: &Url, ip: net::Ip, limit: usize, stop: &dyn Fn() -> bool) -> Result<Response, String> {
     let mut link = Link::open(url.secure, &url.host, ip, url.port)?;
     let request = format!(
         "GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: DerpOS\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
@@ -159,6 +164,10 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
     let mut outcome = link.send(request.as_bytes());
     let mut pace = Pace::new();
     while outcome.is_ok() {
+        if stop() {
+            link.close();
+            return Err(String::from("stopped"));
+        }
         if raw.len() > limit + 16384 {
             outcome = Err(String::from("the file is too big"));
             break;

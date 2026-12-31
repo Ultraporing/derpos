@@ -37,6 +37,12 @@ pub fn private(path: &str) -> bool {
     accepted || matches!(p.as_str(), "/derpos.conf" | "/derpos.users")
 }
 
+/// The folder of the firmware and its acceptance records. A program that could make, move or remove it could put a
+/// folder of its own, records and all, in its place.
+pub fn firmware_folder(path: &str) -> bool {
+    folded(path) == "/firmware"
+}
+
 /// Would this change touch a boot file? `removal`: `path` is removed or renamed (a folder with all it holds).
 pub fn guarded(path: &str, removal: bool) -> bool {
     let p = folded(path);
@@ -74,9 +80,15 @@ impl Files {
         if self.program && (private(&spot.path) || self.in_store(spot)) { Err(PRIVATE) } else { Ok(()) }
     }
 
+    /// Refuses a program that makes, moves, removes or overwrites the firmware folder.
+    pub(super) fn keep_folder(&self, spot: &Spot) -> Result<()> {
+        if self.program && firmware_folder(&spot.path) { Err(PRIVATE) } else { Ok(()) }
+    }
+
     /// Refuses a change of a boot file unless `-f` or a confirmation opened the guard.
     pub(super) fn guard(&self, spot: &Spot, removal: bool) -> Result<()> {
         self.keep_private(spot)?;
+        self.keep_folder(spot)?;
         if !self.force && self.is_boot_file(spot, removal) { Err(REFUSED) } else { Ok(()) }
     }
 
@@ -104,6 +116,12 @@ pub fn selftest() -> bool {
         && !guarded("/boot.ds", true)
         && !guarded("/efi.txt", true)
         && private("/derpos.users")
+        && private("/firmware/r8169.accepted")
+        && private("/FIRMWARE./r8169.accepted ")
+        && firmware_folder("/Firmware. ")
+        && firmware_folder("/firmware/")
+        && !firmware_folder("/firmware/LICENSES")
+        && !firmware_folder("/home/firmware")
         && private("/DERPOS.CONF. ")
         && !private("/derpos.users.bak")
         && !private("/home/derpos.conf")

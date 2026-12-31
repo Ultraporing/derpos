@@ -3,7 +3,7 @@
 use super::{pager, textui};
 use crate::files::Files;
 use crate::firmware::{self, Group, get, manifest, store};
-use crate::{console, print, println, script, shell};
+use crate::{console, println, script, shell};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -25,12 +25,13 @@ fn size(bytes: u64) -> String {
 fn list(groups: &[Group]) {
     let state = store::state(groups);
     for (i, g) in groups.iter().enumerate() {
-        let (there, accepted) = state.as_ref().map_or((0, false), |s| s[i]);
-        let installed = match (there, accepted) {
-            (0, _) => String::from("not installed"),
-            (n, false) => format!("{n} files there, licence not accepted"),
-            (n, true) if n == g.files.len() => String::from("installed"),
-            (n, true) => format!("{n} of {} files installed", g.files.len()),
+        // only names and sizes are looked at here; a hash is checked when a file is loaded or used
+        let installed = match state.as_ref().map(|s| s[i]) {
+            None => String::from("state unknown (no volume to look at)"),
+            Some((0, _)) => String::from("not installed"),
+            Some((n, false)) => format!("{n} files there, licence not accepted"),
+            Some((n, true)) if n == g.files.len() => String::from("present, not verified"),
+            Some((n, true)) => format!("{n} of {} files present, not verified", g.files.len()),
         };
         println!("{:8} {}: {} files, {}, {installed}", g.name, g.title, g.files.len(), size(g.size()));
     }
@@ -69,36 +70,51 @@ fn show(text: &str) {
     }
 }
 
-/// Shows the licence and asks. Only an answer typed at the keyboard counts: no script, no pipe.
-fn agreed(files: &mut Files, group: &Group, licences: &[Vec<u8>]) -> bool {
-    if script::running() || console::capturing() || console::redirected() {
-        fail("the licence has to be read and accepted at the text console, not in a script, pipe or desktop terminal");
-        return false;
-    }
+/// Is this a place where a question can be asked and read? No script, pipe, pane or window.
+fn at_the_console() -> bool {
+    let pane = crate::task::console() as usize >= console::CONSOLES;
+    !(pane || script::running() || console::capturing() || console::redirected())
+}
+
+/// Shows the licence and asks. Only an answer typed at the keyboard counts.
+fn agreed(group: &Group, licences: &[Vec<u8>]) -> bool {
     show(&licence_text(group, licences));
     println!("{} files, {}, from {} (release {})", group.files.len(), size(group.size()), get::source(), group.release);
-    print!("Type yes to accept these terms and load the files: ");
-    shell::ask_line(files).trim() == "yes"
+    shell::ask("Type yes to accept these terms and load the files: ").is_some_and(|a| a.trim() == "yes")
 }
 
 fn install(files: &mut Files, group: &Group, folder: Option<&str>) -> Result<(), String> {
+    if !at_the_console() {
+        return Err(String::from(
+            "the licence has to be accepted at a text console, not in a script, pipe, mux pane or desktop terminal",
+        ));
+    }
     store::writable().map_err(String::from)?;
-    let licences =
-        group.licences.iter().map(|l| get::fetch(files, folder, l, group.release)).collect::<Result<Vec<_>, _>>()?;
-    if !agreed(files, group, &licences) {
+    // before anything is fetched or asked: half a set of firmware on a full boot volume helps nobody
+    if let Some((need, free)) = store::missing_room(group) {
+        return Err(format!("not enough room: {} needed, {} free", size(need), size(free)));
+    }
+    let licences = {
+        let _watch = script::watch();
+        group.licences.iter().map(|l| get::fetch(files, folder, l, group.release)).collect::<Result<Vec<_>, _>>()?
+    };
+    if !agreed(group, &licences) {
         return Err(String::from("not accepted, nothing installed"));
     }
     for (item, data) in group.licences.iter().zip(&licences) {
         store::write(&store::path(item.path), data)?;
     }
     store::accept(group)?;
-    script::clear_interrupt();
+    let _watch = script::watch();
     for (n, item) in group.files.iter().enumerate() {
         if script::interrupted() {
             return Err(String::from("stopped; what was loaded stays, `firmware get` goes on from there"));
         }
         if store::installed(item).is_none() {
-            let data = get::fetch(files, folder, item, group.release)?;
+            let data = get::fetch(files, folder, item, group.release).map_err(|e| match e.as_str() {
+                "stopped" => String::from("stopped; what was loaded stays, `firmware get` goes on from there"),
+                _ => e,
+            })?;
             store::write(&store::path(item.path), &data)?;
         }
         if (n + 1) % 25 == 0 {
@@ -124,7 +140,7 @@ pub fn firmware(args: &str, files: &mut Files) {
     match action {
         "get" => match install(files, &group, folder) {
             Ok(()) => println!(
-                "firmware: {} installed: {} files; drivers find them from their next start",
+                "firmware: {} installed: {} files, each checked against its hash; drivers find them from their next start",
                 group.name,
                 group.files.len()
             ),

@@ -169,10 +169,14 @@ Many devices need firmware that is not free. DerpOS ships none of it; the user c
   and one that was changed on the disk is not used. Groups: `r8169`, `tg3`, `amdgpu`, `i915`, `xe`, `nouveau`
   (and `derptest`, two small files the tests serve for QEMU's `edu` device).
 - **Licence.** The licence files are fetched and shown before anything else. Only "yes" typed at the text console
-  accepts: not in a script, pipe or desktop terminal. The acceptance (release and hashes of the licence files) is kept
-  in `/firmware/<group>.accepted`, closed to programs; a new release or licence asks again.
+  accepts: not in a script, pipe, mux pane or desktop terminal; what was typed before the question is thrown away,
+  and keys of `autorun.txt` or ones DerpOS types itself do not count. Ctrl+C stops `firmware get`. The acceptance (release and hashes of the licence files) is kept
+  in `/firmware/<group>.accepted`, closed to programs (who also cannot make, move or
+  remove `/firmware`); a new release or licence asks again.
 - **Storage.** `/firmware/` of the system volume DSystem, else of the boot partition; licence files in
-  `/firmware/LICENSES/`.
+  `/firmware/LICENSES/`. Before anything is asked, the volume has to hold what is missing and 8 MiB besides.
+  `firmware` calls files "present, not verified": it looks at names and sizes; the hash is checked when a file is
+  loaded or used.
 - **Drivers.** `request_firmware` (and `_direct`, `firmware_request_nowarn`) gets an installed file of an accepted
   group, checked again, else `-ENOENT`. So far no driver of the image needs one to work (`r8169` runs without), and
   no driver of real hardware has been tried with downloaded firmware.

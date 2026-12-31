@@ -34,6 +34,7 @@ pub(super) fn selftest() {
     #[cfg(feature = "linux-drivers")]
     results.push(("drivers: matching of device names", crate::lx::selftest()));
     results.push(("firmware: manifests, hostile lines, hashes, device patterns", crate::firmware::selftest()));
+    results.push(("input: keys DerpOS types itself are no answer", crate::input::selftest()));
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push((
         "web and tls: redirects keep encryption, chunked bodies, download pace, handshake order",

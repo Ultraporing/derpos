@@ -12,6 +12,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 const DIR: &str = "/firmware";
+/// Bytes that stay free on the volume, for settings, accounts and drivers.
+const RESERVE: u64 = 8 << 20;
 
 pub fn path(relative: &str) -> String {
     format!("{DIR}/{relative}")
@@ -83,6 +85,22 @@ pub fn writable() -> Result<&'static str, &'static str> {
     boot_volume(true).map(|v| v.1)
 }
 
+/// (bytes needed with the reserve, bytes free) if the volume has too little room for what of the group is missing.
+/// None: there is room, or the volume cannot tell.
+pub fn missing_room(group: &Group) -> Option<(u64, u64)> {
+    let mut fs = open()?;
+    let space = fs.space()?;
+    let block = space.block.max(1);
+    let mut need = RESERVE;
+    for item in group.files.iter().chain(&group.licences) {
+        if !fs.stat(&path(item.path)).is_ok_and(|e| e.size == item.size as u64) {
+            need += (item.size as u64).div_ceil(block) * block;
+        }
+    }
+    let free = space.free.saturating_mul(block);
+    (free < need).then_some((need, free))
+}
+
 /// How many of the group's files are there (by size), and whether the licence was accepted. None: no volume.
 pub fn state(groups: &[Group]) -> Option<Vec<(usize, bool)>> {
     let mut fs = open()?;
@@ -132,6 +150,17 @@ pub fn remove(group: &Group) -> Result<usize, &'static str> {
     }
     fs.sync()?;
     Ok(count)
+}
+
+/// Is there a file of this name of an accepted group, of the right size? (`load` checks what is in it.)
+pub fn present(name: &str) -> bool {
+    let groups = manifest::groups();
+    let Some(mut fs) = open() else { return false };
+    groups.iter().any(|g| {
+        g.file(name).is_some_and(|item| {
+            accepted_on(fs.as_mut(), g) && fs.stat(&path(item.path)).is_ok_and(|e| e.size == item.size as u64)
+        })
+    })
 }
 
 /// The file a driver asks for by `name`: of an accepted group, installed and unchanged.

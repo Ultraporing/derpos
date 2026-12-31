@@ -20,14 +20,16 @@ int firmware_request_nowarn(const struct lx_firmware **out, const char *name, st
 int request_firmware_direct(const struct lx_firmware **out, const char *name, struct device *device);
 void release_firmware(const struct lx_firmware *fw);
 
-int request_firmware(const struct lx_firmware **out, const char *name, struct device *device)
+// `quiet`: Linux's `_nowarn` and `_direct` do not report a file that is not there
+static int request(const struct lx_firmware **out, const char *name, unsigned int quiet)
 {
 	unsigned long length = strlen(name);
-	unsigned long size = dk_firmware_size(name, length);
+	unsigned long size;
 	struct lx_firmware *fw;
 	void *data;
 
 	*out = NULL;
+	size = LX_WAITING((int)dk_firmware_size(name, length, quiet));
 	if (!size)
 		return -ENOENT;
 	fw = kzalloc(sizeof(*fw), GFP_KERNEL);
@@ -37,7 +39,7 @@ int request_firmware(const struct lx_firmware **out, const char *name, struct de
 		dk_free(data);
 		return -ENOMEM;
 	}
-	if (LX_WAITING(dk_firmware_read(name, length, data, size))) {
+	if (LX_WAITING(dk_firmware_read(name, length, data, size, quiet))) {
 		kfree(fw);
 		dk_free(data);
 		return -ENOENT;
@@ -48,14 +50,19 @@ int request_firmware(const struct lx_firmware **out, const char *name, struct de
 	return 0;
 }
 
+int request_firmware(const struct lx_firmware **out, const char *name, struct device *device)
+{
+	return request(out, name, 0);
+}
+
 int firmware_request_nowarn(const struct lx_firmware **out, const char *name, struct device *device)
 {
-	return request_firmware(out, name, device);
+	return request(out, name, 1);
 }
 
 int request_firmware_direct(const struct lx_firmware **out, const char *name, struct device *device)
 {
-	return request_firmware(out, name, device);
+	return request(out, name, 1);
 }
 
 void release_firmware(const struct lx_firmware *fw)

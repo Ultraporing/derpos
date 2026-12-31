@@ -274,6 +274,7 @@ impl Files {
         if spot.is_root() {
             return Err("already exists");
         }
+        self.keep_folder(&spot)?;
         self.fs_on(&spot)?.mkdir(&spot.path)
     }
 
