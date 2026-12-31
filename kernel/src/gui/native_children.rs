@@ -1,8 +1,12 @@
 //! The controls of a program's window (classes BUTTON, STATIC, EDIT and LISTBOX; the others are in native_common.rs):
 //! drawn by the desktop, changed by the program's messages and by the user's keys and clicks.
 
-use super::native::{Event, Native, WM_COMMAND, near, with};
+use super::native::{Native, WM_COMMAND, near, with};
 use super::native_common::{self as common, COMBO, Common, PROGRESS, STATUS};
+use super::native_focus as focus;
+use super::native_listview::{self as listview, LISTVIEW};
+use super::native_scroll::{self as scroll, SCROLL};
+use super::native_tabs::{self as tabs, STRIP, TAB};
 use crate::text;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -56,6 +60,9 @@ pub fn control_kind(class: &str, style: u64) -> Option<(u8, bool)> {
         "combobox" => (COMBO, false),
         "msctls_progress32" => (PROGRESS, false),
         "msctls_statusbar32" => (STATUS, false),
+        "scrollbar" => (SCROLL, false),
+        "systabcontrol32" => (TAB, false),
+        "syslistview32" => (LISTVIEW, false),
         _ => return None,
     })
 }
@@ -119,6 +126,11 @@ pub fn set_child_style(handle: u64, auto: bool, style: u32) {
         c.enabled = style & WS_DISABLED == 0;
         c.default = c.kind == BUTTON && style & 0xF == 1;
         c.prefix = c.kind != STATIC || style & SS_NOPREFIX == 0;
+        // BS_NOTIFY; CBS_DROPDOWNLIST is the only combo box without a field; SBS_VERT; LVS_NOCOLUMNHEADER
+        c.common.notify = style & 0x4000 != 0;
+        c.common.editable = c.kind == COMBO && style & 3 != 3;
+        c.common.vertical = c.kind == SCROLL && style & 1 != 0;
+        c.common.headerless = c.kind == LISTVIEW && (style & 0x4000 != 0 || style & 3 != 1);
     });
 }
 
@@ -143,12 +155,26 @@ pub fn child_enabled(handle: u64) -> Option<bool> {
     with_child(handle, |c| c.enabled)
 }
 
+/// `ShowWindow` of a control: true if it was shown before.
+pub fn show_child(handle: u64, show: bool) -> bool {
+    let (id, index) = split(handle);
+    with(id, |w| {
+        if !show && index < w.children.len() {
+            common::set_dropped(w, index, false);
+        }
+        w.children.get_mut(index).map(|c| !core::mem::replace(&mut c.common.hidden, !show))
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
 pub fn set_child_text(handle: u64, text: String) -> bool {
     with_child(handle, |c| match c.kind {
         STATUS => match c.items.first_mut() {
             Some(first) => *first = text,
             None => c.items.push(text),
         },
+        COMBO => (c.text, c.selected) = (text, None),
         _ => c.text = text,
     })
     .is_some()
@@ -157,16 +183,13 @@ pub fn set_child_text(handle: u64, text: String) -> bool {
 pub fn child_text(handle: u64) -> Option<String> {
     with_child(handle, |c| match c.kind {
         STATUS => c.items.first().cloned().unwrap_or_default(),
-        COMBO => c.selected.and_then(|at| c.items.get(at)).cloned().unwrap_or_default(),
+        COMBO if !c.common.editable => c.selected.and_then(|at| c.items.get(at)).cloned().unwrap_or_default(),
         _ => c.text.clone(),
     })
 }
 
 pub(super) fn note(w: &mut Native, code: u64, control: u64, handle: u64) {
-    if w.events.len() < 256 {
-        w.events.push_back(Event::new(WM_COMMAND, code << 16 | control & 0xFFFF, handle));
-        crate::task::wake(crate::task::message_key(w.owner));
-    }
+    w.push(WM_COMMAND, code << 16 | control & 0xFFFF, handle);
 }
 
 /// Scrolls so that the selected row is shown.
@@ -181,19 +204,24 @@ fn show_selected(child: &mut Child) {
 pub fn child_at(w: &Native, x: i32, y: i32) -> Option<usize> {
     w.children.iter().position(|c| {
         // the height of a combo box includes its list: closed, only the field is there
-        let height = if c.kind == COMBO { c.rect.3.min(common::FIELD) } else { c.rect.3 };
+        // and only the strip of a tab control: the page below belongs to its siblings
+        let height = match c.kind {
+            COMBO => c.rect.3.min(common::FIELD),
+            TAB => c.rect.3.min(STRIP),
+            _ => c.rect.3,
+        };
         let inside = x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + height;
-        !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS) && c.enabled && inside
+        !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS) && c.enabled && !c.common.hidden && inside
     })
 }
 
-/// The left button went down on control `index`, `y` within the window.
-pub fn press_child(w: &mut Native, index: usize, y: i32) {
-    let child = &mut w.children[index];
-    match child.kind {
-        EDIT => w.focus = Some(index),
+/// The left button went down on control `index` at (x, y) of the window.
+pub fn press_child(w: &mut Native, index: usize, x: i32, y: i32) {
+    match w.children[index].kind {
+        EDIT => focus::set(w, Some(index)),
         LISTBOX => {
-            w.focus = Some(index);
+            focus::set(w, Some(index));
+            let child = &mut w.children[index];
             let row = child.top + ((y - child.rect.1 - 2) / LIST_ROW).max(0) as usize;
             if row < child.items.len() {
                 child.selected = Some(row);
@@ -201,9 +229,11 @@ pub fn press_child(w: &mut Native, index: usize, y: i32) {
                 note(w, 1, control, handle); // LBN_SELCHANGE
             }
         }
-        COMBO => common::press(w, index),
+        COMBO => common::press(w, index, x),
+        TAB => tabs::press(w, index, x),
+        LISTVIEW => listview::press(w, index, x, y),
         _ => {
-            w.focus = Some(index);
+            focus::set(w, Some(index));
             w.pressed = Some(index);
         }
     }
@@ -249,14 +279,18 @@ fn check_radio(w: &mut Native, index: usize) {
 pub fn key(id: u32, c: char) -> bool {
     with(id, |w| {
         let Some(index) = w.focus else { return false };
-        let Some(child) = w.children.get_mut(index).filter(|c| c.enabled) else { return false };
+        let Some(child) = w.children.get_mut(index).filter(|c| c.enabled && !c.common.hidden) else { return false };
         if c == ' ' && matches!(child.kind, BUTTON | CHECKBOX | RADIO) {
             click(w, index);
             return true;
         }
         let (control, handle) = (child.control, child.handle);
-        if child.kind == COMBO {
-            return common::key(w, index, c);
+        match child.kind {
+            COMBO => return common::key(w, index, c),
+            SCROLL => return scroll::key(w, index, c),
+            TAB => return tabs::key(w, index, c),
+            LISTVIEW => return listview::key(w, index, c),
+            _ => {}
         }
         if child.kind == LISTBOX {
             let at = match (c, child.selected) {
@@ -298,9 +332,14 @@ pub fn wheel(id: u32, x: i32, y: i32, down: i32) -> bool {
         if common::wheel(w, x, y, down) {
             return true;
         }
-        let Some(child) = child_at(w, x, y).map(|i| &mut w.children[i]).filter(|c| c.kind == LISTBOX) else {
+        let Some(child) = child_at(w, x, y).map(|i| &mut w.children[i]) else { return false };
+        if child.kind == LISTVIEW {
+            listview::wheel(child, down);
+            return true;
+        }
+        if child.kind != LISTBOX {
             return false;
-        };
+        }
         let rows = ((child.rect.3 - 4) / LIST_ROW).max(1) as usize;
         let last = child.items.len().saturating_sub(rows);
         child.top = (child.top as i64 + i64::from(down.clamp(-64, 64))).clamp(0, last as i64) as usize;
@@ -324,10 +363,11 @@ pub fn set_child_rect(handle: u64, position: Option<(i32, i32)>, size: Option<(i
 /// The `DLGC_` bits of a control (`WM_GETDLGCODE`).
 pub fn dialog_code(handle: u64) -> u64 {
     with_child(handle, |child| match child.kind {
-        EDIT => 0x0001 | 0x0008 | 0x0080, // arrows, selecting text, characters
-        LISTBOX => 0x0001 | 0x0080,       // arrows, characters
-        RADIO => 0x2000 | 0x0040,         // a button that is a radio button
-        COMBO => 0x0001 | 0x0080,         // arrows, characters
+        EDIT => 0x0001 | 0x0008 | 0x0080,  // arrows, selecting text, characters
+        LISTBOX => 0x0001 | 0x0080,        // arrows, characters
+        RADIO => 0x2000 | 0x0040,          // a button that is a radio button
+        COMBO => 0x0001 | 0x0080,          // arrows, characters
+        SCROLL | TAB | LISTVIEW => 0x0001, // arrows
         BUTTON => 0x2000 | if child.default { 0x10 } else { 0x20 },
         CHECKBOX => 0x2000,
         _ => 0x0100, // static

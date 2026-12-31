@@ -75,6 +75,13 @@ pub(super) const USER32: &[Function] = &[
     f("GetAsyncKeyState", 1, 0),
     f("AdjustWindowRect", 3, 1),
     f("AdjustWindowRectEx", 4, 1),
+    f("SetScrollInfo", 4, 0b100),
+    f("GetScrollInfo", 3, 0b100),
+    f("SetScrollPos", 4, 0),
+    f("GetScrollPos", 2, 0),
+    f("SetScrollRange", 5, 0),
+    f("GetScrollRange", 4, 0b1100),
+    f("ShowScrollBar", 3, 0),
     // menus
     f("CreateMenu", 0, 0),
     f("CreatePopupMenu", 0, 0),

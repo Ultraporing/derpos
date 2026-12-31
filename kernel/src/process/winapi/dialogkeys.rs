@@ -40,10 +40,8 @@ fn set_focus(p: &mut Process, handle: u64) -> u64 {
     };
     let Some((id, child)) = target else { return 0 };
     native::with(id, |w| {
-        if w.focus != child {
-            crate::gui::native_common::close(w);
-        }
-        (w.focus, w.cues) = (child, child.is_some());
+        crate::gui::native_focus::set(w, child);
+        w.cues = child.is_some();
     });
     p.winx.focus_window = id;
     before

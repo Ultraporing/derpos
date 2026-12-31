@@ -5,6 +5,7 @@ use super::user32x::rect_words;
 use super::*;
 use crate::gui::native::{self, near};
 use crate::gui::native_place::{self as place, WM_MOVE};
+use crate::gui::{native_children, native_common};
 
 /// SW_SHOWMINIMIZED, SW_MINIMIZE, SW_SHOWMINNOACTIVE, SW_FORCEMINIMIZE
 const MINIMISING: [u32; 4] = [2, 6, 7, 11];
@@ -18,7 +19,7 @@ const POINTS: u64 = 4096;
 type Messages = Vec<(u64, [u64; 4])>;
 
 fn size_message(wndproc: u64, hwnd: u64, id: u32) -> (u64, [u64; 4]) {
-    let (width, height) = native::peek(id, |w| (w.width, w.height)).unwrap_or((0, 0));
+    let (width, height) = native::peek(id, |w| w.client()).unwrap_or((0, 0));
     (wndproc, [hwnd, native::WM_SIZE as u64, 0, place::lparam_pair(width, height)])
 }
 
@@ -49,6 +50,10 @@ fn set_pos(p: &mut Process, rsp: u64, hwnd: u64, [x, y, width, height]: [i32; 4]
     if let Some(handle) = control_of(p, hwnd) {
         let (x, y) = ((flags & SWP_NOMOVE == 0).then_some((x, y)), flags & SWP_NOSIZE == 0);
         native::set_child_rect(handle, x, y.then_some((width, height)));
+        // SWP_SHOWWINDOW, SWP_HIDEWINDOW
+        if flags & (SWP_SHOWWINDOW | 0x80) != 0 {
+            native_children::show_child(handle, flags & SWP_SHOWWINDOW != 0);
+        }
         return Done::Return(1);
     }
     let Some(id) = window_of(p, hwnd) else {
@@ -127,6 +132,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
         // ShowWindow(window, how): answers whether it was shown before
+        "ShowWindow" if control_of(p, a[0]).is_some() => {
+            Done::Return(native_children::show_child(a[0], a[1] as u32 != 0) as u64)
+        }
         "ShowWindow" => {
             let Some(id) = window_of(p, a[0]) else { return none };
             let was = native::peek(id, |w| w.shown) == Some(true);
@@ -156,9 +164,19 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let height = p.stack_argument(rsp, 0);
             set_pos(p, rsp, a[0], [a[1] as i32, a[2] as i32, a[3] as i32, height as i32], 0)
         }
+        "GetClientRect" | "GetWindowRect" if control_of(p, a[0]).is_some() => {
+            let id = ((a[0] - native::CHILD_BASE) / 256) as u32;
+            let Some(rect) = native_common::control(a[0], |c| c.rect) else { return none };
+            let (x, y, width, height) = rect;
+            let (left, top) = match name {
+                "GetClientRect" => (0, 0),
+                _ => (place::origin(id).0 + x, place::origin(id).1 + y),
+            };
+            Done::Return(rect_words(p, a[1], &[left, top, left + width, top + height]) as u64)
+        }
         "GetClientRect" => {
             let Some(id) = window_of(p, a[0]) else { return none };
-            let Some((width, height)) = native::peek(id, |w| (w.width, w.height)) else { return none };
+            let Some((width, height)) = native::peek(id, |w| w.client()) else { return none };
             // a minimised window has no client area
             let (width, height) = if iconic(id) { (0, 0) } else { (width, height) };
             Done::Return(rect_words(p, a[1], &[0, 0, width, height]) as u64)

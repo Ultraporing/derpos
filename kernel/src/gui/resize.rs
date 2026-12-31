@@ -116,6 +116,9 @@ impl Window {
     }
 
     fn smallest(&self) -> (i32, i32) {
+        if let Some((min, _)) = self.limits() {
+            return (min.0.max(120), min.1.max(60));
+        }
         match self.app {
             App::Settings => SETTINGS_SIZE,
             App::Files => (explorer::min_width(), MIN_SIZE.1),
@@ -183,7 +186,8 @@ impl Desktop<'_> {
         let to = (self.x, self.y);
         let Some(sizing) = &self.sizing else { return };
         if let Some(window) = self.windows.iter_mut().find(|w| w.app == sizing.app && w.restore.is_none()) {
-            window.frame = sizing.frame(to, window.smallest(), screen);
+            let frame = sizing.frame(to, window.smallest(), screen);
+            window.frame = window.cut(frame, sizing.edges.left, sizing.edges.top);
         }
     }
 

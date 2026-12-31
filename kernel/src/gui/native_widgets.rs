@@ -5,6 +5,9 @@ use super::native_children::{BUTTON, CHECKBOX, Child, EDIT, GROUP, LIST_ROW, LIS
 use super::native_common::{COMBO, PROGRESS, STATUS};
 use super::native_common_draw as common;
 use super::native_dialog::split_mnemonic;
+use super::native_listview::{self as listview, LISTVIEW};
+use super::native_scroll::{self as scroll, SCROLL};
+use super::native_tabs::{self as tabs, TAB};
 use alloc::string::String;
 
 fn edit(canvas: &mut Canvas, r: Rect, child: &Child, focused: bool) {
@@ -103,6 +106,9 @@ pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
     let cues = super::native::peek(id, |w| w.cues) == Some(true);
     let mut open = None;
     for (child, pressed, focused) in super::native_children::children(id) {
+        if child.common.hidden {
+            continue;
+        }
         let (x, y, w, h) = child.rect;
         let r = Rect::new(content.x + x, content.y + y, w, h);
         match child.kind {
@@ -114,6 +120,9 @@ pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
             COMBO => common::combo(canvas, r, &child, focused),
             PROGRESS => common::progress(canvas, r, &child),
             STATUS => common::status(canvas, content, &child),
+            SCROLL => scroll::draw(canvas, r, &child),
+            TAB => tabs::draw(canvas, r, &child),
+            LISTVIEW => listview::draw(canvas, r, &child),
             _ if child.prefix => marked(canvas, (r.x, r.y + (r.h - 16).max(0) / 2), &child.text, r.w, ink(&child)),
             _ => canvas.label(r.x, r.y + (r.h - 16).max(0) / 2, &child.text, r.w, ink(&child)),
         }
@@ -125,6 +134,7 @@ pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
             open = Some(child);
         }
     }
+    scroll::draw_window(canvas, content, id);
     if let Some(child) = open {
         let height = super::native::peek(id, |w| w.height).unwrap_or(content.h);
         common::list(canvas, content, height, &child);

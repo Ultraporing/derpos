@@ -4,7 +4,7 @@
 
 use super::native::{Native, WM_KEYDOWN, WM_SYSCHAR, with};
 use super::native_children::{BUTTON, CHECKBOX, Child, GROUP, RADIO, STATIC, click, note};
-use super::native_common::{self as common, PROGRESS, STATUS};
+use super::native_common::{PROGRESS, STATUS};
 use alloc::string::String;
 
 const VK_TAB: u64 = 0x09;
@@ -44,7 +44,7 @@ pub fn mnemonic(text: &str) -> Option<char> {
 
 /// Can the control take the focus?
 fn focusable(c: &Child) -> bool {
-    c.enabled && !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS)
+    c.enabled && !c.common.hidden && !matches!(c.kind, STATIC | GROUP | PROGRESS | STATUS)
 }
 
 /// The place `steps` after `from` in a ring of `length`.
@@ -76,23 +76,28 @@ pub fn next_in_group(children: &[Child], from: usize, backwards: bool) -> Option
 }
 
 fn focus(w: &mut Native, index: usize) {
-    common::close(w);
-    (w.focus, w.cues) = (Some(index), true);
+    super::native_focus::set(w, Some(index));
+    w.cues = true;
+}
+
+/// Can the user press the control: neither disabled nor hidden?
+fn live(c: &Child) -> bool {
+    c.enabled && !c.common.hidden
 }
 
 /// Presses the button with this id, or without such a button sends its command (`IDOK`, `IDCANCEL`).
 fn command(w: &mut Native, id: u64) {
     match w.children.iter().position(|c| c.kind == BUTTON && c.control == id) {
-        Some(at) if w.children[at].enabled => click(w, at),
+        Some(at) if live(&w.children[at]) => click(w, at),
         Some(_) => {}
         None => note(w, 0, id, 0),
     }
 }
 
 fn enter(w: &mut Native) {
-    let focused = w.focus.filter(|&f| w.children.get(f).is_some_and(|c| c.kind == BUTTON && c.enabled));
+    let focused = w.focus.filter(|&f| w.children.get(f).is_some_and(|c| c.kind == BUTTON && live(c)));
     match focused.or_else(|| w.children.iter().position(|c| c.default)) {
-        Some(at) if w.children[at].enabled => click(w, at),
+        Some(at) if live(&w.children[at]) => click(w, at),
         Some(_) => {}
         None => command(w, IDOK),
     }
@@ -117,7 +122,7 @@ fn pick(w: &mut Native, key: char) -> bool {
     let key = key.to_ascii_lowercase();
     // the text of an edit field or a list is no caption
     let captioned = |c: &Child| matches!(c.kind, BUTTON | CHECKBOX | RADIO | STATIC | GROUP) && c.prefix;
-    let found = w.children.iter().position(|c| c.enabled && captioned(c) && mnemonic(&c.text) == Some(key));
+    let found = w.children.iter().position(|c| live(c) && captioned(c) && mnemonic(&c.text) == Some(key));
     let Some(at) = found else { return false };
     match w.children[at].kind {
         BUTTON | CHECKBOX | RADIO => {
