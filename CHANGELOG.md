@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- GPU stage 3, first step (#321): `derptool mesa` builds Mesa (lavapipe, venus, llvmpipe, virgl) for musl; its Vulkan
+  compute test passes on DerpOS and, with Linux's virtio-gpu driver, OpenGL ES renders through virgl on the host's GPU.
+  For it Linux programs have `memfd_create`, the futex requeue operations (condition variables no longer hang) and the
+  part of `/sys` that finds a graphics device.
 - Linux drivers (#321, GPU stage 2): Linux programs use the DRM driver through `/dev/dri` with Linux's ABI (ioctl, mmap of
   buffers, poll, page flips, fences, dma-buf and sync file descriptors). The card node only for the program that has
   the screen, the render node for every program.

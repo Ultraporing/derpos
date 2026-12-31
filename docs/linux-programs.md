@@ -61,6 +61,8 @@ login, and `logout` ends the programs in the background.
 - `mmap` follows an address hint if nothing is there and it lies above the first 64 KiB of the program's window, below
   the stack and outside the room of the heap; else the kernel chooses (`MAP_FIXED_NOREPLACE`: it fails instead).
 - Everything runs as root: `setuid` and the like accept only that, `capget` reports all capabilities.
+- `memfd_create` gives files in memory with shared mappings and seals; their pages count against the program's
+  memory. `MAP_SHARED` of a file of a volume stays read-only.
 - `alarm` and `setitimer`/`getitimer` with `ITIMER_REAL` send `SIGALRM` (to the accuracy of a timer tick, 10 ms);
   the virtual and profiling timers and `timer_create` are not there.
 - `/proc` has a folder per process of the run (`ps`); other programs and the kernel's threads are not listed.
