@@ -12,7 +12,10 @@ const PACKAGES: &str = "e2fsprogs,clang,lld,llvm,make,flex,bison,bc,perl,xz,elfu
 
 /// Runs `script` of kernel/lx in the VM with `extra` arguments; the files it writes land in `.scratch/lxbuild/<folder>`.
 fn valid_id(id: &str) -> bool {
-    // `dir:<folder of the Linux source>` builds every driver of a folder
+    // `gpu`: the DRM drivers and what they lack; `dir:<folder of the Linux source>`: every driver of a folder
+    if id == "gpu" {
+        return true;
+    }
     if let Some(folder) = id.strip_prefix("dir:") {
         return !folder.is_empty() && folder.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_-".contains(&b));
     }
@@ -97,7 +100,7 @@ pub fn run(ids: &[String]) -> i32 {
     } else if ids.iter().all(|i| valid_id(i)) {
         build("buildid.sh", &ids.join(" "), "extra")
     } else {
-        Err(String::from("an id is vendor:device in hex, e.g. 8086:10d3"))
+        Err(String::from("an id is vendor:device in hex, e.g. 8086:10d3, or gpu"))
     };
     match result {
         Ok(()) => 0,
