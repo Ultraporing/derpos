@@ -226,8 +226,6 @@ impl Process {
         if !force && queue.last.swap(now, Ordering::AcqRel) == now {
             return;
         }
-        // what a socket operation does in the end may need the list free (`ConnectEx` sends its data)
-        let mut sockets = Vec::new();
         let mut list = queue.list.lock();
         let mut at = 0;
         while at < list.len() {
@@ -238,24 +236,16 @@ impl Process {
                 Some((status, bytes)) => {
                     let ended = list.remove(at);
                     self.release_queue(&queue, &ended.op);
-                    match ended.op {
-                        Op::Socket(op) => sockets.push((ended.call, ended.tid, op, status, bytes)),
-                        _ => self.finish_overlapped(&ended.call, ended.tid, (status, bytes), false),
-                    }
+                    self.finish_overlapped(&ended.call, ended.tid, (status, bytes), false);
                 }
                 None => at += 1,
             }
-        }
-        drop(list);
-        for (call, tid, mut op, status, mut bytes) in sockets {
-            self.with_own(|p| bytes = p.socket_followup(&mut op, status, bytes));
-            self.finish_overlapped(&call, tid, (status, bytes), false);
         }
     }
 
     fn release_queue(&self, queue: &Queue, op: &Op) {
         queue.count.fetch_sub(1, Ordering::AcqRel);
-        queue.bytes.fetch_sub(op.written().map_or(0, |w| w.data.len() as u64), Ordering::AcqRel);
+        queue.bytes.fetch_sub(op.held(), Ordering::AcqRel);
     }
 
     /// Ends the waiting operations that `hit` names as cancelled. True if there were any.
@@ -372,7 +362,7 @@ impl Process {
     /// Queues an operation; one there is no room for comes back.
     pub(super) fn enqueue(&mut self, call: &Call, op: Op) -> Result<(), Op> {
         let queue = self.winx.ov.queue.clone();
-        let size = op.written().map_or(0, |w| w.data.len() as u64);
+        let size = op.held();
         {
             let mut list = queue.list.lock();
             if list.len() >= MAX_PENDING || queue.bytes.load(Ordering::Acquire) + size > MAX_BYTES as u64 {

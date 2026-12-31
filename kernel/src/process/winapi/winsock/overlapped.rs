@@ -76,6 +76,14 @@ pub(super) struct Receive {
 }
 
 impl SocketOp {
+    /// The data a `ConnectEx` still has to send.
+    pub(in super::super) fn held(&self) -> u64 {
+        match &self.kind {
+            Kind::Connect(connect) => connect.data.len() as u64,
+            _ => 0,
+        }
+    }
+
     /// Operations of one direction on one socket end in the order they were started in.
     pub(in super::super) fn conflicts(&self, other: &SocketOp) -> bool {
         let kind = |k: &Kind| core::mem::discriminant(k);
@@ -125,10 +133,7 @@ impl Process {
     pub(super) fn start_socket(&mut self, call: &Call, mut op: Op) -> Result<(), u32> {
         self.begin_overlapped(call);
         match self.try_now(&mut op) {
-            Some((status, mut bytes)) => {
-                if let Op::Socket(socket) = &mut op {
-                    bytes = self.socket_followup(socket, status, bytes);
-                }
+            Some((status, bytes)) => {
                 self.end_at_once(call, status, bytes);
                 if status == 0 { Ok(()) } else { Err(socket_error(status)) }
             }

@@ -24,6 +24,8 @@ const PADDING: u64 = 16;
 /// The most data AcceptEx waits for and ConnectEx sends.
 const DATA: u64 = 1 << 20;
 const MSG_DONTWAIT: u64 = 0x40;
+/// What `ConnectEx` hands to the socket at once.
+const CHUNK: usize = 1 << 16;
 const EAGAIN: i64 = -11;
 
 const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
@@ -34,6 +36,7 @@ const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
 /// A `ConnectEx` under way: what it sends once the connection is there.
 pub(super) struct Connecting {
     pub(super) data: Vec<u8>,
+    sent: usize,
 }
 
 /// An `AcceptEx`: the socket that becomes the connection, the program's buffer and the sizes of its three parts.
@@ -48,29 +51,30 @@ pub(super) struct Accepting {
 }
 
 impl Process {
-    pub(super) fn advance_connect(&mut self, descriptor: u64, _: &mut Connecting) -> Option<(u32, u32)> {
+    /// Ends once the connection is there and the data is sent, piece by piece as the socket takes it: a `ConnectEx`
+    /// never waits, also when nobody reads yet.
+    pub(super) fn advance_connect(&mut self, descriptor: u64, connect: &mut Connecting) -> Option<(u32, u32)> {
         if self.inet_connecting(descriptor) {
             return None;
         }
         match self.inet_failure(descriptor) {
-            0 if self.inet_stage(descriptor) == Stage::Connected => Some((0, 0)),
-            0 => Some((status_of(-104), 0)),
+            0 if self.inet_stage(descriptor) == Stage::Connected => {}
+            0 => return Some((status_of(-104), 0)),
             error => {
                 self.socket_error(descriptor); // told by the completion, not by SO_ERROR as well
-                Some((status_of(error), 0))
+                return Some((status_of(error), 0));
             }
         }
-    }
-
-    /// What follows an operation that is over, without any lock on the queue: `ConnectEx` sends its data. The bytes
-    /// to report.
-    pub(in super::super) fn socket_followup(&mut self, op: &mut SocketOp, status: u32, bytes: u32) -> u32 {
-        let Kind::Connect(connect) = &mut op.kind else { return bytes };
-        let data = core::mem::take(&mut connect.data);
-        if status != 0 || data.is_empty() {
-            return bytes;
+        while connect.sent < connect.data.len() {
+            let end = connect.data.len().min(connect.sent + CHUNK);
+            let piece = connect.data[connect.sent..end].to_vec();
+            match self.send_inet(descriptor, piece, None, MSG_DONTWAIT) {
+                EAGAIN => return None,
+                n if n <= 0 => return Some((status_of(if n == 0 { -104 } else { n }), connect.sent as u32)),
+                n => connect.sent += n as usize,
+            }
         }
-        self.send_all(op.descriptor, data, None).unwrap_or(0) as u32
+        Some((0, connect.sent as u32))
     }
 
     /// Stores an end's address in its part of the buffer of `AcceptEx`.
@@ -190,7 +194,7 @@ impl Process {
             -11 => return Err(WSAENOBUFS),
             error => self.inet_set_failure(descriptor, error),
         }
-        let kind = Kind::Connect(Connecting { data });
+        let kind = Kind::Connect(Connecting { data, sent: 0 });
         self.start_socket(&call, Op::Socket(SocketOp { descriptor, kind }))
     }
 
