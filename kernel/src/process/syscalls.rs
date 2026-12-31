@@ -288,6 +288,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
         202 => match a_op(b) {
             0 | 9 => process.futex_wait(a, d_val(c), e_timeout(d), b & 127 == 9, b & 256 != 0),
             1 | 10 => process.futex_wake(a, c.min(1 << 20)),
+            3 => process.futex_requeue(a, c, d, e, None),
+            4 => process.futex_requeue(a, c, d, e, Some(f as u32)),
             _ => ENOSYS,
         },
         28 => 0, // madvise

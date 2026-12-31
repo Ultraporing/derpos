@@ -26,6 +26,53 @@ impl Process {
         woken as i64
     }
 
+    /// FUTEX_REQUEUE and FUTEX_CMP_REQUEUE (musl's condition variables use them): wakes up to `wake` threads at
+    /// `address` and moves up to `requeue` more to wait at `target`, so that a broadcast does not wake them all for one
+    /// lock. With `expected`, only while the word at `address` has that value. The answer counts the woken, and for
+    /// the comparing form the moved too.
+    pub(super) fn futex_requeue(
+        &mut self,
+        address: u64,
+        wake: u64,
+        requeue: u64,
+        target: u64,
+        expected: Option<u32>,
+    ) -> i64 {
+        if address % 4 != 0 || target % 4 != 0 {
+            return EINVAL;
+        }
+        if !self.accessible(address, 4, false) || !self.accessible(target, 4, false) {
+            return EFAULT;
+        }
+        if wake > i32::MAX as u64 || requeue > i32::MAX as u64 {
+            return EINVAL;
+        }
+        let (mut woken, mut moved) = (0, 0);
+        {
+            // under one lock with the comparison, as for a wait
+            let mut waiters = FUTEX.lock();
+            if expected.is_some_and(|e| usercopy::UserU32::at(address).load(Ordering::Relaxed) != e) {
+                return EAGAIN;
+            }
+            for waiter in waiters.iter_mut().filter(|w| w.process == self.id && w.address == address && !w.woken) {
+                if woken < wake {
+                    waiter.woken = true;
+                    woken += 1;
+                } else if moved < requeue {
+                    // it sleeps a tick at a time (`futex_wait_until`), so it needs no wake to move
+                    waiter.address = target;
+                    moved += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        if woken > 0 {
+            task::wake(address as usize);
+        }
+        (woken + if expected.is_some() { moved } else { 0 }) as i64
+    }
+
     /// futex wait: sleeps while the word at `address` still has the value `expected`.
     /// `timeout` is a user pointer to a timespec or 0; `absolute` says what it means.
     pub(super) fn futex_wait(

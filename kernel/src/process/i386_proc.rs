@@ -140,6 +140,8 @@ impl Process {
             }
             1 | 10 if value as u32 as i32 >= 0 => self.futex_wake(address, value.min(1 << 20)),
             1 | 10 => EINVAL,
+            3 => self.futex_requeue(address, value as u32 as u64, a[3] as u32 as u64, BASE + a[4], None),
+            4 => self.futex_requeue(address, value as u32 as u64, a[3] as u32 as u64, BASE + a[4], Some(a[5] as u32)),
             _ => ENOSYS,
         }
     }
