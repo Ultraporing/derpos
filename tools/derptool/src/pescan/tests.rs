@@ -19,7 +19,7 @@ fn every_rejection_names_its_reason() {
         parse(&pe.build()).err().unwrap()
     };
     assert!(reason(&|pe| pe.machine = 0x14C).contains("32-bit"));
-    assert!(reason(&|pe| pe.size_of_image = 0x1100_0000).contains("256 MiB"));
+    assert!(reason(&|pe| pe.size_of_image = 0x8001_0000).contains("2 GiB"));
     assert!(reason(&|pe| pe.virtual_size = 0x20000).contains("outside the image"));
     assert!(reason(&|pe| pe.raw_size = Some(0x1000)).contains("cut off"));
     assert!(parse(b"MZ\0\0 a dos program").err().unwrap().contains("damaged"));
@@ -240,7 +240,7 @@ fn a_function_a_dll_beside_the_program_lacks_keeps_its_name() {
 fn dlls_that_do_not_fit_beside_each_other_are_reported() {
     let game = importing(&[("one.dll", &["a"]), ("two.dll", &["b"])]);
     let (mut one, mut two) = (exporting(&["a"], &[]), exporting(&["b"], &[]));
-    (one.size_of_image, two.size_of_image) = (0x320_0000, 0x320_0000);
+    (one.size_of_image, two.size_of_image) = (0x2580_0000, 0x2580_0000);
     let missing = missing_of("room", &[("game.exe", &game), ("one.dll", &one), ("two.dll", &two)]);
     assert!(missing.iter().any(|(_, what)| what.contains("two") && what.contains("no room")), "{missing:?}");
 }

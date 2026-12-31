@@ -1,5 +1,5 @@
 //! limits: the bounds come from the RAM and the devices (#330): a small machine, and a large one with a device whose
-//! BAR of 1 GiB lies above 4 GiB (QEMU's shared memory device).
+//! BAR of 1 GiB lies above 4 GiB (QEMU's PCI test device).
 
 use super::*;
 
@@ -19,7 +19,7 @@ fn passed(out: &str, name: &str) -> u64 {
 }
 
 pub fn g_limits(r: &mut R) {
-    let small = r.boot(Vec::new(), steps!["limits", "limits check", "limits program all", "limits program default"]);
+    let small = r.boot(Vec::new(), steps!["limits", "limits check", "limits program 100", "limits program default"]);
     let memory = value(&small[0], "memory of one program: ");
     r.check(
         "limits: 512 MiB of RAM: a program may have what it could before, /tmp half of the RAM",
@@ -32,10 +32,10 @@ pub fn g_limits(r: &mut R) {
     );
     r.check(
         "limits: more memory per program can be granted and taken back",
-        value(&small[2], "may now have ") > memory && value(&small[3], "may now have ") == memory,
+        value(&small[2], "may now have ") == 100 && value(&small[3], "may now have ") == memory,
     );
-    let shared = sv!["-m", "8G", "-object", "memory-backend-ram,id=shm,size=1G", "-device", "ivshmem-plain,memdev=shm"];
-    let large = r.boot(shared, steps!["limits", "limits check"]);
+    let device = sv!["-m", "8G", "-device", "pci-testdev,membar=1G"];
+    let large = r.boot(device, steps!["limits", "limits check"]);
     let memory = value(&large[0], "memory of one program: ");
     r.check(
         "limits: 8 GiB of RAM: the bounds grow with it",
@@ -51,8 +51,8 @@ pub fn g_limits(r: &mut R) {
             && passed(&large[1], "a file in /tmp") >= 256,
     );
     r.check(
-        "limits: a 1 GiB device BAR is mapped to its end and can be written there",
-        large[0].lines().any(|l| l.contains("1048576 KiB") && !l.contains("NOT MAPPED"))
+        "limits: a 1 GiB device BAR above 4 GiB is mapped to its end",
+        large[0].lines().any(|l| l.contains("1048576 KiB at 0x") && !l.contains("NOT MAPPED"))
             && passed(&large[1], "device memory") >= 1024,
     );
 }

@@ -190,7 +190,7 @@ pub const STICK: Group = Group {
         "Windows program: one-time initialization behaves as on Windows",
         "Windows program: file mappings and FormatMessage behave as on Windows",
         "Windows program: an image of 96 MiB more runs, with its DLL and threads (#84)",
-        "Windows program: an image over 256 MiB is refused with its reason (#84)",
+        "Windows program: an image over 2 GiB is refused with its reason (#84)",
         "Windows program: the thread pool and SignalObjectAndWait behave as on Windows",
         "Windows program: forged thread pool handles and callbacks do no harm",
         "Windows program: a child gets its parent's environment and folder, or its own, as on Windows",

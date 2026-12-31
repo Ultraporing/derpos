@@ -114,9 +114,6 @@ fn build(
     if count > SECTION_LIMIT {
         return Err("damaged PE file: too many sections");
     }
-    if size as usize > crate::mem::spare() {
-        return Err(MEMORY);
-    }
     let mut data = Vec::new();
     data.try_reserve_exact(size as usize).map_err(|_| MEMORY)?;
     data.resize(size as usize, 0);

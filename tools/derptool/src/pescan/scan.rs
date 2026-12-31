@@ -7,8 +7,8 @@ use super::pecheck::{DLL_ROOM, Header, parse};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Files above this are not read; images are at most 256 MiB, the rest is data appended to them.
-const FILE_LIMIT: u64 = 1 << 29;
+/// Files above this are not read; images are at most 2 GiB, the rest is data appended to them.
+const FILE_LIMIT: u64 = 5 << 29;
 /// Imported and exported names of all DLLs beside one program, so that hostile folders cannot fill the memory.
 const NAMES_LIMIT: usize = 1 << 18;
 const DEPTH: u32 = 12;

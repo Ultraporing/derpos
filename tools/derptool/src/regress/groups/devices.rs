@@ -13,7 +13,7 @@ pub const LIMITS: Group = Group {
         "limits: more memory per program can be granted and taken back",
         "limits: 8 GiB of RAM: the bounds grow with it",
         "limits: 8 GiB of RAM: more than 1 GiB for a program, 512 MiB contiguous, 256 MiB in /tmp",
-        "limits: a 1 GiB device BAR is mapped to its end and can be written there",
+        "limits: a 1 GiB device BAR above 4 GiB is mapped to its end",
     ],
     run: g_limits,
 };

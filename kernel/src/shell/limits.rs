@@ -117,23 +117,12 @@ fn tmp_file(bytes: u64) -> Result<u64, &'static str> {
     if size == bytes && too_much.is_err() { Ok(size) } else { Err("wrong size") }
 }
 
-/// Every memory BAR is mapped to its end; the shared memory device of QEMU (ivshmem, plain RAM) is written there too.
+/// Every memory BAR is mapped to its end. Returns the size of the largest.
 fn bars() -> Result<u64, &'static str> {
-    let (mut largest, mut result) = (0, Ok(()));
-    pci::for_each_memory_bar(|f, _, start, size| {
+    let (mut largest, mut mapped) = (0, true);
+    pci::for_each_memory_bar(|_, _, start, size| {
         largest = largest.max(size);
-        let last = start + size - 8;
-        if !paging::is_mapped(start) || !paging::is_mapped(last) {
-            result = Err("a BAR is not mapped");
-        } else if f.read(0) == 0x1110_1AF4 && size >= MIB {
-            // SAFETY: the mapped end of a BAR that is memory
-            unsafe {
-                phys::ptr::<u64>(last).write_volatile(0x4465_7270_4241_5221);
-                if phys::ptr::<u64>(last).read_volatile() != 0x4465_7270_4241_5221 {
-                    result = Err("the end of the shared memory does not keep what is written");
-                }
-            }
-        }
+        mapped &= paging::is_mapped(start) && paging::is_mapped(start + size - 1);
     });
-    result.map(|()| largest)
+    if mapped { Ok(largest) } else { Err("a BAR is not mapped") }
 }

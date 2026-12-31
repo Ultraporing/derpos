@@ -280,8 +280,8 @@ sleeps, so spinlocks, atomics and RCU readers may stay empty.
    MSI-X or the pin interrupt, never MSI: offer MSI-X (two vectors are enough) or keep asking the handler on each run.
 6. `call_rcu` runs its callbacks from a worker, after the caller has slept.
 7. Before DRM loads: the GPU options move into `kernel/lx/config` (`emul.ko` must see the same structures); the loader
-   resolves a module against the modules it depends on, not only `emul.ko`; the 16 MiB page arena (order 6 at most)
-   grows; `vmap` needs its own window in the identity tables.
+   resolves a module against the modules it depends on, not only `emul.ko`; the page allocator
+   already gives blocks up to order 10 from all free RAM ([limits.md](limits.md)); `vmap` needs its own window in the identity tables.
 8. Test: the existing network and USB checks, and a `lxmod` self test where two threads pass a mutex, a completion and
    delayed work, with a time limit.
 
