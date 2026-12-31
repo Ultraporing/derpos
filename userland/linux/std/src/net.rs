@@ -95,8 +95,8 @@ fn hostile() -> bool {
         let fd = socket(2, 1, 0);
         let bad = connect(fd, 8 as *const c_void, 16) == -1 && connect(fd, [0u64; 2].as_ptr().cast(), 4000) == -1;
         let none = connect(1000, [0u64; 2].as_ptr().cast(), 16) == -1;
-        // raw sockets are not there
-        fd >= 0 && bad && none && socket(2, 3, 1) == -1 && socket(9, 1, 0) == -1
+        // raw sockets other than ping's are not there
+        fd >= 0 && bad && none && socket(2, 3, 6) == -1 && socket(9, 1, 0) == -1
     }
 }
 

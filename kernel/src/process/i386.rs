@@ -9,31 +9,41 @@ use crate::cpu::UserDesc;
 
 /// The i386 number, the 64 bit one and which of the six arguments are pointers (bit n: argument n).
 const CALLS: &[(u32, u64, u8)] = &[
-    (1, 60, 0),    // exit
-    (3, 0, 2),     // read
-    (4, 1, 2),     // write
-    (5, 2, 1),     // open
-    (6, 3, 0),     // close
-    (10, 87, 1),   // unlink
-    (20, 39, 0),   // getpid
-    (33, 21, 1),   // access
-    (38, 82, 3),   // rename
-    (39, 83, 1),   // mkdir
-    (40, 84, 1),   // rmdir
-    (41, 32, 0),   // dup
-    (42, 22, 1),   // pipe
-    (45, 12, 1),   // brk
-    (54, 16, 4),   // ioctl
-    (63, 33, 0),   // dup2
-    (91, 11, 1),   // munmap
-    (122, 63, 1),  // uname
-    (125, 10, 1),  // mprotect
-    (145, 19, 2),  // readv (32 bit vectors, see `vectored`)
-    (146, 20, 2),  // writev
-    (118, 74, 0),  // fsync
-    (133, 81, 0),  // fchdir
-    (12, 80, 1),   // chdir
-    (37, 62, 0),   // kill
+    (1, 60, 0),   // exit
+    (3, 0, 2),    // read
+    (4, 1, 2),    // write
+    (5, 2, 1),    // open
+    (6, 3, 0),    // close
+    (10, 87, 1),  // unlink
+    (20, 39, 0),  // getpid
+    (33, 21, 1),  // access
+    (38, 82, 3),  // rename
+    (39, 83, 1),  // mkdir
+    (40, 84, 1),  // rmdir
+    (41, 32, 0),  // dup
+    (42, 22, 1),  // pipe
+    (45, 12, 1),  // brk
+    (54, 16, 4),  // ioctl
+    (63, 33, 0),  // dup2
+    (91, 11, 1),  // munmap
+    (122, 63, 1), // uname
+    (125, 10, 1), // mprotect
+    (145, 19, 2), // readv (32 bit vectors, see `vectored`)
+    (146, 20, 2), // writev
+    (118, 74, 0), // fsync
+    (133, 81, 0), // fchdir
+    (12, 80, 1),  // chdir
+    (37, 62, 0),  // kill
+    (27, 37, 0),  // alarm
+    // the ids and capabilities of root (extra.rs)
+    (203, 113, 0),
+    (204, 114, 0),
+    (208, 117, 0),
+    (210, 119, 0),
+    (213, 105, 0),
+    (214, 106, 0),
+    (184, 125, 0b11),
+    (185, 126, 0b11),
     (64, 110, 0),  // getppid
     (158, 24, 0),  // sched_yield
     (168, 7, 1),   // poll

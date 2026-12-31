@@ -63,6 +63,8 @@ mod api;
 mod choose;
 mod dhcp;
 mod e1000;
+mod echo;
+pub use echo::*;
 mod guest;
 mod listen;
 pub use guest::{GuestLink, ephemeral_port, guest_port};
@@ -105,6 +107,7 @@ struct Net {
     arp: Vec<(Ip, Mac)>,
     replies: Vec<(u16, u16, Ip)>, // echo replies: identifier, sequence, sender
     next_id: u16,
+    pings: Vec<Vec<u8>>, // replies for programs' ping sockets (echo.rs)
     dns: Ip,
     dhcp: bool,
     udp: Vec<(u16, Ip, u16, Vec<u8>)>, // received datagrams: local port, sender, its port, data

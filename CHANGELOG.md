@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Linux programs: `ping` works (ICMP and ICMPv6 ping sockets, datagram and raw; only echo requests leave the machine), `alarm`, `setitimer` and `getitimer` send `SIGALRM`, `setuid`/`setgid`/`capget` answer, and 32-bit programs get an environment and as many arguments as 64-bit ones (#254).
 - 32-bit Windows programs can start child processes (`CreateProcess`, wait, exit codes, inherited handles and pipes,
   `TerminateProcess`), and 32 and 64 bit programs start each other. A child left suspended ends with the program that
   started it (#235).

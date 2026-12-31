@@ -13,7 +13,10 @@ pub(super) fn translated(number: u32, a: [u64; 6]) -> Option<i64> {
     if super::i386_sock::covers(number) {
         return super::i386_sock::translated(number, a);
     }
-    if !matches!(number, 13 | 78 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300 | 325 | 326) {
+    if !matches!(
+        number,
+        13 | 78 | 104 | 105 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300 | 325 | 326
+    ) {
         return None; // not ours: no interrupt window for the calls that go on to the general path
     }
     let process = current()?;
@@ -86,6 +89,9 @@ impl Process {
         let wide = |low: u64, high: u64| high << 32 | low;
         let at = |value: u64| if value == 0 { 0 } else { BASE + value };
         match number {
+            // setitimer and getitimer with 32 bit times
+            104 => self.itimer(a[0], Some(at(a[1])), at(a[2]), false),
+            105 => self.itimer(a[0], None, at(a[1]), false),
             // lseek: the offset is signed, and so is what comes back
             19 => narrow(self.seek(a[0], a[1] as u32 as i32 as i64 as u64, a[2])),
             // _llseek(fd, high, low, result, whence)
