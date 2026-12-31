@@ -108,19 +108,13 @@ impl Process {
         if ok.is_err() {
             return fail(self, 8);
         }
-        // with DLLs or TLS callbacks to tell, the thread starts in a stub that does so and goes on to its function
-        let function = match self.winx.started.is_empty() {
-            true => function,
-            false => match self.thread_start_stub() {
-                Ok(stub) if self.write_qword(block + dllcalls::THREAD_FUNCTION, function).is_ok() => stub,
-                _ => return fail(self, 8),
-            },
-        };
+        // the thread starts in a stub, as Windows' in RtlUserThreadStart: the function in RCX, the parameter in RDX
+        let Ok(start) = self.thread_start_stub() else { return fail(self, 8) };
         if suspended {
             slot.suspended(self.doom());
         }
-        let mut frame = Frame::user(function, top - 0x28);
-        frame.saved[12] = parameter; // rcx
+        let mut frame = Frame::user(start, top - 0x28);
+        (frame.saved[12], frame.saved[11]) = (function, parameter); // rcx, rdx
         let pointer = self as *mut Process as usize;
         let (handle, tid) = task::spawn_win64(slot, frame, self.root, pointer, done, block);
         self.own.live.fetch_add(1, Ordering::AcqRel);

@@ -46,6 +46,7 @@ const EXCLUDE_USER: u64 = 1 << 4;
 const EXCLUDE_KERNEL: u64 = 1 << 5;
 const FREQUENCY: u64 = 1 << 10;
 const ENABLE_ON_EXEC: u64 = 1 << 12;
+const REMOVE_ON_EXEC: u64 = 1 << 36;
 const SIGTRAP: u64 = 1 << 37;
 
 fn field(attr: &[u8; ATTR], at: usize) -> u64 {
@@ -140,6 +141,11 @@ impl Process {
         if pid == -1 || bits & EXCLUDE_KERNEL == 0 {
             return Err(if pid == -1 && cpu < 0 { EINVAL } else { EACCES });
         }
+        // as Linux: a SIGTRAP must not reach the program that `execve` brings
+        let remove = bits & REMOVE_ON_EXEC != 0;
+        if remove && bits & ENABLE_ON_EXEC != 0 || !remove && bits & SIGTRAP != 0 {
+            return Err(EINVAL);
+        }
         if format & !0x1F != 0 || format & FORMAT_GROUP != 0 && bits & INHERIT != 0 {
             return Err(EINVAL);
         }
@@ -181,6 +187,7 @@ impl Process {
             disabled: bits & DISABLED != 0,
             inherit: bits & INHERIT != 0,
             enable_on_exec: bits & ENABLE_ON_EXEC != 0,
+            remove_on_exec: remove,
             period,
             sigtrap: bits & SIGTRAP != 0,
             sig_data: field(&attr, 120),
@@ -360,7 +367,7 @@ impl Process {
 /// without having run an instruction). And what the events make of it: they count page faults and take the debug exception of a perf breakpoint of a
 /// Linux program. `Some`: that was all, with what `fault` returns.
 pub(super) fn fault(p: &mut super::Process, frame: &mut Frame) -> Option<bool> {
-    let ending = p.own.exiting.load(Ordering::Acquire) || p.shared.kill.load(Ordering::Acquire);
+    let ending = p.own.exiting.load(Ordering::Acquire) || p.shared.kill.load(Ordering::Acquire) || p.stopped32();
     if ending && super::killed(frame) {
         return Some(true);
     }

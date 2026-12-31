@@ -183,20 +183,24 @@ fn fill(layout: &Layout, held: &mut Held, wanted: u32, frame: &Frame, state: &Ve
     }
 }
 
-/// The parts `wanted` of a CONTEXT into the registers of a thread.
-fn apply(layout: &Layout, held: &Held, wanted: u32, permitted: u64, frame: &mut Frame, state: &mut VectorState) {
+/// The parts `wanted` of a CONTEXT into the registers of a thread; which general registers it set (`task::forced`).
+fn apply(layout: &Layout, held: &Held, wanted: u32, permitted: u64, frame: &mut Frame, state: &mut VectorState) -> u32 {
+    let mut set = 0;
     let (wide, width, bytes) = (layout.width == 8, layout.width, &held.bytes);
     let value = |at: usize| word(bytes, at, width);
     if wanted & CONTROL != 0 {
         (frame.rip, frame.rsp) = (value(layout.ip), value(layout.sp));
         frame.rflags = word(bytes, layout.eflags, 4) & USER_FLAGS | 0x202;
+        set |= task::SET_RIP | task::SET_RSP | task::SET_FLAGS;
         if let Some(at) = layout.frame_pointer {
             frame.saved[8] = value(at);
+            set |= 1 << 8;
         }
     }
     if wanted & INTEGER != 0 {
         for &(at, to) in layout.integer {
             frame.saved[to] = value(at);
+            set |= 1 << to;
         }
     }
     let registers = layout.registers;
@@ -226,6 +230,7 @@ fn apply(layout: &Layout, held: &Held, wanted: u32, permitted: u64, frame: &mut 
             state.set_component(number, from.filter(|_| present >> number & 1 != 0));
         }
     }
+    set
 }
 
 /// Where the XSTATE area of the program's CONTEXT at `context` lies and how long it is, if it has a CONTEXT_EX.
@@ -303,7 +308,7 @@ fn transfer(p: &mut Process, thread: Option<u64>, context: u64, get: bool) -> Re
             registers = Some(*frame);
         })
     } else {
-        control.with_state(|frame, state| apply(layout, &held, wanted, permitted, frame, state))
+        control.set_state(|frame, state| apply(layout, &held, wanted, permitted, frame, state))
     };
     if done.is_some() && !get && wanted & DEBUG_REGISTERS != 0 {
         let value = |i: usize| word(&held.bytes, layout.debug + i * layout.width, layout.width);

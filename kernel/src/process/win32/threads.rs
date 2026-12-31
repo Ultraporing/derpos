@@ -116,7 +116,7 @@ impl Process {
             return None;
         }
         let teb = at as u64;
-        let started = self.fill_thread(templates, teb, tls_room, length, function, parameter).and_then(|esp| {
+        let started = self.fill_thread(templates, teb, tls_room, length).and_then(|esp| {
             let handle = self.new_thread_object(function as u64);
             let descriptor = UserDesc { entry: u32::MAX, base: (teb - BASE) as u32, limit: 0xFFF, flags: 0x41 };
             let tls = descriptor.descriptor()?;
@@ -132,7 +132,8 @@ impl Process {
         if id_address != 0 {
             self.store_dword(id_address, tid);
         }
-        let frame = Frame::user32(entry as u64, esp);
+        let mut frame = Frame::user32(entry as u64, esp);
+        (frame.saved[14], frame.saved[13]) = (u64::from(function), u64::from(parameter));
         let pointer = self as *mut Process as usize;
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
@@ -144,15 +145,7 @@ impl Process {
     }
 
     /// The memory of a new thread; returns its stack pointer.
-    fn fill_thread(
-        &mut self,
-        templates: &[Option<Vec<u8>>],
-        teb: u64,
-        tls_room: u64,
-        length: u64,
-        function: u32,
-        parameter: u32,
-    ) -> Option<u64> {
+    fn fill_thread(&mut self, templates: &[Option<Vec<u8>>], teb: u64, tls_room: u64, length: u64) -> Option<u64> {
         let low = teb - BASE;
         let closed = low + BLOCK + tls_room;
         let top = low + length;
@@ -160,12 +153,8 @@ impl Process {
         let block = Block { tls_array, stack_top: top, stack_low: closed + PAGE };
         self.write_teb(low, block).ok()?;
         self.set_present(BASE + closed, BASE + closed + PAGE, false);
-        // the function and its parameter, for the start code
-        let esp = top - 16;
-        for (offset, value) in [(0, function), (4, parameter)] {
-            self.copy_in(BASE + esp + offset, &value.to_le_bytes(), true, false).ok()?;
-        }
-        Some(esp)
+        // the start code pushes the function and its parameter here
+        Some(top - 8)
     }
 
     /// The calling thread, not the first one's place, ends with `code`: its handle is signalled, its mutexes are

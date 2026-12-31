@@ -360,7 +360,7 @@ fn finish(user: bool) {
         t.state = State::Done;
         if user && let Some(user) = t.user.take() {
             // what was counted goes to the events, and no counter stays on for the next thread
-            super::perf::switch_out(cpu, &user.control);
+            super::perf::switch_out(cpu, &user.control, true);
             user.control.end();
             user.done.store(true, Ordering::Release);
         }

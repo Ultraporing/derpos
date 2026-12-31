@@ -46,6 +46,8 @@ pub fn g_cpu_isa(r: &mut R) {
                 "breakpoint raises SIGTRAP",
                 "hardware counter or none",
                 "perf refuses",
+                "own switches not counted",
+                "events removed on exec",
             ]
             .iter()
             .all(|line| o[1].contains(&format!("isa: {line} true")));
@@ -54,6 +56,7 @@ pub fn g_cpu_isa(r: &mut R) {
         let stopped = [
             "suspended in a wait",
             "context before the first instruction",
+            "context set in a wait",
             "own context and refused ones",
             "left suspended",
         ];

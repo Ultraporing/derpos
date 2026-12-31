@@ -286,14 +286,13 @@ struct Own {
     ended: AtomicBool,                // the last thread is gone and the exit code is in place
     live: AtomicU32,                  // threads that have not ended
     first: AtomicU32,                 // the thread id of the first one
-    suspended: AtomicU32, // a Windows child started with CREATE_SUSPENDED: how often it must be resumed (processes.rs)
-    pending: AtomicU64,   // signals sent, not yet delivered (bit n-1 is signal n)
+    pending: AtomicU64,               // signals sent, not yet delivered (bit n-1 is signal n)
     targets: thread_signals::Targets, // every thread, and the signals sent to one of them
-    execing: AtomicU32,   // the thread in `execve`, whose others have to end; 0: none
+    execing: AtomicU32,               // the thread in `execve`, whose others have to end; 0: none
     threads: Lock<Vec<task::Handle>>, // all but the first
-    parent: Weak<Own>,    // who gets SIGCHLD when this process ends (fork)
-    child_gone: AtomicU64, // the last child that ended: its id << 32 | exit code
-    alarm: AtomicU64,     // the tick at which SIGALRM is due, 0: none (alarm.rs)
+    parent: Weak<Own>,                // who gets SIGCHLD when this process ends (fork)
+    child_gone: AtomicU64,            // the last child that ended: its id << 32 | exit code
+    alarm: AtomicU64,                 // the tick at which SIGALRM is due, 0: none (alarm.rs)
     alarm_interval: AtomicU64,
     image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,         // pages of memory it holds (its `pages`), for the task manager

@@ -3,7 +3,7 @@
 //! that a fault is a named failure and not the end of the test. Runs on Linux too.
 
 mod frames;
-mod perf;
+pub mod perf;
 mod probes;
 mod state;
 

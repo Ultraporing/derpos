@@ -35,6 +35,8 @@ pub struct Control {
     doom: Lock<Option<Doom>>,
     thread: AtomicPtr<Thread>,
     gone: AtomicBool,
+    /// Registers set while the thread was in a system call, and which of them (`forced.rs`).
+    pub(super) forced: Lock<Option<(Frame, u32)>>,
 }
 
 /// The threads by process, thread id and thread object (0: none).
@@ -78,6 +80,7 @@ impl Control {
     /// The thread has ended.
     pub(super) fn end(&self) {
         self.gone.store(true, Ordering::Release);
+        self.drop_forced();
     }
 
     /// Starts suspended (CREATE_SUSPENDED); only before the thread runs.
@@ -112,7 +115,7 @@ impl Control {
         drop(old); // outside the lock
         let before = self.add()?;
         if !self.is_current() {
-            self.stopped(|_, _| ());
+            self.stopped(|_, _| ((), 0));
         }
         Some(before)
     }
@@ -127,8 +130,13 @@ impl Control {
         before
     }
 
+    /// Is the thread the one whose counted switches the program sees? Not while the kernel stops it for itself.
+    pub(super) fn held_by_kernel(&self) -> bool {
+        self.held.load(Ordering::Acquire) != 0
+    }
+
     /// Runs `act` on the user registers of another thread while it is off its CPU; None if it has ended.
-    fn stopped<R>(&self, mut act: impl FnMut(&mut Frame, &mut VectorState) -> R) -> Option<R> {
+    fn stopped<R>(&self, mut act: impl FnMut(&mut Frame, &mut VectorState) -> (R, u32)) -> Option<R> {
         loop {
             if self.gone.load(Ordering::Acquire) {
                 return None;
@@ -146,9 +154,13 @@ impl Control {
                 if t.home != home || t.on_cpu.load(Ordering::Acquire) != 0 || self.gone.load(Ordering::Acquire) {
                     None
                 } else {
-                    let frame = user_frame(t);
-                    // SAFETY: the user frame of a thread that is off its CPU
-                    t.user.as_deref_mut().map(|user| act(unsafe { &mut *frame }, &mut user.fpu))
+                    let (frame, in_call) = user_frame(t);
+                    t.user.as_deref_mut().map(|user| match in_call {
+                        // SAFETY: the user frame of a thread that is off its CPU
+                        true => self.waiting_frame(unsafe { &*frame }, |seen| act(seen, &mut user.fpu)),
+                        // SAFETY: as above
+                        false => act(unsafe { &mut *frame }, &mut user.fpu).0,
+                    })
                 }
             };
             if done.is_some() {
@@ -161,8 +173,19 @@ impl Control {
 
     /// Runs `act` on the user registers of the thread, which holds still meanwhile: the running thread's own, or
     /// another one's, stopped for this. `act` runs under a scheduler lock with interrupts off: it must not touch a
-    /// program's memory or allocate. None if the thread has ended.
+    /// program's memory or allocate. None if the thread has ended. What `act` writes into the general registers of a
+    /// thread inside a system call does not count; `set_state` is for that.
     pub fn with_state<R>(&self, mut act: impl FnMut(&mut Frame, &mut VectorState) -> R) -> Option<R> {
+        self.visit(|frame, state| (act(frame, state), 0))
+    }
+
+    /// Like `with_state` for `act` that writes registers: it names them (`forced::RIP` and so on).
+    pub fn set_state(&self, act: impl FnMut(&mut Frame, &mut VectorState) -> u32) -> Option<()> {
+        let mut act = act;
+        self.visit(|frame, state| ((), act(frame, state)))
+    }
+
+    fn visit<R>(&self, mut act: impl FnMut(&mut Frame, &mut VectorState) -> (R, u32)) -> Option<R> {
         if self.is_current() {
             return with_local(|rq, cpu| {
                 // SAFETY: the running thread of this CPU, whose queue is locked
@@ -170,9 +193,9 @@ impl Control {
                 let frame = top_frame(t.stack);
                 let user = t.user.as_deref_mut()?;
                 user.fpu.save();
-                super::perf::switch_out(cpu, &user.control);
+                super::perf::switch_out(cpu, &user.control, false);
                 // SAFETY: the frame of the system call that is running
-                let result = act(unsafe { &mut *frame }, &mut user.fpu);
+                let result = self.waiting_frame(unsafe { &*frame }, |seen| act(seen, &mut user.fpu));
                 user.fpu.restore();
                 super::perf::switch_in(cpu, &user.control);
                 super::debug::load(cpu, Some(&user.control.debug));
@@ -194,11 +217,12 @@ fn top_frame(stack: usize) -> *mut Frame {
     (stack - size_of::<Frame>()) as *mut Frame
 }
 
-/// The registers the thread goes back to user mode with, while it is off its CPU.
-fn user_frame(t: &Thread) -> *mut Frame {
+/// The registers the thread goes back to user mode with, while it is off its CPU, and whether it is inside the
+/// kernel, so that they are not yet what it will have.
+fn user_frame(t: &Thread) -> (*mut Frame, bool) {
     let saved = t.frame as *mut Frame;
     // SAFETY: the saved frame of a thread that is off its CPU
-    if unsafe { (*saved).cs } & 3 == 3 { saved } else { top_frame(t.stack) }
+    if unsafe { (*saved).cs } & 3 == 3 { (saved, false) } else { (top_frame(t.stack), true) }
 }
 
 /// Called by the switch for a thread that is about to go back to user mode with `frame`: if it is suspended, it waits

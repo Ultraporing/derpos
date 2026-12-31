@@ -34,6 +34,7 @@ const MXCSR: usize = 0x34;
 const EFLAGS: usize = 0x44;
 const RAX: usize = 0x78;
 const RCX: usize = 0x80;
+const RDX: usize = 0x88;
 const RSP: usize = 0x98;
 const R12: usize = 0xD8;
 const R13: usize = 0xE0;
@@ -221,11 +222,40 @@ fn not_started() -> Option<bool> {
     // SAFETY: handles of this program
     unsafe { Sleep(30) };
     let mut ok = RAN.load(Ordering::SeqCst) == 0 && context.get(thread, 0);
-    // where it starts (the function, or the stub that tells the DLLs first), with the parameter
-    ok &= *context.word(RIP) != 0 && *context.word(RCX) == 41;
-    *context.word(RIP) = second as *const () as u64;
+    // as on Windows: it starts in a stub (RtlUserThreadStart) with the function in RCX and the parameter in RDX
+    let function = first as *const () as u64;
+    ok &= *context.word(RIP) != function && *context.word(RCX) == function && *context.word(RDX) == 41;
+    *context.word(RCX) = second as *const () as u64;
     ok &= context.set(thread) && unsafe { ResumeThread(thread) } == 1;
     ok &= join(thread) && RAN.load(Ordering::SeqCst) == 41;
+    Some(ok)
+}
+
+static REDIRECTED: AtomicU32 = AtomicU32::new(0);
+
+extern "system" fn elsewhere(value: usize) -> u32 {
+    REDIRECTED.store(value as u32, Ordering::SeqCst);
+    // returns to what called the wait the thread was in
+    0
+}
+
+/// A context set on a thread inside a system call applies fully when the call is over: its result and what `syscall`
+/// overwrites do not count over it.
+fn redirected_in_wait() -> Option<bool> {
+    let mut context = Context::new(ALL)?;
+    (RAN.store(0, Ordering::SeqCst), COUNT.store(0, Ordering::SeqCst));
+    let thread = start(sleeper, 0, 0);
+    while COUNT.load(Ordering::SeqCst) == 0 {
+        std::thread::yield_now();
+    }
+    // SAFETY: handles of this program
+    unsafe { Sleep(20) };
+    let mut ok = unsafe { SuspendThread(thread) } == 0 && context.get(thread, 0);
+    *context.word(RIP) = elsewhere as *const () as u64;
+    *context.word(RCX) = 77;
+    ok &= context.set(thread) && context.get(thread, 0);
+    ok &= *context.word(RIP) == elsewhere as *const () as u64 && *context.word(RCX) == 77;
+    ok &= unsafe { ResumeThread(thread) } == 1 && join(thread) && REDIRECTED.load(Ordering::SeqCst) == 77;
     Some(ok)
 }
 
@@ -252,6 +282,7 @@ pub fn run() {
     println!("isa: suspended thread's registers {}", running(avx) == Some(true));
     println!("isa: suspended in a wait {}", waiting() == Some(true));
     println!("isa: context before the first instruction {}", not_started() == Some(true));
+    println!("isa: context set in a wait {}", redirected_in_wait() == Some(true));
     println!("isa: own context and refused ones {}", own_and_refused() == Some(true));
     // one stays suspended: the program ends all the same
     let left = start(spinner, 0, 4);

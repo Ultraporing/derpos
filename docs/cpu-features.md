@@ -61,7 +61,11 @@ handle control, integer, segment, x87 and XMM, debug and extended (XSTATE) regis
 suspended or not (a running one is stopped for the call), the calling thread and the first thread of a child.
 `InitializeContext(2)` and `CopyContext` are there. What a program hands in is filtered: only the user's flags count,
 segment registers stay, MXCSR loses reserved bits, debug addresses of the kernel switch their slot off, and an
-instruction pointer that is no address faults in the program. A suspended thread does not outlive its program.
+instruction pointer that is no address faults in the program. A context set on a thread inside a system call goes into
+its registers when the call is over, over the call's result. As on Windows a new thread starts in a stub
+(RtlUserThreadStart) with its function in RCX and the parameter in RDX (32 bit: EAX and EBX), the first thread of a
+child started suspended with its entry point and the process block. The CONTEXT of an exception holds the x87 and XMM
+registers, which derpbase's dispatcher stores there. A suspended thread does not outlive its program.
 
 ## Performance events (Linux programs)
 
@@ -69,7 +73,7 @@ instruction pointer that is no address faults in the program. A suspended thread
 switches, migrations, page faults), up to four breakpoints or watchpoints, and hardware and raw events where the
 processor has a performance monitoring unit that DerpOS knows (Intel's architectural one, AMD's core counters), else
 `ENOENT`. Events belong to a thread of the program or of one it forked, with groups, `inherit` and `enable_on_exec`;
-more hardware events than counters take turns at each task switch. `mmap` gives the page for reading with RDPMC.
+more hardware events than counters take turns at each task switch and timer tick. `sigtrap` needs `remove_on_exec`. `mmap` gives the page for reading with RDPMC.
 Every counter a program could reach that is not its own is off and zero. No software emulator here has a PMU: **the
 counter driver and RDPMC have never run** (hardware test list).
 
@@ -78,12 +82,6 @@ counter driver and RDPMC have never run** (hardware test list).
 - No sampling into a ring buffer (`sample_period` only for breakpoints: `sigtrap` or an `O_ASYNC` signal without
   records), no `ptrace`, no system wide or kernel counting.
 - RDPMC faults in Windows programs, as on Windows.
-- The CONTEXT of a Windows exception holds no XMM and x87 registers (the extended state and debug registers are
-  there).
-- A thread created suspended starts at its function (or the stub that tells the DLLs first) with the parameter in
-  RCX, not at `RtlUserThreadStart` with the function in RCX.
-- The first thread of a child that waits at `CREATE_SUSPENDED` can be resumed and suspended; a new instruction pointer
-  given to it there does not take effect.
 - `ARCH_REQ_XCOMP_GUEST_PERM` and shadow stack calls of `arch_prctl` are not there.
 
 ## Guests

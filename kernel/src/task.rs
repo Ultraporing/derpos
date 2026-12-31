@@ -5,6 +5,7 @@
 
 mod control;
 mod debug;
+mod forced;
 mod identity;
 mod mlfq;
 mod perf;
@@ -19,9 +20,8 @@ pub use vector::VectorState;
 mod wait;
 
 pub use control::{Control, control, control_of_tid, must_park};
-pub use perf::{
-    Event, Kind as EventKind, Spec, add_event, breakpoint_hits, count_fault, detach, enable_on_exec, set_enabled,
-};
+pub use forced::{FLAGS as SET_FLAGS, RIP as SET_RIP, RSP as SET_RSP, apply_forced};
+pub use perf::{Event, Kind as EventKind, Spec, add_event, breakpoint_hits, count_fault, detach, on_exec, set_enabled};
 pub use spawn::{
     Handle, exit_user, reserve, reserve_tid, spawn, spawn_thread, spawn_thread32, spawn_user, spawn_user16,
     spawn_user32, spawn_win32, spawn_win64,

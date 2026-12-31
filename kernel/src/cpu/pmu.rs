@@ -2,16 +2,18 @@
 //! general counters are programmed, one thread's at a time (`task/perf.rs`), and only for user mode. Every other
 //! counter RDPMC can reach is zeroed and left off, so that a program that may execute RDPMC learns nothing of others.
 
-use super::{features::leaf, rdmsr, wrmsr};
+use super::{Frame, features::leaf, rdmsr};
 use crate::task::MAX_CPUS;
-use core::arch::asm;
+use core::arch::{asm, naked_asm};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Bits of an event select register.
 pub const USR: u64 = 1 << 16;
 const ENABLE: u64 = 1 << 22;
 /// What of a raw event a program chooses: event, unit mask, edge, invert, counter mask, AMD's event bits 8 to 11.
-const RAW: u64 = 0x0F_FF84_FFFF;
+const RAW: u64 = 0xFF84_FFFF;
+/// AMD's event bits 8 to 11, from family 0x10 on; reserved (#GP) everywhere else.
+const RAW_AMD_EVENT: u64 = 0xF << 32;
 const CR4_PCE: u64 = 1 << 8;
 
 const INTEL: u32 = 1;
@@ -23,6 +25,38 @@ const MOST: u32 = 8;
 /// Per CPU (hybrid processors differ): counters | width << 8 | kind << 16.
 static INFO: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 static PCE: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+
+/// WRMSR of a value that the processor may refuse; 0 in rax. `recover` turns its #GP into 1.
+#[unsafe(naked)]
+extern "sysv64" fn guarded_wrmsr(_low: u32, _high: u32, _msr: u32) -> u32 {
+    naked_asm!("mov ecx, edx", "mov eax, edi", "mov edx, esi", "wrmsr", "xor eax, eax", "ret")
+}
+/// The bytes before and of `wrmsr` in `guarded_wrmsr`, and of the `xor` behind it.
+const BEFORE: u64 = 6;
+const SKIP: u64 = 4;
+
+/// Writes a counter register; false if the processor refused the value (#GP), and nothing happened.
+fn wrmsr(msr: u32, value: u64) -> bool {
+    guarded_wrmsr(value as u32, (value >> 32) as u32, msr) == 0
+}
+
+/// A #GP of kernel mode: was it `guarded_wrmsr`'s? Then it returns that it failed.
+pub fn recover(frame: &mut Frame) -> bool {
+    if frame.rip != guarded_wrmsr as *const () as u64 + BEFORE {
+        return false;
+    }
+    frame.rip += SKIP;
+    frame.saved[14] = 1;
+    frame.error = 0;
+    true
+}
+
+/// For `selftest`: a refused write comes back (the x2APIC's read only id register), and a raw event of a program holds
+/// no bit that this processor reserves.
+pub fn selftest() -> bool {
+    let reserved = if wide_events() { 0 } else { RAW_AMD_EVENT };
+    !wrmsr(0x802, 0) && raw(u64::MAX) & (reserved | 0xFFFF_FFF0_007B_0000) == 0
+}
 
 fn info(cpu: usize) -> (u32, u32, u32) {
     let v = INFO[cpu].load(Ordering::Relaxed);
@@ -65,8 +99,10 @@ pub fn init(cpu: usize) {
         }
         for i in 0..counters.min(MOST) {
             let (select, count) = registers(INTEL, i);
-            wrmsr(select, 0);
-            wrmsr(count, 0);
+            // a PMU that does not take these is not one DerpOS can use
+            if !(wrmsr(select, 0) && wrmsr(count, 0)) {
+                return;
+            }
         }
         if version >= 2 {
             wrmsr(0x38D, 0); // the fixed counters stay off
@@ -86,8 +122,9 @@ pub fn init(cpu: usize) {
         let (kind, counters) = if extended { (AMD_EXTENDED, 6) } else { (AMD, 4) };
         for i in 0..counters {
             let (select, count) = registers(kind, i);
-            wrmsr(select, 0);
-            wrmsr(count, 0);
+            if !(wrmsr(select, 0) && wrmsr(count, 0)) {
+                return;
+            }
         }
         // northbridge and cache counters, which RDPMC reaches too
         for (bit, base, many) in [(24, 0xC001_0240u32, 4), (28, 0xC001_0230, 6)] {
@@ -106,6 +143,7 @@ pub fn init(cpu: usize) {
 pub fn start(cpu: usize, i: usize, event: u64) {
     let (select, count) = registers(info(cpu).2, i as u32);
     wrmsr(count, 0);
+    // a select the processor refuses leaves the counter off: it counts nothing
     wrmsr(select, event | ENABLE);
 }
 
@@ -132,9 +170,15 @@ pub fn set_rdpmc(cpu: usize, on: bool) {
     }
 }
 
+/// Do event selects have AMD's upper event bits here?
+fn wide_events() -> bool {
+    let eax = leaf(1, 0).eax;
+    (vendor(b"Auth") || vendor(b"Hygo")) && (eax >> 8 & 0xF) + (eax >> 20 & 0xFF) >= 0x10
+}
+
 /// The select of a raw event.
 pub fn raw(config: u64) -> u64 {
-    config & RAW
+    config & (RAW | if wide_events() { RAW_AMD_EVENT } else { 0 })
 }
 
 /// The select of Linux' generic hardware event `id` (PERF_COUNT_HW_*) on this processor; None if it has none.

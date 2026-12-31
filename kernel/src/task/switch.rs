@@ -64,7 +64,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     hint.switches.store(hint.switches.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
     if let Some(user) = &mut t.user {
         user.fpu.save();
-        perf::switch_out(cpu, &user.control);
+        perf::switch_out(cpu, &user.control, !user.control.held_by_kernel());
         if user.compat_root == 0 {
             user.data = cpu::data_selectors();
             // the program may have written its bases itself (WRFSBASE, WRGSBASE)
@@ -79,12 +79,12 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
             }
         }
     }
-    super::debug::load(cpu, n.user.as_deref().map(|u| &u.control.debug));
     match &n.user {
         Some(user) => {
             features::set_xfd(cpu, user.fpu.xfd());
             user.fpu.restore();
             perf::switch_in(cpu, &user.control);
+            super::debug::load(cpu, Some(&user.control.debug));
             let compat = (user.compat_root != 0).then_some((user.root, user.compat_root));
             cpu::set_user_mode(cpu, n.stack as u64, compat);
             if compat.is_some() {
@@ -97,7 +97,10 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
             load_root(if n.identity { paging::identity_root() } else { user.root });
             cpu::ldt::set(cpu, user.ldt.as_ref().map(|(table, data)| (&**table, *data, user.selectors)));
         }
-        None => load_root(if n.identity { paging::identity_root() } else { kernel_root() }),
+        None => {
+            super::debug::load(cpu, None);
+            load_root(if n.identity { paging::identity_root() } else { kernel_root() });
+        }
     }
     let resume = n.frame as *mut Frame;
     // the stub releases the old thread once it is off its stack
@@ -175,5 +178,8 @@ pub fn charge() {
         t.priority.charge();
         t.ticks += 1;
         stats::tick(cpu, t.idle);
+        if let Some(user) = t.user.as_deref() {
+            perf::tick(cpu, &user.control);
+        }
     });
 }

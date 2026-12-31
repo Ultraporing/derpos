@@ -133,7 +133,7 @@ impl Process {
             task::set_fs_base(0);
         }
         task::reset_vector_state();
-        task::enable_on_exec();
+        task::on_exec();
         if self.compat_root == 0 {
             task::set_gs_base(new.gs_base); // after the selectors, a null one clears the base
         }

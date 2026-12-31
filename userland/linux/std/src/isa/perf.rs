@@ -153,6 +153,49 @@ fn sigtrap() -> bool {
     ok
 }
 
+/// What the kernel switches the thread for itself (to save its registers) is no context switch of the program's.
+fn own_switches() -> bool {
+    let event = open(&attr(1, 3, EXCLUDE_KERNEL), 0);
+    let before = count(event);
+    (0..200).for_each(|_| {
+        syscall(16, [event as u64, 0x2400, 0, 0]);
+    });
+    let ok = event >= 0 && count(event) - before < 100;
+    close(event);
+    ok
+}
+
+/// `execve` takes the event with `remove_on_exec` away from the thread; the other one goes on counting.
+fn exec() -> bool {
+    use std::os::unix::process::CommandExt;
+    // the name it was started by, which the shell takes from the current folder
+    let name = std::env::args().next().unwrap_or_default();
+    let program = if name.contains('/') { name } else { format!("./{name}") };
+    let mut command = std::process::Command::new(program);
+    command.arg("perf-exec");
+    // SAFETY: only system calls between fork and exec
+    unsafe {
+        command.pre_exec(|| {
+            for (to, bits) in [(100, REMOVE_ON_EXEC), (101, 0)] {
+                let event = open(&attr(1, 1, EXCLUDE_KERNEL | bits), 0);
+                syscall(33, [event as u64, to, 0, 0]);
+                close(event);
+            }
+            Ok(())
+        });
+    }
+    command.status().is_ok_and(|status| status.success())
+}
+
+/// The program `exec` started: the events are descriptors 100 and 101.
+pub fn after_exec() -> ! {
+    let before = (count(100), count(101));
+    black_box((0..3_000_000u64).map(black_box).sum::<u64>());
+    let after = (count(100), count(101));
+    let ok = before.0 != u64::MAX && after.0 == before.0 && after.1 > before.1;
+    std::process::exit(i32::from(!ok))
+}
+
 /// Instructions retired: ENOENT without a performance monitoring unit, else they count, and RDPMC reads them.
 fn hardware() -> (bool, bool) {
     let event = open(&attr(0, 1, EXCLUDE_KERNEL), 0);
@@ -197,7 +240,17 @@ fn refused() -> bool {
     let slots: Vec<i64> = (0..5).map(|_| open(&breakpoint(2, WATCHED.as_ptr() as u64, 8, EXCLUDE_KERNEL), 0)).collect();
     let full = slots[..4].iter().all(|&fd| fd >= 0) && slots[4] == -28;
     slots.iter().filter(|&&fd| fd >= 0).for_each(|&fd| close(fd));
-    kernel == -13 && address == -22 && too_long == -7 && nothing == -14 && stranger == -3 && full
+    // a SIGTRAP needs remove_on_exec, which does not go with enable_on_exec
+    let kept = open(&breakpoint(2, WATCHED.as_ptr() as u64, 8, EXCLUDE_KERNEL | SIGTRAP_BIT), 0);
+    let both = open(&attr(1, 1, EXCLUDE_KERNEL | REMOVE_ON_EXEC | 1 << 12), 0);
+    kept == -22
+        && both == -22
+        && kernel == -13
+        && address == -22
+        && too_long == -7
+        && nothing == -14
+        && stranger == -3
+        && full
 }
 
 pub fn run() -> u32 {
@@ -209,6 +262,8 @@ pub fn run() -> u32 {
         ("breakpoint raises SIGTRAP", sigtrap()),
         ("hardware counter or none", hardware),
         ("perf refuses", refused()),
+        ("own switches not counted", own_switches()),
+        ("events removed on exec", exec()),
     ];
     println!("isa: perf rdpmc offered {rdpmc}");
     results.iter().for_each(|(name, ok)| println!("isa: {name} {ok}"));

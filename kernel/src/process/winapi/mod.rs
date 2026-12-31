@@ -71,7 +71,6 @@ pub(super) struct State {
     memory: memapi::Regions,
     mappings: mapping::Mappings,
     pool: pool::Pool,                   // the thread pool: work, timers, waits and the workers
-    entry: u64,                         // where the first thread of a child started suspended goes on (processes.rs)
     env: Option<Vec<(String, String)>>, // the environment variables, from the installation until the program changes them
     env_block: u64,                     // the block GetEnvironmentStrings gave, 0 after the variables changed
     cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)

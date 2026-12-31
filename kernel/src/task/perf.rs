@@ -20,6 +20,7 @@ const MINOR_FAULTS: u64 = 5;
 const MOST: usize = 64;
 const BREAKPOINTS: usize = 4;
 const NO_COUNTER: u8 = u8::MAX;
+const NO_SLOT: u8 = u8::MAX;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -45,6 +46,8 @@ pub struct Spec {
     pub disabled: bool,
     pub inherit: bool,
     pub enable_on_exec: bool,
+    /// `execve` takes the event away from the thread.
+    pub remove_on_exec: bool,
     pub period: u64,
     pub sigtrap: bool,
     pub sig_data: u64,
@@ -85,6 +88,8 @@ struct Attached {
     event: Arc<Event>,
     counter: u8,
     active: bool,
+    /// The debug register of a breakpoint: it keeps it as long as the thread has the event.
+    slot: u8,
 }
 
 #[derive(Default)]
@@ -124,13 +129,28 @@ fn publish(cpu: usize, event: &Event, index: u32) {
     }
 }
 
-/// The thread gets the CPU. Interrupts are off.
+/// The timer ticked while the thread runs: where hardware events wait for a counter, the next ones get their turn.
+pub(super) fn tick(cpu: usize, control: &Control) {
+    let wants = |a: &&Attached| matches!(a.event.spec.kind, Kind::Hardware(_)) && a.event.enabled();
+    let counters = pmu::counters(cpu);
+    let waiting = counters != 0 && control.events.lock().list.iter().filter(wants).count() > counters;
+    if waiting {
+        switch_out(cpu, control, false);
+        switch_in(cpu, control);
+    }
+}
+
+/// The thread gets the CPU. Interrupts are off. Its debug registers are rebuilt, so that an event closed from another
+/// thread goes now: the caller loads them after this.
 pub(super) fn switch_in(cpu: usize, control: &Control) {
     let mut events = control.events.lock();
     if events.list.is_empty() {
         return;
     }
     let events = &mut *events;
+    if events.list.iter().any(|a| matches!(a.event.spec.kind, Kind::Breakpoint { .. })) {
+        arm(control, &events.list);
+    }
     events.since = cpu::rdtsc();
     let moved = events.cpu.replace(cpu).is_some_and(|before| before != cpu);
     let many = events.list.len();
@@ -162,8 +182,9 @@ pub(super) fn switch_in(cpu: usize, control: &Control) {
     pmu::set_rdpmc(cpu, rdpmc);
 }
 
-/// The thread leaves the CPU: what was counted goes to its events. Interrupts are off.
-pub(super) fn switch_out(cpu: usize, control: &Control) {
+/// The thread leaves the CPU: what was counted goes to its events. Interrupts are off. `switched`: a context switch
+/// that the program sees, not one of the kernel's own (saving the registers, a stop for a moment, a counter's turn).
+pub(super) fn switch_out(cpu: usize, control: &Control, switched: bool) {
     let mut events = control.events.lock();
     if events.list.is_empty() {
         return;
@@ -180,7 +201,7 @@ pub(super) fn switch_out(cpu: usize, control: &Control) {
         let (running, add) = match event.spec.kind {
             Kind::Hardware(_) => (counted.is_some(), counted.unwrap_or(0)),
             Kind::Software(CPU_CLOCK | TASK_CLOCK) => (true, time),
-            Kind::Software(CONTEXT_SWITCHES) => (true, 1),
+            Kind::Software(CONTEXT_SWITCHES) => (true, u64::from(switched)),
             _ => (true, 0),
         };
         if running {
@@ -192,18 +213,16 @@ pub(super) fn switch_out(cpu: usize, control: &Control) {
     pmu::set_rdpmc(cpu, false);
 }
 
-/// The debug registers the breakpoints of the list ask for: the n-th breakpoint has slot n.
+/// The debug registers the breakpoints of the list ask for.
 fn watches(list: &[Attached]) -> Watches {
     let mut watches = Watches::default();
-    let breakpoints = list.iter().filter_map(|a| match a.event.spec.kind {
-        Kind::Breakpoint { address, condition } if !a.event.dead.load(Ordering::Relaxed) => {
-            Some((address, condition, a.event.enabled()))
+    for a in list {
+        let Kind::Breakpoint { address, condition } = a.event.spec.kind else { continue };
+        let slot = usize::from(a.slot);
+        if slot < BREAKPOINTS && !a.event.dead.load(Ordering::Relaxed) {
+            watches.address[slot] = address;
+            watches.control |= u64::from(a.event.enabled()) << (2 * slot) | u64::from(condition) << (16 + 4 * slot);
         }
-        _ => None,
-    });
-    for (slot, (address, condition, on)) in breakpoints.take(BREAKPOINTS).enumerate() {
-        watches.address[slot] = address;
-        watches.control |= u64::from(on) << (2 * slot) | u64::from(condition) << (16 + 4 * slot);
     }
     watches
 }
@@ -246,7 +265,12 @@ pub fn add_event(control: &Control, spec: Spec) -> Result<Arc<Event>, i64> {
                             false => list.push(a),
                         }
                     }
-                    list.push(Attached { event: event.clone(), counter: NO_COUNTER, active: false });
+                    let taken = |slot: u8| list.iter().any(|a| a.slot == slot);
+                    let slot = match spec.kind {
+                        Kind::Breakpoint { .. } => (0..BREAKPOINTS as u8).find(|&s| !taken(s)).unwrap_or(NO_SLOT),
+                        _ => NO_SLOT,
+                    };
+                    list.push(Attached { event: event.clone(), counter: NO_COUNTER, active: false, slot });
                     core::mem::swap(&mut events.list, &mut list);
                     arm(control, &events.list);
                     false
@@ -304,21 +328,31 @@ pub(super) fn inherit(child: &Control) {
     let Some(parent) = super::control::control(None) else { return };
     let mut list = Vec::with_capacity(MOST);
     for a in parent.events.lock().list.iter().filter(|a| a.event.spec.inherit) {
-        list.push(Attached { event: a.event.clone(), counter: NO_COUNTER, active: false });
+        list.push(Attached { event: a.event.clone(), counter: NO_COUNTER, active: false, slot: a.slot });
     }
     let mut events = child.events.lock();
     events.list = list;
     arm(child, &events.list);
 }
 
-/// `execve`: events that wait for it start.
-pub fn enable_on_exec() {
+/// `execve`: events that wait for it start, those that end with the old program go.
+pub fn on_exec() {
     let Some(control) = super::control::control(None) else { return };
+    // nothing is allocated or freed under the lock
+    let (mut kept, mut gone) = (Vec::with_capacity(MOST), Vec::with_capacity(MOST));
     control.with_state(|_, _| {
-        let events = control.events.lock();
-        for a in events.list.iter().filter(|a| a.event.spec.enable_on_exec) {
-            a.event.enabled.store(true, Ordering::Relaxed);
+        let mut events = control.events.lock();
+        for a in events.list.drain(..) {
+            if a.event.spec.remove_on_exec {
+                gone.push(a);
+                continue;
+            }
+            if a.event.spec.enable_on_exec {
+                a.event.enabled.store(true, Ordering::Relaxed);
+            }
+            kept.push(a);
         }
+        core::mem::swap(&mut events.list, &mut kept);
         arm(&control, &events.list);
     });
 }
@@ -345,10 +379,8 @@ pub fn breakpoint_hits() -> Option<Vec<Arc<Event>>> {
     if !any || status & 0xF == 0 || status & 1 << 14 != 0 {
         return None;
     }
-    let live = |a: &&Attached| !a.event.dead.load(Ordering::Relaxed);
-    let slots = events.list.iter().filter(live).filter(|a| matches!(a.event.spec.kind, Kind::Breakpoint { .. }));
-    for (slot, a) in slots.take(BREAKPOINTS).enumerate() {
-        if status >> slot & 1 != 0 && a.event.enabled() {
+    for a in &events.list {
+        if a.slot < BREAKPOINTS as u8 && status >> a.slot & 1 != 0 && a.event.enabled() {
             a.event.count.fetch_add(1, Ordering::Relaxed);
             hit.push(a.event.clone());
         }
