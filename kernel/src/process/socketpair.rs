@@ -87,7 +87,7 @@ impl Process {
     }
 
     /// The addresses of a loopback connection, if the descriptor is one.
-    fn loop_names(&mut self, descriptor: u64) -> Option<Names> {
+    pub(super) fn loop_names(&mut self, descriptor: u64) -> Option<Names> {
         self.file(descriptor)?.pipe.as_ref()?.names
     }
 

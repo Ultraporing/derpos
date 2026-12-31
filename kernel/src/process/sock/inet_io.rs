@@ -38,7 +38,7 @@ impl Process {
     }
 
     /// Runs `call`, which may wait for the network, without the process lock.
-    fn unlocked<T>(&mut self, call: impl FnOnce() -> T) -> T {
+    pub(super) fn unlocked<T>(&mut self, call: impl FnOnce() -> T) -> T {
         self.own.unlock();
         let result = call();
         self.own.lock();
@@ -329,7 +329,8 @@ impl Process {
     }
 
     fn broken_pipe(&mut self, flags: u64) -> i64 {
-        if flags & MSG_NOSIGNAL == 0 {
+        // a Windows program has no SIGPIPE
+        if flags & MSG_NOSIGNAL == 0 && !self.windows {
             self.send_signal(self.id as i64, 13); // SIGPIPE
         }
         EPIPE

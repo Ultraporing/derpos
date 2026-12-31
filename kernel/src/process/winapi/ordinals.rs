@@ -1,8 +1,10 @@
 //! Imports by ordinal: the well-known numbers of the system's DLLs, and the name of a stub for the rest.
 
 /// The function a well-known ordinal of a system DLL stands for (`stem` is the module name in lower case).
-pub(super) fn known(stem: &str, ordinal: u64) -> Option<&'static str> {
+pub(in crate::process) fn known(stem: &str, ordinal: u64) -> Option<&'static str> {
     let table: &[(u64, &str)] = match stem {
+        // wsock32 has three functions at other numbers
+        "wsock32" if (10..=12).contains(&ordinal) => WSOCK32,
         "ws2_32" | "wsock32" => WS2_32,
         "oleaut32" => OLEAUT32,
         "comctl32" => &[(17, "InitCommonControls")],
@@ -54,6 +56,8 @@ static WS2_32: &[(u64, &str)] = &[
     (116, "WSACleanup"),
     (151, "__WSAFDIsSet"),
 ];
+
+static WSOCK32: &[(u64, &str)] = &[(10, "inet_addr"), (11, "inet_ntoa"), (12, "ioctlsocket")];
 
 static OLEAUT32: &[(u64, &str)] = &[
     (2, "SysAllocString"),

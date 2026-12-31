@@ -11,7 +11,9 @@ pub fn g_net(r: &mut R) {
     let tdisk = r.work.join("net.img");
     let _ = fs::remove_file(&tdisk);
     let musl = project_root().join("userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std");
-    let mut files = vec![s_(&tdisk), format!("MUSL.ELF={}", musl.display())];
+    let winstd = project_root().join("userland/windows/winstd/target/release/hello-winstd.exe");
+    let mut files =
+        vec![s_(&tdisk), format!("MUSL.ELF={}", musl.display()), format!("WINSTD.EXE={}", winstd.display())];
     if let Some(t) = &tls {
         files.push(format!("CA.DER={}", t.ca.display()));
     }
@@ -61,17 +63,23 @@ pub fn g_net(r: &mut R) {
     let local = p.add(steps!["mount d0p1", "dhcp", "run musl.elf loopback", "run musl.elf ping"]);
     let serve = p.add(steps!["mount d0p1", "run --listen musl.elf serve 8080"]);
     let closed = p.add(steps!["mount d0p1", "run musl.elf serve 8081"]);
+    let windows = p.add(steps!["mount d0p1", "dhcp", format!("run --listen winstd.exe net {web_port} {echo}")]);
+    let window_serve = p.add(steps!["mount d0p1", "run --listen winstd.exe netserve 8082"]);
+    let window_closed = p.add(steps!["mount d0p1", "run winstd.exe netserve 8083"]);
     let asked = ask_server(inbound);
+    let window_inbound = free_port();
+    let window_asked = ask_server(window_inbound);
     let mut extra = sv!["-cpu", "max"];
     extra.extend(r.ide("net.img", false));
     extra.extend(sv![
         "-netdev",
-        format!("user,id=n0,hostfwd=tcp:127.0.0.1:{inbound}-:8080"),
+        format!("user,id=n0,hostfwd=tcp:127.0.0.1:{inbound}-:8080,hostfwd=tcp:127.0.0.1:{window_inbound}-:8082"),
         "-device",
         "e1000,netdev=n0"
     ]);
     let all = r.boot(extra, p.steps);
     let answered = asked.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+    let window_answered = window_asked.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
 
     let o = all.seg(web);
     r.check("network card found", o[0].contains("e1000") && o[0].contains("link up"));
@@ -148,6 +156,16 @@ pub fn g_net(r: &mut R) {
             && refused.matches("refused: this program").count() == 1,
     );
 
+    windows_sockets(r, &all.seg(windows)[2]);
+    let (served, refused) = (&all.seg(window_serve)[1], &all.seg(window_closed)[1]);
+    r.check(
+        "Winsock: a listening port is reached from the network only with --listen",
+        window_answered
+            && served.contains("net served 10.0.2.2")
+            && refused.contains("net serve failed: Some(10013)")
+            && refused.contains("refused: this program"),
+    );
+
     match https {
         None => r.say("SKIP https (no openssl)".to_string()),
         Some(h) => {
@@ -172,6 +190,20 @@ pub fn g_net(r: &mut R) {
             );
         }
     }
+}
+
+/// The output of `winstd.exe net` (`userland/windows/winstd/src/net.rs`).
+fn windows_sockets(r: &mut R, out: &str) {
+    let said = |words: &[&str]| words.iter().all(|w| out.contains(&format!("net {w} ok")));
+    r.check("Winsock: TCP and UDP to the network", said(&["tcp", "udp"]));
+    r.check("Winsock: servers and clients over 127.0.0.1 and ::1, threads, copied sockets", said(&["loop4", "loop6"]));
+    r.check("Winsock: non-blocking mode, timeouts, refused and cut datagrams; names", said(&["modes", "names"]));
+    r.check("Winsock: select, WSAPoll and event objects", said(&["select", "events"]));
+    r.check("Winsock: bad pointers, lengths and sockets are refused, sockets per program limited", said(&["hostile"]));
+    r.check(
+        "Winsock: closesocket ends waiting calls, a blocking send sends all, the last WSACleanup closes",
+        said(&["details", "wakes", "bulk", "cleanup"]),
+    );
 }
 
 pub fn g_net_virtio(r: &mut R) {

@@ -134,7 +134,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`, file mappings (`CreateFileMapping`,
   `MapViewOfFile`, ...; see below)
 - Threads with thread local storage, also in DLLs; TLS callbacks
-- Imports by ordinal: from a DLL file via its export table; the well-known numbers of ws2_32 and oleaut32 by name
+- Imports by ordinal: from a DLL file via its export table; the well-known numbers of ws2_32, wsock32 and oleaut32 by name
 - Events, semaphores, mutexes, waitable timers, `WaitForSingleObject`/`WaitForMultipleObjects`
 - One-time initialization (`InitOnce...`)
 - The thread pool (work, timer and wait objects, cleanup groups, `QueueUserWorkItem`) and `SignalObjectAndWait`: all pools
@@ -153,10 +153,17 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `SystemFunction036`/`CryptGenRandom`, COM start-up (`CoInitializeEx`, `CoTaskMemAlloc`; no class is registered, so
   `CoCreateInstance` fails with `REGDB_E_CLASSNOTREG`). Console calls (`GetConsoleScreenBufferInfo`,
   `SetConsoleTextAttribute`, ...) fail with "invalid handle", like for a redirected console
-- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa`,
-  `inet_pton`, `inet_ntop` (IPv4 and IPv6), `__WSAFDIsSet` and `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
-  `gethostbyname` with `WSAHOST_NOT_FOUND`, the service and protocol lookups find nothing, all other calls with `WSAENOTSOCK`. A program that can live without a
-  network starts; none can use one yet
+- Network (#312): Winsock (`ws2_32` and `wsock32`, 32 and 64 bit) on the same sockets, rights and limits as Linux
+  programs ([linux-programs.md](linux-programs.md)): TCP and UDP over IPv4, loopback over IPv4 and IPv6, `connect`,
+  `bind`, `listen`, `accept`, `send`/`recv` and their `WSA` forms without overlapped I/O, `shutdown`, the usual socket
+  options, non-blocking mode, `select`, `WSAPoll`, event objects (`WSAEventSelect` and its companions), `getaddrinfo`,
+  `gethostbyname` (IPv4 names from the DNS server; `localhost` and `derpos` without it). The network reaches a program
+  only if it was started with `run --listen`, ports below 1024 are not bound, and a program has at most 16 sockets and
+  4 network connections. A child process has Winsock of its own; loopback works between it and its parent.
+  Not there: `WSAAsyncSelect` and the other window message forms, overlapped socket I/O and completion ports on
+  sockets, event objects noticed by `WaitForSingleObject`/`WaitForMultipleObjects` (use
+  `WSAWaitForMultipleEvents`), raw sockets, IPv6 beyond loopback, 16-bit `winsock`. A non-blocking `connect` to
+  another machine finishes before it returns
 - Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
   and sound input calls say there is no device, `joyGetPosEx` fails; sound output see below), `version` (no file has version data),
   `imm32` (no input context), `setupapi` and `hid` (no device set, `HidD_GetHidGuid` is real), and user32/gdi32:

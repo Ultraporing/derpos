@@ -81,6 +81,7 @@ impl Process {
             || self.own.exiting.load(Ordering::Acquire)
             || self.replaced()
             || self.stopped32()
+            || self.winx.wait_closed()
             || self.waking_signals() != 0
     }
 

@@ -69,7 +69,7 @@ pub(super) const MORE_API: &[&str] = &[
     "RegFlushKey",
     "RegQueryInfoKeyA",
     "RegQueryInfoKeyW",
-    // ws2_32 without a network (winsock.rs)
+    // ws2_32 (winsock/)
     "WSASocketA",
     "WSAAccept",
     "WSAConnect",
@@ -89,6 +89,19 @@ pub(super) const MORE_API: &[&str] = &[
     "getprotobyname",
     "getprotobynumber",
     "gethostbyaddr",
+    "WSADuplicateSocketA",
+    "WSADuplicateSocketW",
+    "WSACreateEvent",
+    "WSACloseEvent",
+    "WSASetEvent",
+    "WSAResetEvent",
+    "WSAEnumNetworkEvents",
+    "WSAWaitForMultipleEvents",
+    "WSAAsyncSelect",
+    "WSAAsyncGetHostByName",
+    "WSACancelAsyncRequest",
+    "WSAGetOverlappedResult",
+    "getnameinfo",
     // comctl32 (commoncontrols.rs)
     "InitCommonControls",
     "InitCommonControlsEx",
