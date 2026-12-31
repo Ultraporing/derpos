@@ -119,7 +119,7 @@ pub struct Native {
     pub ext: Ext, // scroll bars and size limits (native_ext.rs)
 }
 
-static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
+pub(super) static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
 /// What one program may have open at once.
 const WINDOWS_PER_PROGRAM: usize = 64;
 /// Memory device contexts one program may have at once.
@@ -392,34 +392,7 @@ pub fn close_all(owner: u32) {
     }
 }
 
-/// The next message for a program: an event of one of its windows, a timer that is due, or a paint request.
-/// Returns the window and the message. As on Windows, a thread gets the messages of the windows it made.
-pub fn next_message(owner: u32, filter: Option<u32>, now: u64) -> Option<(u32, Event)> {
-    let thread = crate::task::current_tid();
-    let mut table = TABLE.lock();
-    let mine = |w: &Native| {
-        w.owner == owner && w.thread == thread && !w.closed && !w.system && filter.is_none_or(|f| f == w.id)
-    };
-    for w in table.iter_mut().filter(|w| mine(w)) {
-        if let Some(event) = w.events.pop_front() {
-            return Some((w.id, event));
-        }
-    }
-    for w in table.iter_mut().filter(|w| mine(w)) {
-        for timer in w.timers.iter_mut() {
-            if now >= timer.2 {
-                timer.2 = now + timer.1;
-                return Some((w.id, Event::new(WM_TIMER, timer.0, timer.3)));
-            }
-        }
-    }
-    for w in table.iter_mut().filter(|w| mine(w)) {
-        if w.paint {
-            return Some((w.id, Event::new(WM_PAINT, 0, 0)));
-        }
-    }
-    None
-}
+pub use super::native_queue::{first_message, next_message};
 
 /// A key typed in the window of program `id`: first the program's own key hook, then as the messages a Windows
 /// program expects (`WM_KEYDOWN` with a virtual key code, `WM_CHAR` with the character).

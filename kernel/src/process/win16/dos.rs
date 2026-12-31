@@ -2,8 +2,19 @@
 //! program's own descriptors (DOS handle 5 is descriptor 3), so the rules of Windows programs about where they may
 //! write hold here too.
 
+use super::api::{Call, Far as At, Function, function};
 use super::*;
 use alloc::string::String;
+
+/// KERNEL's file functions: the DOS calls behind a function call.
+pub(super) const API: &[Function] = &[
+    function("KERNEL", 81, "_LCLOSE", 2, l_close),
+    function("KERNEL", 82, "_LREAD", 8, l_read),
+    function("KERNEL", 83, "_LCREAT", 6, l_create),
+    function("KERNEL", 84, "_LLSEEK", 8, l_seek),
+    function("KERNEL", 85, "_LOPEN", 6, l_open),
+    function("KERNEL", 86, "_LWRITE", 8, l_write),
+];
 
 /// Handles 5 and up are files: descriptor = handle - 2.
 const FIRST_FILE: u16 = 5;
@@ -190,6 +201,52 @@ impl Process {
         (r.ax, r.dx) = (at as u16, (at >> 16) as u16);
         Ok(())
     }
+}
+
+/// Runs DOS function `ax`; None if it fails (`HFILE_ERROR` then).
+fn run(call: &mut Call, ax: u16, bx: u16, cx: u16, at: At) -> Option<Registers> {
+    let mut r = Registers { ax, bx, cx, dx: at.offset, ds: at.segment, es: 0, carry: false };
+    call.process.dos(&mut r)?;
+    (!r.carry).then_some(r)
+}
+
+const FAILED: u32 = 0xFFFF;
+
+fn l_open(call: &mut Call) -> Option<u32> {
+    let (mode, path) = (call.word(0)?, call.far(2)?);
+    // the low bits are the access, as DOS takes them; the sharing bits are ignored
+    Some(run(call, 0x3D00 | mode & 3, 0, 0, path).map_or(FAILED, |r| r.ax as u32))
+}
+
+fn l_create(call: &mut Call) -> Option<u32> {
+    let (attributes, path) = (call.word(0)?, call.far(2)?);
+    Some(run(call, 0x3C00, 0, attributes, path).map_or(FAILED, |r| r.ax as u32))
+}
+
+fn l_close(call: &mut Call) -> Option<u32> {
+    let handle = call.word(0)?;
+    Some(run(call, 0x3E00, handle, 0, At::default()).map_or(FAILED, |_| 0))
+}
+
+fn l_read(call: &mut Call) -> Option<u32> {
+    let (count, buffer, handle) = (call.word(0)?, call.far(2)?, call.word(6)?);
+    Some(run(call, 0x3F00, handle, count, buffer).map_or(FAILED, |r| r.ax as u32))
+}
+
+fn l_write(call: &mut Call) -> Option<u32> {
+    let (count, buffer, handle) = (call.word(0)?, call.far(2)?, call.word(6)?);
+    Some(run(call, 0x4000, handle, count, buffer).map_or(FAILED, |r| r.ax as u32))
+}
+
+/// _llseek(file, offset, origin): the new position.
+fn l_seek(call: &mut Call) -> Option<u32> {
+    let (whence, offset, handle) = (call.word(0)?, call.long(2)?, call.word(6)?);
+    if whence > 2 {
+        return Some(u32::MAX);
+    }
+    let at = At { segment: 0, offset: offset as u16 };
+    let found = run(call, 0x4200 | whence, handle, (offset >> 16) as u16, at);
+    Some(found.map_or(u32::MAX, |r| (r.dx as u32) << 16 | r.ax as u32))
 }
 
 /// AH=2Ah: the date; AH=2Ch: the time.

@@ -3,6 +3,7 @@
 //! The program sees its memory at 0..4 GiB; the kernel reaches the same page directories at `BASE + address`, so
 //! everything that reads and writes a program's memory works for them unchanged.
 
+use super::environ::{STRING, STRINGS};
 use super::*;
 
 /// What a 32 bit program can address.
@@ -149,8 +150,8 @@ impl Process {
         Ok(Image32 { entry, end, headers: headers_at, count, interpreter })
     }
 
-    /// The stack as the i386 ABI expects it: argc, argv, null, envp null, auxv. Returns the user's stack pointer.
-    pub(super) fn compat_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+    /// The stack as the i386 ABI expects it: argc, argv, null, envp, null, auxv. Returns the user's stack pointer.
+    pub(super) fn compat_stack(&mut self, arguments: &[&str], env: &[Vec<u8>]) -> Result<u64, &'static str> {
         let mut at = STACK_TOP32 - STACK_SIZE;
         while at < STACK_TOP32 {
             self.map(BASE + at, true, false)?;
@@ -158,19 +159,31 @@ impl Process {
         }
         let mut top = STACK_TOP32;
         let mut words = alloc::vec![0u32];
-        for argument in arguments.iter().take(32) {
-            let mut text: Vec<u8> = argument.bytes().take(256).collect();
-            text.push(0);
-            top -= text.len() as u64;
-            self.copy_in(BASE + top, &text, true, false)?;
-            words.push(top as u32);
-        }
+        // half the stack is the most the strings and their pointers may take; what is beyond that is left out
+        let floor = STACK_TOP32 - STACK_SIZE / 2;
+        let arguments = arguments.iter().take(STRINGS).map(|a| a.as_bytes());
+        let mut strings = |list: &mut dyn Iterator<Item = &[u8]>, words: &mut Vec<u32>| -> Result<(), &'static str> {
+            for string in list {
+                let mut text: Vec<u8> = string.iter().copied().take(STRING).collect();
+                text.push(0);
+                if top - (text.len() as u64) < floor {
+                    break;
+                }
+                top -= text.len() as u64;
+                self.copy_in(BASE + top, &text, true, false)?;
+                words.push(top as u32);
+            }
+            Ok(())
+        };
+        strings(&mut arguments.into_iter(), &mut words)?;
         words[0] = words.len() as u32 - 1;
+        words.push(0);
+        strings(&mut env.iter().take(STRINGS).map(Vec::as_slice), &mut words)?;
         top -= 16;
         self.copy_in(BASE + top, &super::syscalls::random_bytes::<16>(), true, false)?;
         let [headers, _, count, entry, linker] = self.aux.map(|v| v as u32);
-        // argv and envp end; AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY, AT_BASE, AT_PAGESZ, AT_RANDOM, AT_SECURE, AT_NULL
-        words.extend_from_slice(&[0, 0, 3, headers, 4, 32, 5, count, 9, entry, 7, linker]);
+        // envp ends; AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY, AT_BASE, AT_PAGESZ, AT_RANDOM, AT_SECURE, AT_NULL
+        words.extend_from_slice(&[0, 3, headers, 4, 32, 5, count, 9, entry, 7, linker]);
         words.extend_from_slice(&[6, PAGE as u32, 25, top as u32, 23, 0, 0, 0]);
         top = (top - words.len() as u64 * 4) & !15;
         let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();

@@ -28,6 +28,7 @@ pub mod native_menu;
 pub mod native_mouse;
 pub mod native_notify;
 pub mod native_place;
+mod native_queue;
 pub mod native_scroll;
 pub mod native_tabs;
 mod native_widgets;
@@ -270,17 +271,6 @@ impl Desktop<'_> {
             let content = window.content();
             native_place::followed(id, (content.x, content.y));
         }
-    }
-
-    /// The pointer in a program's window: client coordinates for its messages (the picture may be scaled).
-    fn native_point(&self, window: &Window) -> Option<u64> {
-        let App::Native(id) = window.app else { return None };
-        let size = self.natives.iter().find(|n| n.0 == id).map(|n| (n.2, n.3))?;
-        let shown = window::shown(id, window.content(), size);
-        let back =
-            |at: i32, from: i32, to: i32| (i64::from(at) * i64::from(to) / i64::from(from.max(1))) as u64 & 0xFFFF;
-        (shown.contains(self.x, self.y) && window.content().contains(self.x, self.y))
-            .then(|| back(self.y - shown.y, shown.h, size.1) << 16 | back(self.x - shown.x, shown.w, size.0))
     }
 
     /// Taskbar buttons of the open windows, in a fixed order.

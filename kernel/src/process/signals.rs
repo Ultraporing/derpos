@@ -54,6 +54,9 @@ pub(super) struct After {
 impl Process {
     /// The signals that wait for this thread and are not blocked. Cheap as long as none was sent.
     pub(super) fn ready_signals(&self) -> u64 {
+        if self.own.alarm.load(Ordering::Relaxed) != 0 {
+            self.ring();
+        }
         let shared = self.own.pending.load(Ordering::Acquire);
         let directed = self.own.targets.any();
         if shared == 0 && !directed {

@@ -3,10 +3,12 @@
 ## Unreleased
 
 - Windows programs (#240, part), 64 and 32 bit: scroll bars (`WS_HSCROLL`, `WS_VSCROLL`, `SCROLLBAR` controls, `SetScrollInfo` and friends), tab controls, list views (report), editable combo boxes, focus messages (`WM_SETFOCUS`, `WM_ACTIVATE`, `EN_SETFOCUS` and the like), `WM_GETMINMAXINFO`, and `ShowWindow` hides and shows controls.
+- Linux programs: `ping` works (ICMP and ICMPv6 ping sockets, datagram and raw; only echo requests leave the machine), `alarm`, `setitimer` and `getitimer` send `SIGALRM`, `setuid`/`setgid`/`capget` answer, and 32-bit programs get an environment and as many arguments as 64-bit ones (#254).
 - Hardening (#234, part): the identity map of all memory is out of every program's page tables and out of the kernel's own; only firmware calls, Linux driver modules and the start of the other processors run with it. Programs that are not position independent can now use 2 MiB to 1 GiB on every machine (no memory is set aside for them any more, and `memmap` no longer reports a range). The kernel image's pages have their section's rights (none writable and executable). A Windows program could make the loader write through the kernel's huge pages with a forged TLS index; that is refused. `security` shows the state.
 - 32-bit Windows programs can start child processes (`CreateProcess`, wait, exit codes, inherited handles and pipes,
   `TerminateProcess`), and 32 and 64 bit programs start each other. A child left suspended ends with the program that
   started it (#235).
+- 16-bit Windows programs (#239, part): modeless dialogs (`CreateDialog`, `IsDialogMessage`), keyboard accelerators, `FindResource`/`LoadResource`, the `_lopen` family of file functions and `MoveWindow`.
 - DOS programs (#237): the CGA graphics modes 4, 5 and 6 work; VGA detection (INT 10h 1A00h, 12h) answers; arrow and function keys reach programs that read through INT 21h; Shift, Ctrl and Alt no longer put empty keys into the buffer and show in the shift flags; the BIOS keyboard buffer is in the data area; INT 21h 0Ch flushes and reads; INT 15h 86h really waits and INT 1Ah 02h/04h give time and date.
 - 32-bit Windows programs have exception handling: faults and `RaiseException` reach the handlers at `fs:[0]`
   (`__try`, C++ exceptions of Microsoft's compiler, vectored handlers, the unhandled exception filter), and what

@@ -5,6 +5,7 @@
 //! The program calls KERNEL, USER and GDI through thunks that raise `int 0x80` (`api.rs`); its `int 21h` faults and
 //! is served as a DOS call (`dos.rs`).
 
+mod accel;
 mod api;
 mod controls;
 mod dialog;
@@ -18,6 +19,7 @@ mod menus;
 mod messages;
 mod resources;
 mod user;
+mod window;
 
 pub(super) use image::is_ne;
 
@@ -66,7 +68,7 @@ pub(super) struct Start {
 
 /// Checks of the local heap, for `selftest`.
 pub(super) fn selftest() -> bool {
-    memory::selftest() && format::selftest()
+    memory::selftest() && format::selftest() && accel::selftest()
 }
 
 impl Process {

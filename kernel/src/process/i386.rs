@@ -9,31 +9,41 @@ use crate::cpu::UserDesc;
 
 /// The i386 number, the 64 bit one and which of the six arguments are pointers (bit n: argument n).
 const CALLS: &[(u32, u64, u8)] = &[
-    (1, 60, 0),    // exit
-    (3, 0, 2),     // read
-    (4, 1, 2),     // write
-    (5, 2, 1),     // open
-    (6, 3, 0),     // close
-    (10, 87, 1),   // unlink
-    (20, 39, 0),   // getpid
-    (33, 21, 1),   // access
-    (38, 82, 3),   // rename
-    (39, 83, 1),   // mkdir
-    (40, 84, 1),   // rmdir
-    (41, 32, 0),   // dup
-    (42, 22, 1),   // pipe
-    (45, 12, 1),   // brk
-    (54, 16, 4),   // ioctl
-    (63, 33, 0),   // dup2
-    (91, 11, 1),   // munmap
-    (122, 63, 1),  // uname
-    (125, 10, 1),  // mprotect
-    (145, 19, 2),  // readv (32 bit vectors, see `vectored`)
-    (146, 20, 2),  // writev
-    (118, 74, 0),  // fsync
-    (133, 81, 0),  // fchdir
-    (12, 80, 1),   // chdir
-    (37, 62, 0),   // kill
+    (1, 60, 0),   // exit
+    (3, 0, 2),    // read
+    (4, 1, 2),    // write
+    (5, 2, 1),    // open
+    (6, 3, 0),    // close
+    (10, 87, 1),  // unlink
+    (20, 39, 0),  // getpid
+    (33, 21, 1),  // access
+    (38, 82, 3),  // rename
+    (39, 83, 1),  // mkdir
+    (40, 84, 1),  // rmdir
+    (41, 32, 0),  // dup
+    (42, 22, 1),  // pipe
+    (45, 12, 1),  // brk
+    (54, 16, 4),  // ioctl
+    (63, 33, 0),  // dup2
+    (91, 11, 1),  // munmap
+    (122, 63, 1), // uname
+    (125, 10, 1), // mprotect
+    (145, 19, 2), // readv (32 bit vectors, see `vectored`)
+    (146, 20, 2), // writev
+    (118, 74, 0), // fsync
+    (133, 81, 0), // fchdir
+    (12, 80, 1),  // chdir
+    (37, 62, 0),  // kill
+    (27, 37, 0),  // alarm
+    // the ids and capabilities of root (extra.rs)
+    (203, 113, 0),
+    (204, 114, 0),
+    (208, 117, 0),
+    (210, 119, 0),
+    (213, 105, 0),
+    (214, 106, 0),
+    (184, 125, 0b11),
+    (185, 126, 0b11),
     (64, 110, 0),  // getppid
     (158, 24, 0),  // sched_yield
     (168, 7, 1),   // poll
@@ -97,7 +107,11 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     }
     if let Some(result) = super::i386_calls::translated(number, raw) {
         frame.saved[14] = result as u32 as u64;
-        return killed(frame);
+        let mut after = After::default();
+        if result == EINTR && super::i386_sock::covers(number) && super::i386_sock::restarts(number, raw) {
+            after.restart = Some(number as u64);
+        }
+        return killed_for(current(), frame, after);
     }
     let mut a = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
     let answer = match number {
@@ -143,12 +157,26 @@ pub fn syscall32(frame: &mut Frame) -> bool {
         let result = frame.saved[14] as u32 as u64;
         frame.saved = saved;
         frame.saved[14] = result;
-        if result as u32 as i32 as i64 == EINTR && restartable32(number, saved[10] as u32 as u64) {
+        let timed = matches!(number, 3 | 145) && timed_receive(raw[0]);
+        if result as u32 as i32 as i64 == EINTR && restartable32(number, saved[10] as u32 as u64) && !timed {
             after.restart = Some(number as u64);
         }
     }
     // signals only now: `syscall` leaves them to this, a handler must not see the translated registers
     ended || killed_for(current(), frame, after)
+}
+
+/// Is `descriptor` a socket with a receive timeout, whose `read` does not start again?
+fn timed_receive(descriptor: u64) -> bool {
+    let Some(process) = current() else { return false };
+    cpu::sti();
+    // SAFETY: the process outlives the call (`run` waits for its threads), as in `syscall`
+    let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
+    own.lock();
+    let timed = process.has_receive_timeout(0, descriptor);
+    own.unlock();
+    cpu::cli();
+    timed
 }
 
 /// set_thread_area: the program's thread local storage, a data segment that it then loads into GS.

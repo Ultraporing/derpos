@@ -65,6 +65,7 @@ pub const GUI_WIN: Group = Group {
         "desktop: MessageBox of a Windows program waits for a button",
         "desktop: a 16 bit Windows program opens a window and runs its message loop",
         "desktop: a 16 bit Windows program's menu, button, modal dialog and controls",
+        "desktop: a 16 bit Windows program's modeless dialog, accelerators and MoveWindow",
         "desktop: menus, controls, dialogs and minimising of a Windows program",
         "desktop: keyboard navigation in menus and dialogs of a Windows program",
         "desktop: combo box, progress bar, status bar and MENUEX of a Windows program",

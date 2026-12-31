@@ -79,6 +79,10 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run zchild32.exe bad",
         "run zchild64.exe bad",
         "echo alive",
+        "mount d0p1 -w",
+        "run znersc.exe",
+        "mount d0p1",
+        "run xlibc.elf timers",
     ]
 }
 
@@ -233,6 +237,11 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit Windows program with a DLL: exports, DllMain, thread local storage, GetProcAddress",
         dlls.iter().all(|w| o[43].contains(w)),
     );
+    let timers = ["libc: env ok", "libc: root ok", "libc: timers ok", "libc: env handed on ok"];
+    r.check(
+        "32 bit program: environment, also across execv, alarm and setitimer",
+        timers.iter().all(|w| o[77].contains(w)),
+    );
     let maps = ["libc: room ok", "libc: hint ok", "libc: noreplace ok", "libc: bad hints ok", "exit code 7"];
     r.check("32 bit program: mmap follows address hints", maps.iter().all(|w| o[45].contains(w)));
     r.check(
@@ -363,6 +372,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         !crate::c32::available() || o[68].contains("exit code -1073741787") && !o[68].contains("NOT STOPPED"),
     );
     children_checks(r, o);
+    win16_checks(r, o);
 }
 
 /// `userland/windows/children` prints the same on Windows, except that there is no limit and nobody ends the child
@@ -400,5 +410,13 @@ fn children_checks(r: &mut R, o: &Outs) {
     r.check(
         "Windows programs: bad pointers to CreateProcess and CreatePipe and handles of other processes are refused",
         refused(&o[71]) && refused(&o[72]) && o[73].contains("alive"),
+    );
+}
+
+fn win16_checks(r: &mut R, o: &Outs) {
+    let loaded = ["rcdata says hi|", "named type too|", "FILE|", "loaded ok", "exit code 8"];
+    r.check(
+        "16 bit program: loaded resources, file functions and accelerator tables",
+        loaded.iter().all(|w| o[75].contains(w)) && o[75].matches("rcdata says hi|").count() == 2,
     );
 }
