@@ -159,7 +159,15 @@ impl Control {
                         // SAFETY: the user frame of a thread that is off its CPU
                         true => self.waiting_frame(unsafe { &*frame }, |seen| act(seen, &mut user.fpu)),
                         // SAFETY: as above
-                        false => act(unsafe { &mut *frame }, &mut user.fpu).0,
+                        false => {
+                            let frame = unsafe { &mut *frame };
+                            let (result, set) = act(frame, &mut user.fpu);
+                            // parked on its way out of a system call: `sysret` would overwrite a set rcx and r11
+                            if set != 0 && frame.vector == cpu::SYSCALL_MARK as u64 {
+                                frame.vector = 0x81; // `iretq`
+                            }
+                            result
+                        }
                     })
                 }
             };
