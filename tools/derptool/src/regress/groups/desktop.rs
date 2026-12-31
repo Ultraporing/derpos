@@ -57,6 +57,8 @@ pub const GUI_WIN: Group = Group {
     weight: 60,
     checks: &[
         "desktop: a Windows program opens a window, gets clicks and keys",
+        "desktop: the controls, scroll bars and focus messages of a Windows program",
+        "desktop: the same controls for a 32 bit Windows program",
         "desktop: a 32 bit Windows program opens a window, paints, runs its message loop and gets input",
         "desktop: a 32 bit Windows program's menu, accelerator, dialog from resources and message box",
         "desktop: exceptions leave a 32 bit window procedure, more often than its calls may nest",

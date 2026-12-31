@@ -1,8 +1,11 @@
-//! The messages of combo boxes, progress bars and status bars (gui/native_common.rs), and `InitCommonControls`.
+//! The messages of combo boxes, progress bars and status bars (gui/native_common.rs), which of the other common
+//! controls a message is for (tabcalls.rs, listcalls.rs), and `InitCommonControls`.
 
 use super::*;
 use crate::gui::native_children as children;
 use crate::gui::native_common::{self as common, COMBO, PARTS, PROGRESS, STATUS};
+use crate::gui::native_listview::LISTVIEW;
+use crate::gui::native_tabs::TAB;
 
 const CB_ERR: u64 = u64::MAX;
 
@@ -23,6 +26,11 @@ fn combo(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -
                 p.put_wide(lparam, units + 1, &text);
             }
             units
+        }
+        // CB_FINDSTRING, CB_SELECTSTRING, CB_FINDSTRINGEXACT: after `row`, round the end
+        0x14C | 0x14D | 0x158 => {
+            let Some(wanted) = p.wide(lparam, 128) else { return CB_ERR };
+            find(handle, wparam as u32, &wanted.to_lowercase(), message)
         }
         0x14F => {
             common::show_dropdown(handle, wparam != 0);
@@ -45,20 +53,49 @@ fn combo(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -
                 0x14B => {
                     child.items.clear();
                     (child.selected, child.top) = (None, 0);
+                    child.text.clear();
                     0
                 }
                 // CB_SETCURSEL: -1 or a row that is not there chooses nothing
                 0x14E => {
                     child.selected = Some(row).filter(|&at| at < child.items.len());
+                    if child.common.editable {
+                        child.text = child.selected.map_or(String::new(), |at| child.items[at].clone());
+                    }
                     chosen(child.selected)
                 }
                 // CB_SHOWDROPDOWN, CB_GETDROPPEDSTATE
                 0x157 => child.common.dropped as u64,
+                // CB_LIMITTEXT
+                0x141 => {
+                    child.common.limit = row;
+                    1
+                }
                 _ => 0,
             }
         })
         .unwrap_or(0),
     }
+}
+
+fn find(handle: u64, after: u32, wanted: &str, message: u32) -> u64 {
+    common::control(handle, |child| {
+        let count = child.items.len();
+        let first = if after == u32::MAX { 0 } else { after as usize % count.max(1) + 1 };
+        let matches = |at: usize| {
+            let item = child.items[at].to_lowercase();
+            if message == 0x158 { item == wanted } else { item.starts_with(wanted) }
+        };
+        let Some(at) = (0..count).map(|n| (first + n) % count).find(|&at| matches(at)) else { return CB_ERR };
+        if message == 0x14D {
+            child.selected = Some(at);
+            if child.common.editable {
+                child.text = child.items[at].clone();
+            }
+        }
+        at as u64
+    })
+    .unwrap_or(CB_ERR)
 }
 
 fn progress(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64) -> u64 {
@@ -147,6 +184,12 @@ pub(super) fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, l
         COMBO if (0x140..=0x164).contains(&message) => Some(combo(p, handle, message, wparam, lparam)),
         PROGRESS if (0x401..=0x40A).contains(&message) => Some(progress(p, handle, message, wparam, lparam)),
         STATUS if (0x401..=0x410).contains(&message) => Some(status(p, handle, message, wparam, lparam)),
+        TAB if (0x1300..=0x13FF).contains(&message) => {
+            Some(super::tabcalls::message(p, handle, message, wparam, lparam))
+        }
+        LISTVIEW if (0x1000..=0x10FF).contains(&message) => {
+            Some(super::listcalls::message(p, handle, message, wparam, lparam))
+        }
         _ => None,
     }
 }

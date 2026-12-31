@@ -1,6 +1,7 @@
 //! gui
 
 mod common;
+mod controls;
 mod files;
 mod keys;
 mod menus;
@@ -319,6 +320,7 @@ pub fn g_gui_win(r: &mut R) {
     menus::check(r, &udisk);
     keys::check(r, &udisk);
     common::check(r, &udisk);
+    controls::check(r, &udisk);
 }
 
 pub fn g_gui_bgout(r: &mut R) {

@@ -1,8 +1,77 @@
-//! More drawing on a program's surface: ellipses. Every coordinate is clipped to the surface before it is used.
+//! Painting into a program window's surface (the GDI functions): rectangles, pixels, lines, ellipses and text in the
+//! 8x16 font. Every coordinate is clipped to the surface before it is used.
 
 use super::native::{Native, near};
+use crate::text;
 
 impl Native {
+    pub fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
+        let (x0, x1) = (x0.max(0), x1.min(self.width));
+        if x0 >= x1 {
+            return;
+        }
+        for y in y0.max(0)..y1.min(self.height) {
+            let row = (y * self.width) as usize;
+            self.pixels[row + x0 as usize..row + x1 as usize].fill(color);
+        }
+    }
+
+    pub fn pixel(&mut self, x: i32, y: i32, color: u32) {
+        if x >= 0 && y >= 0 && x < self.width && y < self.height {
+            self.pixels[(y * self.width + x) as usize] = color;
+        }
+    }
+
+    pub fn line(&mut self, from: (i32, i32), to: (i32, i32), color: u32) {
+        let (mut x, mut y) = (near(from.0), near(from.1));
+        let to = (near(to.0), near(to.1));
+        let (dx, dy) = ((to.0 - x).abs(), -(to.1 - y).abs());
+        let (sx, sy) = (if x < to.0 { 1 } else { -1 }, if y < to.1 { 1 } else { -1 });
+        let mut error = dx + dy;
+        // as on Windows, the end point is not drawn
+        for _ in 0..8192 {
+            if (x, y) == to {
+                break;
+            }
+            self.pixel(x, y, color);
+            let doubled = 2 * error;
+            if doubled >= dy {
+                error += dy;
+                x += sx;
+            }
+            if doubled <= dx {
+                error += dx;
+                y += sy;
+            }
+        }
+    }
+
+    /// Text in the 8x16 font; the background is painted unless the context is transparent.
+    pub fn text(&mut self, x: i32, y: i32, chars: impl IntoIterator<Item = char>) {
+        let context = self.context;
+        let (x, y) = (near(x), near(y));
+        let mut column = 0;
+        for c in chars {
+            let g = text::glyph(c);
+            if g.cells == 0 {
+                continue;
+            }
+            let left = x + column * 8;
+            let width = g.cells as i32 * 8;
+            if !context.transparent {
+                self.fill(left, y, left + width, y + 16, context.background);
+            }
+            for row in 0..16 {
+                for dx in 0..width as usize {
+                    if g.pixel(dx, row) {
+                        self.pixel(left + dx as i32, y + row as i32, context.text);
+                    }
+                }
+            }
+            column += g.cells as i32;
+        }
+    }
+
     /// An ellipse in the rectangle (right and bottom excluded): filled with the brush, outlined with the pen.
     pub fn ellipse(&mut self, left: i32, top: i32, right: i32, bottom: i32) {
         let (left, top, right, bottom) = (near(left), near(top), near(right), near(bottom));
@@ -32,4 +101,9 @@ impl Native {
             }
         }
     }
+}
+
+/// The columns a text takes in the 8x16 font.
+pub fn columns(chars: impl IntoIterator<Item = char>) -> i32 {
+    chars.into_iter().map(|c| text::glyph(c).cells as i32).sum()
 }

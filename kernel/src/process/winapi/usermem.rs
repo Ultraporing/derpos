@@ -38,17 +38,27 @@ impl Process {
 
     /// A NUL terminated UTF-16 string from user memory.
     pub(in crate::process) fn wide(&mut self, address: u64, limit: u64) -> Option<String> {
+        self.wide_units(address, limit).filter(|text| text.1).map(|text| text.0)
+    }
+
+    /// Like `wide`, but a longer string is cut to fit `limit` units with its NUL.
+    pub(in crate::process) fn wide_cut(&mut self, address: u64, limit: u64) -> Option<String> {
+        self.wide_units(address, limit.saturating_sub(1)).map(|text| text.0)
+    }
+
+    /// At most `limit` units of a string, and whether its NUL came within them.
+    fn wide_units(&mut self, address: u64, limit: u64) -> Option<(String, bool)> {
         let mut units = Vec::new();
         for i in 0..limit {
             let low = self.translate(address.checked_add(i * 2)?, false)?;
             let high = self.translate(address.checked_add(i * 2 + 1)?, false)?;
             let unit = unsafe { (low as *const u8).read() as u16 | ((high as *const u8).read() as u16) << 8 };
             if unit == 0 {
-                return Some(String::from_utf16_lossy(&units));
+                return Some((String::from_utf16_lossy(&units), true));
             }
             units.push(unit);
         }
-        None
+        Some((String::from_utf16_lossy(&units), false))
     }
 
     /// Writes `text` as UTF-16 with a NUL if it fits in `capacity` units. Returns the units written without the NUL,

@@ -116,6 +116,17 @@ impl Desktop<'_> {
         }
     }
 
+    /// The pointer in a program's window: client coordinates for its messages (the picture may be scaled).
+    pub(super) fn native_point(&self, window: &super::window::Window) -> Option<u64> {
+        let App::Native(id) = window.app else { return None };
+        let size = self.natives.iter().find(|n| n.0 == id).map(|n| (n.2, n.3))?;
+        let shown = super::window::shown(id, window.content(), size);
+        let back =
+            |at: i32, from: i32, to: i32| (i64::from(at) * i64::from(to) / i64::from(from.max(1))) as u64 & 0xFFFF;
+        (shown.contains(self.x, self.y) && window.content().contains(self.x, self.y))
+            .then(|| back(self.y - shown.y, shown.h, size.1) << 16 | back(self.x - shown.x, shown.w, size.0))
+    }
+
     pub(super) fn program_mouse(&mut self, moved: (i32, i32), held: u8, event: &mouse::Event) {
         let Some(id) = self.mouse_window() else { return };
         let changed = held ^ event.buttons;

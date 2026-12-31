@@ -5,6 +5,8 @@ use super::table;
 use super::*;
 use crate::gui::native_children::{self as children, CHILD_BASE, LISTBOX};
 use crate::gui::native_common::{COMBO, PROGRESS, STATUS};
+use crate::gui::native_listview::LISTVIEW;
+use crate::gui::native_tabs::TAB;
 use crate::process::winapi;
 
 /// ERROR_NOT_SUPPORTED
@@ -140,8 +142,12 @@ fn window_arguments(name: &str, args: &mut [u64; 16]) {
             let pointer = match (children::child_kind(args[0]), args[1]) {
                 // LB_ADDSTRING, LB_INSERTSTRING, LB_GETTEXT
                 (Some(LISTBOX), 0x180 | 0x181 | 0x189) => true,
-                // CB_ADDSTRING, CB_GETLBTEXT, CB_INSERTSTRING
-                (Some(COMBO), 0x143 | 0x148 | 0x14A) => true,
+                // CB_ADDSTRING, CB_GETLBTEXT, CB_INSERTSTRING, CB_FINDSTRING, CB_SELECTSTRING, CB_FINDSTRINGEXACT
+                (Some(COMBO), 0x143 | 0x148 | 0x14A | 0x14C | 0x14D | 0x158) => true,
+                // TCM_ADJUSTRECT, TCM_GETITEMW, TCM_SETITEMW, TCM_INSERTITEMW
+                (Some(TAB), 0x1328 | 0x133C..=0x133E) => true,
+                // LVM_SETITEMSTATE, LVM_GETITEMW, LVM_SETITEMW, LVM_INSERTITEMW, LVM_INSERTCOLUMNW, the item texts
+                (Some(LISTVIEW), 0x102B | 0x104B..=0x104D | 0x1061 | 0x1073 | 0x1074) => true,
                 // SB_SETPARTS, SB_SETTEXTW, SB_GETTEXTW
                 (Some(STATUS), 0x404 | 0x40B | 0x40D) => true,
                 // PBM_GETRANGE

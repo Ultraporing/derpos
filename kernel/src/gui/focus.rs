@@ -114,6 +114,7 @@ impl Desktop<'_> {
     pub(super) fn sync_focus(&self) {
         // keys held in a program window that lost the keys come up there
         super::native_keys::focus(self.key_window());
+        super::native_focus::activate(self.key_window());
         let target = match self
             .windows
             .last()
