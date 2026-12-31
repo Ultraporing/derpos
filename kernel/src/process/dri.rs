@@ -29,8 +29,6 @@ const FIOCLEX: u64 = 0x5451;
 const FIONCLEX: u64 = 0x5450;
 const SET_MASTER: u64 = 0x641E;
 const DROP_MASTER: u64 = 0x641F;
-/// Mappings of driver memory one program may have, as Linux's `vm.max_map_count`.
-const MAPPINGS_MOST: usize = 65530;
 
 /// An open file of the driver. Copies (dup, fork) share it.
 pub(super) struct DriFile {
@@ -283,13 +281,6 @@ impl Process {
         }
     }
 
-    /// Room for another mapping of `pages` pages: all mappings of driver memory together stay within the program's
-    /// memory limit, as their tables and the drivers' records are its memory too.
-    pub(super) fn may_map_device(&self, pages: u64) -> bool {
-        self.devices.len() < MAPPINGS_MOST
-            && self.device_pages().saturating_add(pages) <= crate::limits::program_pages() as u64
-    }
-
     /// mmap of a driver's buffer: shared, the frames are the driver's.
     pub(super) fn dri_mmap(
         &mut self,
@@ -307,7 +298,7 @@ impl Process {
             return EACCES;
         }
         let Some(driver) = &file.file else { return EBADF };
-        if !self.may_map_device(pages) {
+        if !self.may_map_device(address, flags, pages) {
             return ENOMEM;
         }
         self.own.unlock();

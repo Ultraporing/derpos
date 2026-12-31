@@ -4,7 +4,7 @@
 use super::abi::*;
 use super::card;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 unsafe extern "C" {
     fn fork() -> i32;
@@ -151,19 +151,9 @@ fn reservations(card: i32, handle: u32) {
 /// Run with a small memory limit (`limits program 128`): buffers and mappings count against it, also buffers whose
 /// card file is closed.
 pub fn budget() {
-    let mut held = Vec::new();
-    let mut error = 0;
-    while held.len() < 64 {
-        let Some(card) = open(CARD, O_RDWR) else { break };
-        let mut dumb = Dumb { width: 2048, height: 2048, bpp: 32, ..Default::default() };
-        let made = (ioctl(card, CREATE_DUMB, &mut dumb) == 0).then(|| export(card, dumb.handle, O_CLOEXEC | O_RDWR));
-        error = errno();
-        close(card);
-        match made.flatten() {
-            Some(fd) => held.push(fd),
-            None => break,
-        }
-    }
+    shared_with_children();
+    let held = buffers(64);
+    let mut error = LAST.load(Relaxed);
     // 16 MiB each
     let buffers = !held.is_empty() && held.len() < 8 && error == ENOMEM;
     println!("dri: budget counts buffers {buffers} ({})", held.len());
@@ -180,6 +170,11 @@ pub fn budget() {
     }
     let mappings = !maps.is_empty() && maps.len() <= 8 && error == ENOMEM;
     println!("dri: budget counts mappings {mappings} ({})", maps.len());
+    // at the limit a mapping may still take the place of one of the program's own
+    if let (Some(&fd), Some(&at)) = (held.first(), maps.first()) {
+        let fixed = mmap(at as usize, 16 << 20, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0);
+        println!("dri: budget lets a mapping be replaced {}", fixed == at);
+    }
     maps.into_iter().for_each(|at| {
         munmap(at, 16 << 20);
     });
@@ -190,6 +185,49 @@ pub fn budget() {
     let card = open(CARD, O_RDWR).unwrap_or(-1);
     let again = card::buffer(card, 2048, 2048).is_some();
     println!("dri: budget given back {again}");
+}
+
+/// Up to `most` dma-bufs of 16 MiB, their card files closed.
+fn buffers(most: usize) -> Vec<i32> {
+    let mut held = Vec::new();
+    while held.len() < most {
+        let Some(card) = open(CARD, O_RDWR) else { break };
+        let mut dumb = Dumb { width: 2048, height: 2048, bpp: 32, ..Default::default() };
+        let made = (ioctl(card, CREATE_DUMB, &mut dumb) == 0).then(|| export(card, dumb.handle, O_CLOEXEC | O_RDWR));
+        let error = errno();
+        close(card);
+        match made.flatten() {
+            Some(fd) => held.push(fd),
+            None => {
+                LAST.store(error, Relaxed);
+                break;
+            }
+        }
+    }
+    held
+}
+
+static LAST: AtomicI32 = AtomicI32::new(0);
+
+/// What a parent holds is missing in its child's budget: a fork gives no second one.
+fn shared_with_children() {
+    let held = buffers(4);
+    // SAFETY: the child makes buffers and ends
+    let child = unsafe { fork() };
+    if child == 0 {
+        let more = buffers(16).len();
+        // SAFETY: ends the child
+        unsafe { _exit(more as i32) }
+    }
+    let mut status = 0;
+    // SAFETY: waits for the child just made
+    unsafe { waitpid(child, &mut status, 0) };
+    let more = status >> 8;
+    println!("dri: budget shared with a child {} ({more})", held.len() == 4 && status & 0x7F == 0 && more < 4);
+    held.into_iter().for_each(|fd| {
+        close(fd);
+    });
+    sleep(500);
 }
 
 /// Holds the screen while the console is switched away and back.

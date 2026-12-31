@@ -8,6 +8,9 @@ use super::*;
 pub(super) const DEVICE: u64 = 1 << 53; // a driver's frame, shared: never copied or freed with the program's
 pub(super) const DEVICE_RO: u64 = 1 << 54; // of those, one that may never become writable
 
+/// Mappings of driver memory one program may have, as Linux's `vm.max_map_count`.
+const MAPPINGS_MOST: usize = 65530;
+
 /// One mmap of a driver's file: where it lies, and what keeps its frames.
 #[derive(Clone)]
 pub(super) struct Device {
@@ -28,6 +31,28 @@ impl Process {
     /// The pages of all mappings, counted whole while any page of them is left.
     pub(super) fn device_pages(&self) -> u64 {
         self.devices.iter().map(|d| d.pages).sum()
+    }
+
+    /// Room for a mapping of `pages` pages: all mappings of driver memory together stay within the program's memory
+    /// limit, as their tables and the drivers' records are its memory too. Those a `MAP_FIXED` mapping at `address`
+    /// replaces whole do not count.
+    pub(super) fn may_map_device(&mut self, address: u64, flags: u64, pages: u64) -> bool {
+        let (mut count, mut held) = (self.devices.len(), self.device_pages());
+        if flags & MAP_FIXED != 0 && self.page_range(address, pages.saturating_mul(PAGE)).is_some() {
+            let replaced = address..address + pages * PAGE;
+            let devices = core::mem::take(&mut self.devices);
+            for d in &devices {
+                let touched = d.start < replaced.end && d.start + d.pages * PAGE > replaced.start;
+                let stays = (0..d.pages)
+                    .map(|i| d.start + i * PAGE)
+                    .any(|page| !replaced.contains(&page) && self.device_page(page));
+                if touched && !stays {
+                    (count, held) = (count - 1, held - d.pages);
+                }
+            }
+            self.devices = devices;
+        }
+        count < MAPPINGS_MOST && held.saturating_add(pages) <= crate::limits::program_pages() as u64
     }
 
     /// Is a page of the range driver memory that may never be writable (the file was not)?
@@ -51,7 +76,7 @@ impl Process {
     ) -> i64 {
         let pages = mapping.frames.len() as u64;
         // again: another thread may have mapped while the driver was asked
-        if !self.may_map_device(pages) || self.devices.try_reserve(1).is_err() {
+        if !self.may_map_device(address, flags, pages) || self.devices.try_reserve(1).is_err() {
             return ENOMEM;
         }
         let rights = if may_write { DEVICE } else { DEVICE | DEVICE_RO };

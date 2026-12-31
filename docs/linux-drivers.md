@@ -299,8 +299,8 @@ with no desktop running; else `EACCES`. When it closes the card (or drops the DR
 back. Switching to another console or starting the desktop takes the master away; `SET_MASTER` is refused until the
 program's console is shown again.
 
-**Limits.** The GPU buffers a program makes count against its memory limit (`limits`), also after it has closed the
-card file they came from, and so do the pages of all its mappings of them (at most 65530 mappings, as Linux's
+**Limits.** The GPU buffers a program makes count against its memory limit (`limits`; one account for it and its
+forked children), also after it has closed the card file they came from, and so do the pages of all its mappings of them (at most 65530 mappings, as Linux's
 `vm.max_map_count`); else `ENOMEM`. A mapping of a dma-buf that was exported without `DRM_RDWR` never becomes
 writable (`mmap`, `mprotect`: `EACCES`).
 

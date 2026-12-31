@@ -237,6 +237,7 @@ jobs:
             'expect:dri: security reserved numbers true' \
             'cmd:limits program 128' 'cmd:run MUSL.ELF dri budget' 'expect:dri: budget counts buffers true' \
             'expect:dri: budget counts mappings true' 'expect:dri: budget given back true' \
+            'expect:dri: budget shared with a child true' 'expect:dri: budget lets a mapping be replaced true' \
             'cmd:limits program default' \
             'type:run MUSL.ELF dri hold' 'expect:dri: holding' 'wait:2' 'screen:held:1280x800:3070C0' \
             'key:alt-f2' 'wait:3' 'screen:away:1280x800:000000' 'key:alt-f1' 'wait:2' \

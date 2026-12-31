@@ -42,6 +42,8 @@ impl Process {
         child.shared = self.shared.clone();
         if let Some(own) = Arc::get_mut(&mut child.own) {
             own.parent = Arc::downgrade(&self.own);
+            // the whole fork tree pays for GPU buffers from one account (dri_calls.rs)
+            own.gpu = self.own.gpu.clone();
         }
         child.publish(self.id);
         child.own.live.store(1, Ordering::Release);
