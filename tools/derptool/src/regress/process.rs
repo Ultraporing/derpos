@@ -112,7 +112,8 @@ fn process_steps() -> Vec<Step> {
         "run musl.elf poll",
         "run musl.elf epoll",
         "run musl.elf mm",
-        "run musl.elf faults"
+        "run musl.elf faults",
+        "run musl.elf dri"
     ]
 }
 
@@ -251,6 +252,7 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
         "faults: sigsuspend true sigchld true",
     ];
     r.check("CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD", has_all(&o[36], &faults));
+    r.check("without Linux's display driver there is no /dev/dri", o[37].contains("dri: no render node, error 2"));
     r.check(
         "mprotect, munmap, mremap: rights restrict, memory goes back, late writes are harmless",
         has_all(
