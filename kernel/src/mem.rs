@@ -13,6 +13,10 @@ const ALIGN: usize = 16;
 /// the bottom: what stays allocated after a large block was made never ends up behind it, where it would split the
 /// free memory and keep the next one of that size from fitting.
 const LARGE: usize = 16 << 20;
+/// What an allocation from the bottom must leave in front of its data (alignment) to stay free. Smaller rests remain
+/// part of the block: as free pieces they would lengthen the list and draw small allocations in between stacks and
+/// page tables (guests ran several times slower).
+const FRONT: usize = 64 << 10;
 /// Large blocks stay below this physical address while they fit there (controllers with 32 bit addresses only).
 const DMA32: u64 = 1 << 32;
 
@@ -36,12 +40,12 @@ struct Allocator;
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
 
-/// Takes the allocation whose data starts at `data` out of the free block `*link`, which has room for it. What lies in
-/// front of its header and behind the data stays free.
+/// Takes the allocation whose data starts at `data` out of the free block `*link`, which has room for it. What lies
+/// behind the data stays free, and what lies in front of its header if it is at least `front` bytes.
 ///
 /// # Safety
 /// The heap is locked, `link` is a link of its free list and the block holds header, back pointer and data.
-unsafe fn carve(heap: &mut Heap, link: *mut *mut Block, data: usize, bytes: usize) -> *mut u8 {
+unsafe fn carve(heap: &mut Heap, link: *mut *mut Block, data: usize, bytes: usize, front: usize) -> *mut u8 {
     // SAFETY: the caller's promise
     unsafe {
         let block = *link;
@@ -51,7 +55,7 @@ unsafe fn carve(heap: &mut Heap, link: *mut *mut Block, data: usize, bytes: usiz
         let behind = (limit.saturating_sub(end) >= 64).then_some(end as *mut Block);
         end = if behind.is_some() { end } else { limit };
         let mut own = data - size_of::<Block>();
-        if own - start >= 64 {
+        if own - start >= front {
             (*block).size = own - start;
             if let Some(tail) = behind {
                 tail.write(Block { size: limit - end, next: (*block).next });
@@ -91,7 +95,7 @@ unsafe fn alloc_bottom(heap: &mut Heap, layout: Layout, limit: u64) -> *mut u8 {
                 break; // the list is sorted by address: all that follows lies higher
             }
             if end & !(ALIGN - 1) <= start + (*block).size {
-                return carve(heap, link, data, layout.size());
+                return carve(heap, link, data, layout.size(), FRONT);
             }
             link = &mut (*block).next;
         }
@@ -134,7 +138,7 @@ unsafe fn alloc_top(heap: &mut Heap, layout: Layout) -> *mut u8 {
             link = &mut (*block).next;
         }
         let Some((link, data)) = found else { return null_mut() };
-        carve(heap, link, data, layout.size())
+        carve(heap, link, data, layout.size(), 64)
     }
 }
 
