@@ -38,6 +38,54 @@ pub fn split_folder() -> Vec<Op> {
     out
 }
 
+fn rename(from: String, to: String) -> Op {
+    op(format!("rename {from:.40} to {to:.40}"), move |fs| fs.rename(&from, &to).map(|_| ()))
+}
+
+fn remove(path: &'static str) -> Op {
+    op(format!("remove {path}"), move |fs| fs.remove(path))
+}
+
+/// The change has to be refused: `what` is in the message.
+fn refused(name: &'static str, what: &'static str, run: impl Fn(&mut dyn FileSystem) -> Result<()> + 'static) -> Op {
+    op(name, move |fs| match run(fs) {
+        Err(e) if e.contains(what) => Ok(()),
+        Err(e) => Err(e),
+        Ok(()) => Err("was not refused"),
+    })
+}
+
+/// Changes to the names of `fshost/xfs-parent`, a volume as `mkfs.xfs` 7 makes it (parent pointers, metadata
+/// directory): hard links, names too long to leave room for the data of the file, a symbolic link, a device, and a
+/// file whose names lie outside its inode.
+pub fn parents() -> Vec<Op> {
+    let long = |first: &str| format!("{first}{}", "n".repeat(254));
+    let mut out = vec![op("mkdir /s", |fs| fs.mkdir("/s"))];
+    // names that fit into the inode of the folder until its own name takes the room
+    out.extend((0..6).map(|i| write(&format!("/s/a-name-in-the-short-folder-{i}"), i, 10)));
+    out.push(rename("/s".into(), long("/s")));
+    out.extend([
+        rename("/d/link1".into(), "/d/link-renamed".into()),
+        remove("/d/link2"),
+        rename("/d/link3".into(), format!("/d/{}", "a".repeat(150))),
+        rename("/d/plain".into(), "/plain".into()),
+        // the data fork of these has to make room for the longer name
+        rename("/frag".into(), long("/d/b")),
+        rename("/short".into(), long("/c")),
+        rename("/dev".into(), long("/d/e")),
+        rename("/labelled".into(), format!("/d/{}", "l".repeat(120))),
+        rename("/d".into(), long("/f")),
+        rename(long("/f"), "/d".into()),
+        write("/d/new", 9, 9000),
+        rename("/d/new".into(), long("/g")),
+        remove("/plain"),
+        op("mkdir long", move |fs| fs.mkdir(&long("/h"))),
+        refused("rename a file of many names", "names or attributes", |fs| fs.rename("/many", "/more").map(|_| ())),
+        refused("remove one of many names", "names or attributes", |fs| fs.remove("/many")),
+    ]);
+    out
+}
+
 /// `many` files in one folder make directories and trees grow past their first block.
 pub fn script(many: usize) -> Vec<Op> {
     let mut out = vec![
