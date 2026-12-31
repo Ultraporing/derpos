@@ -290,14 +290,22 @@ pub fn serve(port: &str) {
     let answer = || -> std::io::Result<()> {
         let listener = TcpListener::bind(("0.0.0.0", port.parse().unwrap_or(0)))?;
         println!("net listening");
-        let (mut peer, from) = listener.accept()?;
-        let mut line = [0u8; 5];
-        peer.read_exact(&mut line)?;
-        if &line == b"ping\n" {
-            peer.write_all(b"pong\n")?;
+        // a caller that gave up before it was answered leaves a connection behind that has closed by now
+        loop {
+            let (mut peer, from) = listener.accept()?;
+            peer.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut line = [0u8; 5];
+            if peer.read_exact(&mut line).is_err() || &line != b"ping\n" {
+                continue;
+            }
+            // one that still waits for its answer sends nothing more
+            peer.set_read_timeout(Some(Duration::from_millis(500)))?;
+            if peer.read(&mut line).is_err_and(|e| e.kind() == ErrorKind::TimedOut) {
+                peer.write_all(b"pong\n")?;
+                println!("net served {}", from.ip());
+                return Ok(());
+            }
         }
-        println!("net served {}", from.ip());
-        Ok(())
     };
     if let Err(e) = answer() {
         println!("net serve failed: {:?}", e.raw_os_error());
