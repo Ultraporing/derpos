@@ -40,3 +40,5 @@ steps are listed at the top of `driver.rs`. Look at the screenshots you take.
   docs/guest.md). Never start Bochs by hand: its warnings open dialogs even without a window.
 - A start without a shell prompt leaves `<dir>/boot-failure.txt` (registers, devices, serial log). One in which the
   firmware never started the boot image is tried once more, with a warning.
+- A start silent for 15 s gets `info registers -a` (this has made a stuck KVM machine go on): the warnings name the
+  processors at that moment and when each start stage was reached.
