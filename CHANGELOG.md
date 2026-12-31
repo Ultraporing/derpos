@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Tests: the CI boot with virtio-gpu-pci sometimes stayed silent in the firmware until the monitor read the
+  processors, which derptool only did after its 120 s. `derptool drive` now asks after 15 s of silence and prints the
+  processors and when each stage of the start was reached.
 - Device firmware on request (#323): `firmware` lists what the hardware wants, `firmware get <name>` shows the
   licence and, after a typed "yes", loads the files from linux-firmware (pinned release, HTTPS, each file checked
   against the SHA-256 built into the kernel) or from an installed Linux's folder; `firmware remove` takes them away.
