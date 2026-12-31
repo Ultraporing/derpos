@@ -240,7 +240,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     let timers = ["libc: env ok", "libc: root ok", "libc: timers ok", "libc: env handed on ok"];
     r.check(
         "32 bit program: environment, also across execv, alarm and setitimer",
-        timers.iter().all(|w| o[74].contains(w)),
+        timers.iter().all(|w| o[77].contains(w)),
     );
     let maps = ["libc: room ok", "libc: hint ok", "libc: noreplace ok", "libc: bad hints ok", "exit code 7"];
     r.check("32 bit program: mmap follows address hints", maps.iter().all(|w| o[45].contains(w)));
