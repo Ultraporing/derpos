@@ -389,7 +389,7 @@ syncobjs; mappings of memory on the device itself (virtio blob "vram").
 Tested in QEMU only (`virtio-vga`, `virtio-gpu-pci` and `virtio-vga-gl`). Limits: one display device;
 a changed host window size is not followed;
 the panic message of a system on Linux's driver is shown on the firmware's framebuffer only, so not at all with
-`virtio-gpu-pci`. `derptool lxbuild gpu` still lists what `emul.ko` alone lacks for these modules.
+`virtio-gpu-pci`. `derptool lxbuild gpu` lists what `emul.ko` and `lxgpu.ko` lack for the GPU modules.
 
 ### Mesa (stage 3, first step)
 
