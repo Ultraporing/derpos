@@ -111,11 +111,13 @@ fn other_thread() -> bool {
     });
     let tid = ready.1.recv().unwrap_or(0);
     let event = open(&breakpoint(2, WATCHED.as_ptr() as u64, 8, EXCLUDE_KERNEL), tid);
+    let clock = open(&attr(1, 1, EXCLUDE_KERNEL), tid);
     let _ = go.0.send(());
     let joined = thread.join().is_ok();
     // the thread is gone, its count stays
-    let ok = event >= 0 && joined && count(event) == 1;
+    let ok = event >= 0 && joined && count(event) == 1 && clock >= 0 && count(clock) > 0;
     close(event);
+    close(clock);
     ok
 }
 

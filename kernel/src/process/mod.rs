@@ -440,27 +440,8 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
     }
     let mut code = 139;
     if let Some(p) = current() {
-        // a program that ends: its thread just goes (a suspended one comes here without having run an instruction)
-        if (p.own.exiting.load(Ordering::Acquire) || p.shared.kill.load(Ordering::Acquire)) && killed(frame) {
-            return true;
-        }
-        if frame.vector == 14 {
-            crate::task::count_fault();
-        }
-        if frame.vector == 1 && !p.windows && p.win16.is_none() {
-            let mut ended = false;
-            cpu::sti();
-            p.own.lock();
-            let taken = p.perf_breakpoint(frame, &mut ended);
-            p.own.unlock();
-            cpu::cli();
-            if ended {
-                end(128 + 5);
-                return true;
-            }
-            if taken {
-                return killed(frame);
-            }
+        if let Some(handled) = perf::fault(p, frame) {
+            return handled;
         }
         if !p.windows && p.win16.is_none() {
             code = exit_code_of(frame.vector, frame.error);

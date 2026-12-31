@@ -353,12 +353,14 @@ pub fn exit_user() {
 
 /// The running thread is done; it is never queued again.
 fn finish(user: bool) {
-    with_local(|rq, _| {
+    with_local(|rq, cpu| {
         let t = rq.current;
         rq.remove_sleeper(t);
         let t = unsafe { &mut *t };
         t.state = State::Done;
         if user && let Some(user) = t.user.take() {
+            // what was counted goes to the events, and no counter stays on for the next thread
+            super::perf::switch_out(cpu, &user.control);
             user.control.end();
             user.done.store(true, Ordering::Release);
         }

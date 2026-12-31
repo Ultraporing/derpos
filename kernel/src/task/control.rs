@@ -29,6 +29,8 @@ pub struct Control {
     pub(super) debug: DebugRegs,
     pub(super) events: Lock<Events>,
     suspend: AtomicU32,
+    /// Stops of the kernel's own, for a moment: apart, so that a program's `ResumeThread` cannot take one away.
+    held: AtomicU32,
     /// Says that the program ends: a suspended thread then goes, without running another instruction.
     doom: Lock<Option<Doom>>,
     thread: AtomicPtr<Thread>,
@@ -88,6 +90,10 @@ impl Control {
         // SAFETY: as in `control`
         let own = |rq: &mut Rq, _| unsafe { (*rq.current).user.as_deref().map(|u| key(&u.control)) };
         with_local(own).flatten() == Some(key(self))
+    }
+
+    fn stops(&self) -> bool {
+        self.suspend.load(Ordering::Acquire) != 0 || self.held.load(Ordering::Acquire) != 0
     }
 
     fn add(&self) -> Option<u32> {
@@ -174,10 +180,10 @@ impl Control {
             })
             .flatten();
         }
-        let count = self.add();
+        self.held.fetch_add(1, Ordering::AcqRel);
         let done = self.stopped(&mut act);
-        if count.is_some() {
-            self.resume();
+        if self.held.fetch_sub(1, Ordering::AcqRel) == 1 {
+            wake(key(self));
         }
         done
     }
@@ -203,7 +209,7 @@ pub(super) fn parks(rq: &mut Rq, thread: *mut Thread, frame: *mut Frame) -> bool
     let Some(user) = t.user.as_deref() else { return false };
     let control = &user.control;
     // SAFETY: the user frame the thread would resume
-    if control.suspend.load(Ordering::Acquire) == 0 || unsafe { (*frame).cs } & 3 != 3 {
+    if !control.stops() || unsafe { (*frame).cs } & 3 != 3 {
         return false;
     }
     if control.doom.lock().as_ref().is_some_and(|doomed| doomed()) {
@@ -216,7 +222,7 @@ pub(super) fn parks(rq: &mut Rq, thread: *mut Thread, frame: *mut Frame) -> bool
     (t.state, t.key, t.until_tsc) = (State::Sleeping(cpu::ticks() + LOOK_AGAIN_TICKS), key, 0);
     rq.add_sleeper(thread);
     fence(Ordering::SeqCst);
-    if control.suspend.load(Ordering::Acquire) != 0 {
+    if control.stops() {
         return true;
     }
     rq.remove_sleeper(thread);
@@ -229,7 +235,7 @@ pub fn must_park() -> bool {
     let suspended = |rq: &mut Rq, _| {
         // SAFETY: the running thread of this CPU, whose queue is locked
         let user = unsafe { (*rq.current).user.as_deref() };
-        user.is_some_and(|u| u.control.suspend.load(Ordering::Acquire) != 0)
+        user.is_some_and(|u| u.control.stops())
     };
     with_local(suspended) == Some(true)
 }

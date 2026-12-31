@@ -355,3 +355,30 @@ impl Process {
         self.raise(frame, &info, action, blocked)
     }
 }
+
+/// What is settled before a fault is looked at. A program that ends: its thread just goes (a suspended one comes here
+/// without having run an instruction). And what the events make of it: they count page faults and take the debug exception of a perf breakpoint of a
+/// Linux program. `Some`: that was all, with what `fault` returns.
+pub(super) fn fault(p: &mut super::Process, frame: &mut Frame) -> Option<bool> {
+    let ending = p.own.exiting.load(Ordering::Acquire) || p.shared.kill.load(Ordering::Acquire);
+    if ending && super::killed(frame) {
+        return Some(true);
+    }
+    if frame.vector == 14 {
+        crate::task::count_fault();
+    }
+    if frame.vector != 1 || p.windows || p.win16.is_some() {
+        return None;
+    }
+    let mut ended = false;
+    cpu::sti();
+    p.own.lock();
+    let taken = p.perf_breakpoint(frame, &mut ended);
+    p.own.unlock();
+    cpu::cli();
+    if ended {
+        super::end(128 + 5);
+        return Some(true);
+    }
+    taken.then(|| super::killed(frame))
+}
