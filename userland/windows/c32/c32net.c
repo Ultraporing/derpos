@@ -178,7 +178,11 @@ static int overlapped(void) {
 
 // WSAAsyncSelect with a window of a 32 bit program: needs the desktop.
 static int notices(void) {
-    HWND window = CreateWindowExA(0, "STATIC", "c32net", 0, 0, 0, 10, 10, 0, 0, 0, 0);
+    WNDCLASSW class = {0};
+    class.lpfnWndProc = DefWindowProcW;
+    class.lpszClassName = L"c32net";
+    RegisterClassW(&class);
+    HWND window = CreateWindowExW(0, L"c32net", L"c32net", 0, 0, 0, 10, 10, 0, 0, 0, 0);
     struct sockaddr_in address = {0};
     int length = sizeof address;
     SOCKET server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0);
@@ -191,7 +195,7 @@ static int notices(void) {
         return 0;
     MSG message;
     for (int i = 0; i < 200; i++) {
-        if (PeekMessageA(&message, window, WM_APP, WM_APP, PM_REMOVE) && message.message == WM_APP) {
+        if (PeekMessageW(&message, window, WM_APP, WM_APP, PM_REMOVE) && message.message == WM_APP) {
             int ok = message.wParam == server && WSAGETSELECTEVENT(message.lParam) == FD_ACCEPT &&
                      !WSAGETSELECTERROR(message.lParam);
             closesocket(client);
