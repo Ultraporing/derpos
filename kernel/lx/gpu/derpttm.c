@@ -34,7 +34,9 @@ static int pin(struct vm_area_struct *vma, unsigned long *account)
 	error = bo->tbo.resource ? amdgpu_bo_pin(bo, amdgpu_mem_type_to_domain(bo->tbo.resource->mem_type)) : -EFAULT;
 	if (!error) {
 		if (bo->tbo.resource->mem_type == TTM_PL_VRAM) {
-			if (!lx_pins_fit(atomic64_read(&adev->visible_pin_size), adev->gmc.visible_vram_size))
+			// another pin of an object already pinned takes no more memory
+			if (bo->tbo.pin_count == 1 &&
+			    !lx_pins_fit(atomic64_read(&adev->visible_pin_size), adev->gmc.visible_vram_size))
 				error = -ENOMEM;
 		} else {
 			*account = dk_charge(vma->vm_end - vma->vm_start);
