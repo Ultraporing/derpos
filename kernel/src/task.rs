@@ -17,8 +17,8 @@ pub use vector::VectorState;
 mod wait;
 
 pub use spawn::{
-    Handle, exit_user, reserve_tid, spawn, spawn_thread, spawn_thread32, spawn_user, spawn_user16, spawn_user32,
-    spawn_win32, spawn_win64,
+    Handle, exit_user, reserve, reserve_tid, spawn, spawn_thread, spawn_thread32, spawn_user, spawn_user16,
+    spawn_user32, spawn_win32, spawn_win64,
 };
 pub use stats::{Kind, ThreadInfo, cpu_ticks, steals, thread_list, threads};
 pub use switch::{charge, switch};

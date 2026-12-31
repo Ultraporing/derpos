@@ -27,7 +27,7 @@ impl Process {
     /// A descriptor for the end, or None when no more files can be open.
     pub(super) fn add_pipe_file(&mut self, end: PipeEnd, (inherit, overlapped): (bool, bool)) -> Option<u64> {
         let used = self.files.iter().filter(|f| f.is_some()).count();
-        if used + 1 > OPEN_LIMIT {
+        if used + 1 > crate::limits::open_files() {
             return None;
         }
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
@@ -35,7 +35,7 @@ impl Process {
             pipe: Some(end),
             device: None,
             path: String::new(),
-            data: Vec::new(),
+            data: Arc::default(),
             at: Arc::default(),
             writing: false,
             dir: false,

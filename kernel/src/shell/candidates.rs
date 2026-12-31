@@ -62,6 +62,7 @@ pub const COMMANDS: &[&str] = &[
     "kbd",
     "kill",
     "less",
+    "limits",
     "linux",
     "locale",
     "location",

@@ -38,10 +38,10 @@ impl Process {
     /// Soft and hard limit of a resource. Nothing is enforced beyond what the kernel has anyway.
     fn limit(resource: u64) -> Option<[u64; 2]> {
         Some(match resource {
-            3 => [8 << 20, INFINITY],                    // RLIMIT_STACK
-            4 => [0, 0],                                 // RLIMIT_CORE: no core files
-            7 => [OPEN_LIMIT as u64, OPEN_LIMIT as u64], // RLIMIT_NOFILE
-            0..=15 => [INFINITY, INFINITY],              // everything else the Linux list names
+            3 => [8 << 20, INFINITY],                                                      // RLIMIT_STACK
+            4 => [0, 0],                                                                   // RLIMIT_CORE: no core files
+            7 => [crate::limits::open_files() as u64, crate::limits::open_files() as u64], // RLIMIT_NOFILE
+            0..=15 => [INFINITY, INFINITY], // everything else the Linux list names
             _ => return None,
         })
     }

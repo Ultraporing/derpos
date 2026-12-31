@@ -13,7 +13,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 /// The mappings' free ranges that are remembered; beyond that the smallest is forgotten (only addresses are lost).
 const KEPT_HOLES: usize = 4096;
 /// The longest range one call may name.
-const RANGE_LIMIT: u64 = 1 << 32;
+const RANGE_LIMIT: u64 = END - BASE;
 const MAP_FIXED: u64 = 0x10;
 const MAP_ANONYMOUS: u64 = 0x20;
 const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
@@ -234,7 +234,7 @@ impl Process {
     /// New zeroed memory of `pages` pages at a multiple of `align` pages.
     pub(super) fn allocate(&mut self, pages: u64, align: u64, protection: u64) -> Option<u64> {
         // what cannot fit is refused before anything is mapped
-        if pages == 0 || pages > PAGE_LIMIT as u64 || pages + pages / 512 + 4 > self.page_budget() {
+        if pages == 0 || pages > crate::limits::program_pages() as u64 || pages + pages / 512 + 4 > self.page_budget() {
             return None;
         }
         let start = self.place(pages, align)?;
@@ -351,7 +351,7 @@ impl Process {
     }
 
     /// The bytes go into the pages whatever their rights are (the frames are written).
-    fn poke(&mut self, start: u64, data: &[u8]) {
+    pub(super) fn poke(&mut self, start: u64, data: &[u8]) {
         for (i, chunk) in data.chunks(PAGE as usize).enumerate() {
             if let Some(entry) = self.mapped(start + i as u64 * PAGE) {
                 // SAFETY: a frame of this process, and a chunk is at most a page
@@ -374,25 +374,21 @@ impl Process {
     ) -> i64 {
         let pages = length.div_ceil(PAGE);
         let (anonymous, fixed) = (flags & MAP_ANONYMOUS != 0, flags & MAP_FIXED != 0);
-        if pages == 0 || pages > PAGE_LIMIT as u64 || offset % PAGE != 0 {
+        if pages == 0 || pages > crate::limits::program_pages() as u64 || offset % PAGE != 0 {
             return EINVAL;
         }
         if fixed && self.page_range(address, length).is_none() {
             return EINVAL;
         }
-        // a file is read into the kernel first: that copy has to fit too
-        if !anonymous && pages > self.page_budget() {
-            return ENOMEM;
-        }
-        let content = if anonymous {
-            Vec::new()
+        let source = if anonymous {
+            None
         } else {
             // writes to a shared mapping would be lost without a word
             if flags & 3 == 1 && protection & 2 != 0 {
                 return ENODEV;
             }
-            match self.mapped_content(descriptor, offset, length) {
-                Ok(content) => content,
+            match self.mapped_source(descriptor) {
+                Ok(source) => Some(source),
                 Err(error) => return error,
             }
         };
@@ -414,23 +410,13 @@ impl Process {
                 None => return ENOMEM,
             }
         };
-        self.poke(start, &content);
-        start as i64
-    }
-
-    fn mapped_content(&mut self, descriptor: u64, offset: u64, length: u64) -> Result<Vec<u8>, i64> {
-        let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return Err(EBADF) };
-        if file.ranged.is_some() {
-            let path = file.path.clone();
-            let length = length.min(PAGE_LIMIT as u64 * PAGE) as usize;
-            return self.ask(Request::ReadAt(path, offset, length)).map_err(|_| EIO);
+        if let Some(source) = source
+            && let Err(error) = self.copy_file_in(start, source, offset, length)
+        {
+            self.unmap(start, pages);
+            return error;
         }
-        let from = offset.min(file.data.len() as u64) as usize;
-        let part = &file.data[from..file.data.len().min(from.saturating_add(length as usize))];
-        let mut content = Vec::new();
-        content.try_reserve_exact(part.len()).map_err(|_| ENOMEM)?;
-        content.extend_from_slice(part);
-        Ok(content)
+        start as i64
     }
 
     /// mremap: shrinking gives the tail back; growing moves the pages to a new range (`MREMAP_MAYMOVE`).
@@ -448,7 +434,8 @@ impl Process {
             return if self.unmap(kept, have - want) { old as i64 } else { ENOMEM };
         }
         let grow = want - have;
-        if flags & 1 == 0 || want > PAGE_LIMIT as u64 || grow + want / 512 + 4 > self.page_budget() {
+        if flags & 1 == 0 || want > crate::limits::program_pages() as u64 || grow + want / 512 + 4 > self.page_budget()
+        {
             return ENOMEM;
         }
         match self.relocate(old, have, want) {

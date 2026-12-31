@@ -1,10 +1,11 @@
 //! Page tables, the program's memory and brk (mmap and its relatives: `space.rs`).
 
 use super::{elf32, *};
+use crate::limits;
 
 impl Process {
     pub(super) fn page(&mut self) -> Result<u64, &'static str> {
-        if self.pages.len() >= PAGE_LIMIT || crate::mem::spare() < PAGE as usize {
+        if self.pages.len() >= limits::program_pages() || crate::mem::spare() < PAGE as usize {
             return Err("program uses too much memory");
         }
         let page = mem::alloc_frame().ok_or("out of memory")?;
@@ -16,7 +17,7 @@ impl Process {
     /// How many pages the program may still get.
     pub(super) fn page_budget(&self) -> u64 {
         let free = crate::mem::spare() as u64 / PAGE;
-        (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64).min(free)
+        (limits::program_pages().saturating_sub(self.pages.len()) as u64).min(free)
     }
 
     /// The page table entry for `address`; `None` if there is no table and
@@ -276,15 +277,56 @@ impl Process {
     /// brk: the heap grows in pages and never shrinks.
     pub(super) fn set_brk(&mut self, address: u64) -> i64 {
         if address > self.brk && address <= self.brk_limit {
+            // the runs of pages that this call mapped: (start, pages, what their entries were)
+            let mut added: Vec<(u64, u64, u64)> = Vec::new();
             let mut page = self.brk.div_ceil(PAGE) * PAGE;
             while page < address {
+                // SAFETY: the entry of a page table of this process
+                let before = self.entry(page, false).ok().flatten().map_or(0, |e| unsafe { *e });
+                let new = before & PRESENT == 0 || before & RETIRED != 0;
+                if new {
+                    if let Some(run) = added.last_mut().filter(|r| r.0 + r.1 * PAGE == page && r.2 == before) {
+                        run.1 += 1;
+                    } else if added.try_reserve(1).is_ok() {
+                        added.push((page, 1, before));
+                    } else {
+                        break;
+                    }
+                }
                 if self.map(page, true, false).is_err() {
-                    return self.brk as i64;
+                    break;
                 }
                 page += PAGE;
+            }
+            if page < address {
+                // all or nothing
+                self.unmap_added(&added);
+                return self.brk as i64;
             }
             self.brk = address;
         }
         self.brk as i64
+    }
+
+    /// Gives back the pages of a `brk` that failed half way. What was mapped before stays.
+    fn unmap_added(&mut self, added: &[(u64, u64, u64)]) {
+        for &(start, pages, before) in added {
+            for i in 0..pages {
+                let Ok(Some(entry)) = self.entry(start + i * PAGE, false) else { continue };
+                // SAFETY: the entry of a page of this process that only this call mapped
+                unsafe {
+                    // the run's last page may have found no frame: its entry is as before
+                    if *entry == before {
+                        continue;
+                    }
+                    let frame = *entry & ADDRESS;
+                    *entry = before;
+                    if self.flush_pages(start + i * PAGE, 1) && self.pages.remove(&frame) {
+                        mem::free_frame(frame);
+                    }
+                }
+            }
+        }
+        self.own.pages.store(self.pages.len(), Ordering::Relaxed);
     }
 }

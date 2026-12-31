@@ -6,6 +6,7 @@ mod disk;
 mod exports;
 mod load;
 pub mod net;
+mod pages;
 mod threads;
 mod usbdk;
 

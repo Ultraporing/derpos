@@ -312,7 +312,7 @@ impl Hfs {
     fn data(&self, entry: &Entry, max: u64) -> Result<Vec<u8>> {
         let extents_tree = self.extents_tree()?;
         let fork = self.complete(&entry.fork, entry.id, data::DATA, &extents_tree)?;
-        let mut out = alloc::vec![0u8; entry.size.min(max) as usize];
+        let mut out = crate::mem::file_buffer(entry.size.min(max) as usize)?;
         self.read_fork(&fork, 0, &mut out)?;
         Ok(out)
     }

@@ -15,6 +15,14 @@ void dk_log(const char *text, unsigned long length);
 // zeroed memory a device can reach (physical address = pointer); align is a power of two
 void *dk_alloc(unsigned long size, unsigned long align);
 void dk_free(void *memory);
+// for a device that reaches addresses up to mask only; contiguous, as all memory of the heap
+void *dk_alloc_dma(unsigned long size, unsigned long align, unsigned long long mask);
+// the page allocator: struct pages lie at dk_vmemmap() + frame number; blocks are given by their physical address
+unsigned long dk_vmemmap(void);
+// a block below the physical address `limit`; 0: none
+unsigned long dk_pages(unsigned int order, unsigned long struct_size, unsigned long limit);
+unsigned long dk_pages_head(unsigned long address);                     // start of the block address is in, or 0
+void dk_pages_free(unsigned long address);
 unsigned long dk_time_ms(void);
 void dk_delay_us(unsigned long microseconds);
 int dk_pci_get(unsigned int index, struct dk_pci *out);        // 0, or -1 past the last device

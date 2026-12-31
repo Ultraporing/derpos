@@ -200,14 +200,14 @@ impl Process {
 
     pub(super) fn add_pipe(&mut self, end: PipeEnd) -> i64 {
         let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-        if free >= OPEN_LIMIT {
+        if free >= crate::limits::open_files() {
             return EMFILE;
         }
         let file = OpenFile {
             pipe: Some(end),
             device: None,
             path: String::new(),
-            data: Vec::new(),
+            data: Arc::default(),
             at: Arc::default(),
             writing: false,
             dir: false,

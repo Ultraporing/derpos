@@ -63,7 +63,7 @@ impl Files {
         Some(self.fs_on(&at).and_then(|mut fs| match range {
             None => fs.read_file(&at.path),
             Some((offset, length)) => {
-                let mut buffer = alloc::vec![0u8; length];
+                let mut buffer = crate::mem::file_buffer(length)?;
                 let n = fs.read_at(&at.path, offset, &mut buffer)?;
                 buffer.truncate(n);
                 Ok(buffer)

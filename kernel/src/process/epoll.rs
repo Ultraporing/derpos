@@ -18,8 +18,6 @@ const EPOLLET: u32 = 1 << 31;
 const ALWAYS: u32 = 0x18;
 /// The most events one `epoll_wait` gives back.
 const EVENT_LIMIT: u64 = 1024;
-/// The most descriptors one epoll watches.
-const ENTRY_LIMIT: usize = 256;
 const EEXIST: i64 = -17;
 const ENOSPC: i64 = -28;
 const EPERM: i64 = -1;
@@ -46,6 +44,13 @@ impl Entry {
 #[derive(Default)]
 pub(super) struct Epoll {
     entries: Lock<Vec<Entry>>,
+}
+
+impl Epoll {
+    /// The bytes its list of watched files takes.
+    pub(super) fn bytes(&self) -> usize {
+        self.entries.lock().len() * size_of::<Entry>()
+    }
 }
 
 impl Process {
@@ -121,14 +126,21 @@ impl Process {
             (u32::from_le_bytes(raw[..4].try_into().unwrap()), u64::from_le_bytes(raw[4..].try_into().unwrap()))
         };
         let new = Entry { fd, file: Arc::downgrade(&file), events, data, off: false, seen: (0, 0) };
+        // before the list is locked: counting what is held locks each of them
+        if op == EPOLL_CTL_ADD && !self.may_hold(size_of::<Entry>()) {
+            return ENOMEM;
+        }
         let mut entries = epoll.entries.lock();
         // a closed descriptor's entry is gone
         entries.retain(|e| e.file.strong_count() > 0);
         let at = entries.iter().position(|e| e.same(&new));
         match (op, at) {
             (EPOLL_CTL_ADD, Some(_)) => EEXIST,
-            (EPOLL_CTL_ADD, None) if entries.len() >= ENTRY_LIMIT => ENOSPC,
+            (EPOLL_CTL_ADD, None) if entries.len() >= crate::limits::open_files() => ENOSPC,
             (EPOLL_CTL_ADD, None) => {
+                if entries.try_reserve(1).is_err() {
+                    return ENOMEM;
+                }
                 entries.push(new);
                 0
             }

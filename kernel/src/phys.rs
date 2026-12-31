@@ -11,8 +11,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Where the physical map starts: the first address of the upper half (PML4 slot 256).
 pub const BASE: u64 = 0xFFFF_8000_0000_0000;
-/// How much it can hold: PML4 slots 256..510; then come the kernel image (`higher`) and `paging::alias`.
-pub const SPAN: u64 = 254 << 39;
+/// How much it can hold: PML4 slots 256..509; then come the drivers' `struct page`s (`paging::VMEMMAP`), the kernel
+/// image (`higher`) and `paging::alias`.
+pub const SPAN: u64 = 253 << 39;
 
 /// 0 until the kernel's own tables are active: the firmware's have no physical map.
 static OFFSET: AtomicU64 = AtomicU64::new(0);

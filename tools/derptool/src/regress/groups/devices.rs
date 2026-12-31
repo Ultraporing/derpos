@@ -2,6 +2,23 @@
 
 use super::*;
 
+pub const LIMITS: Group = Group {
+    name: "limits",
+    needs: COPY,
+    heavy: false,
+    weight: 45,
+    checks: &[
+        "limits: a program that asks for too much gets errors: brk, mappings, threads and open files",
+        "limits: 512 MiB of RAM: a program may have what it could before, /tmp half of the RAM",
+        "limits: 512 MiB of RAM: memory of a program, contiguous memory, /tmp and the BARs pass",
+        "limits: more memory per program can be granted and taken back",
+        "limits: 8 GiB of RAM: the bounds grow with it",
+        "limits: 8 GiB of RAM: more than 1 GiB for a program, 512 MiB contiguous, 256 MiB in /tmp",
+        "limits: a 1 GiB device BAR above 4 GiB is mapped to its end",
+    ],
+    run: g_limits,
+};
+
 pub const DOS: Group = Group {
     name: "dos",
     needs: 0,

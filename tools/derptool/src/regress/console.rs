@@ -129,7 +129,17 @@ pub fn g_shell(r: &mut R) {
     );
 
     let o = all.seg(crypto);
-    r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 96 of 96 passed"));
+    r.check("checksum, compression and TLS crypto selftest", all_passed(&o[0]));
+}
+
+/// `selftest` ran all its tests and none failed. How many there are depends on the processor and the build.
+fn all_passed(out: &str) -> bool {
+    out.lines().any(|line| {
+        let mut words = line.trim().strip_prefix("selftest: ").unwrap_or("").split(' ');
+        let count = |word: Option<&str>| word.and_then(|w| w.parse::<u32>().ok());
+        let (done, all) = (count(words.next()), count(words.nth(1)));
+        done.is_some_and(|n| n >= 90) && done == all && words.next() == Some("passed")
+    })
 }
 
 pub fn shell_pipes_steps() -> Vec<Step> {

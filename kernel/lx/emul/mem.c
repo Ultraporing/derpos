@@ -62,12 +62,12 @@ void page_frag_free(void *memory)
 
 void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *handle, gfp_t flags, unsigned long attrs)
 {
-	void *memory = dk_alloc(size, PAGE_SIZE);
+	// naturally aligned as Linux gives it, up to the heap's limit of 64 KiB
+	unsigned long align = PAGE_SIZE << min(get_order(size), 4);
+	void *memory = dk_alloc_dma(size, align, dev->coherent_dma_mask);
 
-	// a device would reach other memory than meant
-	if (memory && (dma_addr_t)memory + size - 1 > dev->coherent_dma_mask) {
+	if (!memory) {
 		pr_err("derp: no DMA memory the device can reach\n");
-		dk_free(memory);
 		return NULL;
 	}
 	*handle = (dma_addr_t)memory;

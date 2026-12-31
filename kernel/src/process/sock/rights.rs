@@ -17,11 +17,18 @@ pub(super) const MSG_CTRUNC: u32 = 8;
 const ETOOMANYREFS: i64 = -109;
 
 static FLYING: AtomicUsize = AtomicUsize::new(0);
+/// The bytes of file contents that those descriptors hold. Every program is charged with them (held.rs): their
+/// sender may have closed its own descriptors, or ended.
+static FLYING_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+pub(in super::super) fn flying_bytes() -> usize {
+    FLYING_BYTES.load(Ordering::Acquire)
+}
 /// Held while a sender looks for a cycle and queues, so that two senders cannot close one between them.
 static SENDING: Lock<()> = Lock::new(());
 
 /// The descriptors of one message.
-pub(in super::super) struct Passed(Vec<OpenFile>);
+pub(in super::super) struct Passed(Vec<OpenFile>, usize);
 
 impl Passed {
     fn new(files: Vec<OpenFile>) -> Option<Passed> {
@@ -30,12 +37,20 @@ impl Passed {
             FLYING.fetch_sub(count, Ordering::AcqRel);
             return None;
         }
-        Some(Passed(files))
+        let bytes = files.iter().map(|f| f.data.len()).sum();
+        let most = (crate::limits::program_memory() / 4).min(crate::mem::spare() as u64) as usize;
+        if FLYING_BYTES.fetch_add(bytes, Ordering::AcqRel).saturating_add(bytes) > most {
+            FLYING_BYTES.fetch_sub(bytes, Ordering::AcqRel);
+            FLYING.fetch_sub(count, Ordering::AcqRel);
+            return None;
+        }
+        Some(Passed(files, bytes))
     }
 
     fn take(mut self) -> Vec<OpenFile> {
         let files = core::mem::take(&mut self.0);
         FLYING.fetch_sub(files.len(), Ordering::AcqRel);
+        FLYING_BYTES.fetch_sub(core::mem::take(&mut self.1), Ordering::AcqRel);
         files
     }
 }
@@ -43,6 +58,7 @@ impl Passed {
 impl Drop for Passed {
     fn drop(&mut self) {
         FLYING.fetch_sub(self.0.len(), Ordering::AcqRel);
+        FLYING_BYTES.fetch_sub(self.1, Ordering::AcqRel);
     }
 }
 
@@ -185,11 +201,15 @@ impl Process {
         let mut numbers = Vec::new();
         for file in files.into_iter().take(fits) {
             let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-            if free >= OPEN_LIMIT {
+            if free >= crate::limits::open_files() {
                 cut = true;
                 break;
             }
             let descriptor = self.add_file(Some(file), free);
+            if descriptor < 0 {
+                cut = true; // no memory left for what it holds: closed
+                break;
+            }
             self.close_on_exec(descriptor, cloexec);
             numbers.extend_from_slice(&(descriptor as u32).to_le_bytes());
         }

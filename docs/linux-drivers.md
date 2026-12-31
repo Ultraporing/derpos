@@ -285,8 +285,9 @@ done (above).
 ### Left before DRM loads
 
 The GPU options move into `kernel/lx/config` (`emul.ko` must see the same structures); the loader resolves a module
-against the modules it depends on, not only `emul.ko`; the page allocator grows; `vmap` needs its own window in the
-identity tables; MSI-X or the pin interrupt for virtio-pci.
+against the modules it depends on, not only `emul.ko`; the page allocator already gives blocks up to order 10 from all
+free RAM ([limits.md](limits.md)); `vmap` needs its own window in the identity tables; MSI-X or the pin interrupt for
+virtio-pci.
 
 ### Scope (owner's decision)
 

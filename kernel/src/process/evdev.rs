@@ -84,7 +84,7 @@ impl Process {
             pipe: None,
             device: Some(device),
             path: path.into(),
-            data: Vec::new(),
+            data: Arc::default(),
             at: Arc::default(),
             writing: false,
             dir: false,

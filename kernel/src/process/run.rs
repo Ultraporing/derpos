@@ -41,6 +41,7 @@ pub(super) fn run_with(
     listen: bool,
     results: Option<&mut Results>,
 ) -> Result<i32, String> {
+    let slot = task::reserve().ok_or("out of memory for the program's thread")?;
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
     process.shared.inet.listen.store(listen, Ordering::Release);
@@ -87,20 +88,22 @@ pub(super) fn run_with(
     // locked until the first thread is known as a target, so that its `tkill` cannot come too early
     own.lock();
     let (handle, tid) = match (win16, win32) {
-        (Some(s), _) => task::spawn_user16(s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data),
+        (Some(s), _) => {
+            task::spawn_user16(slot, s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data)
+        }
         (None, Some(s)) => {
             let frame = Frame::user32(s.entry, s.stack);
             let tid = task::reserve_tid();
             process.name_thread(s.teb, tid);
-            task::spawn_win32(frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb, 0, tid)
+            task::spawn_win32(slot, frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb, 0, tid)
         }
         (None, None) => match process.compat_root {
             0 if process.windows => {
                 let frame = Frame::user(entry, stack);
-                task::spawn_win64(frame, process.root, pointer as usize, 0, process.gs_base)
+                task::spawn_win64(slot, frame, process.root, pointer as usize, 0, process.gs_base)
             }
-            0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
-            own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
+            0 => task::spawn_user(slot, entry, stack, process.root, pointer as usize, process.gs_base),
+            own_view => task::spawn_user32(slot, entry, stack, process.root, own_view, pointer as usize),
         },
     };
     own.targets.add(tid, handle.clone());

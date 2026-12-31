@@ -351,8 +351,8 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         owin[42].contains("dll: add 42, counter 101 102") && owin[43].contains("threads 4: shared"),
     );
     r.check(
-        "Windows program: an image over 256 MiB is refused with its reason (#84)",
-        owin[44].contains("bigger than 256 MiB"),
+        "Windows program: an image over 2 GiB is refused with its reason (#84)",
+        owin[44].contains("bigger than 2 GiB"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",

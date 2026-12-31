@@ -246,6 +246,7 @@ temporary file (`snapshot=on`).
 | `guest [-m MiB] [-p processors] [-t seconds] [-c "args"] [-d disk] [-g] [-n] [-o system \| <bzImage> [initrd] \| -f <OVMF>]` | boot the installed Linux, a given 64-bit kernel or UEFI firmware in a virtual machine with a serial console and disks that are never written, Ctrl+] stops it (AMD-V or VT-x; `docs/guest.md`) |
 | `native <program> [args]`, `testreport [-o <file>] <program\|folder>...` | native DerpOS programs built with the SDK; `testreport` runs tests and writes a report without private data for an issue ([docs/sdk.md](docs/sdk.md)) |
 | `linux [-s <volume>] [--listen] <program> [args]` | start a program of an installed Linux with its libraries; `linux -l [part]` lists them ([docs/linux-programs.md](docs/linux-programs.md)) |
+| `limits [check \| program <MiB>\|all\|default]` | the bounds that come from this machine's RAM and devices, and the grant of memory per program ([docs/limits.md](docs/limits.md)) |
 | `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com`, `.exe` or batch file `.bat`/`.cmd`, whose programs run by kind) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V or VT-x, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |

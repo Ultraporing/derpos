@@ -4,7 +4,7 @@
 //! kept aside, so that `VirtualQuery` answers as on Windows.
 
 use super::*;
-use crate::process::{END, PAGE_LIMIT};
+use crate::process::{BASE, END};
 use alloc::collections::BTreeMap;
 
 const MEM_COMMIT: u64 = 0x1000;
@@ -74,7 +74,7 @@ impl Process {
 
     fn virtual_alloc(&mut self, address: u64, size: u64, kind: u64, protect: u64) -> Done {
         let Some(bits) = rights(protect) else { return self.fail_with(87) };
-        if size == 0 || size > PAGE_LIMIT as u64 * PAGE || kind & (MEM_COMMIT | MEM_RESERVE) == 0 {
+        if size == 0 || size > crate::limits::program_pages() as u64 * PAGE || kind & (MEM_COMMIT | MEM_RESERVE) == 0 {
             return self.fail_with(if size > 0 { 8 } else { 87 });
         }
         let protect = protect as u32 & 0xFF;
@@ -140,7 +140,7 @@ impl Process {
             return self.fail_with(998);
         }
         let first = address & !(PAGE - 1);
-        let Some(end) = address.checked_add(size.max(1)).filter(|&e| e <= END && size <= 1 << 30) else {
+        let Some(end) = address.checked_add(size.max(1)).filter(|&e| e <= END && size <= END - BASE) else {
             return self.fail_with(487);
         };
         let count = (end - first).div_ceil(PAGE);
@@ -231,8 +231,8 @@ impl Process {
         }
         let (free, total) = crate::mem::stats();
         let (free, total) = (free as u64, (total as u64).max(1));
-        // a program gets no more than PAGE_LIMIT pages: what is promised beyond that would fail
-        let left = (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64 * PAGE).min(free);
+        // a program gets no more than `limits::program_pages`: what is promised beyond that would fail
+        let left = (crate::limits::program_pages().saturating_sub(self.pages.len()) as u64 * PAGE).min(free);
         let load = (total - free.min(total)) * 100 / total;
         self.store_dword(out.wrapping_add(4), load as u32);
         for (i, value) in [total, left, total, left, END, left, 0].into_iter().enumerate() {

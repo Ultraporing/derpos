@@ -123,7 +123,7 @@ impl Process {
             }
             let (address, flags) = (base + number(file, h + 8, 4)?, number(file, h + 24, 4)?);
             let in_memory = number(file, h + 20, 4)?;
-            if in_file > in_memory || in_memory > 1 << 26 {
+            if in_file > in_memory || in_memory > WINDOW32 {
                 return Err(BAD);
             }
             if address < IMAGE32_FIRST || address + in_memory > limit {

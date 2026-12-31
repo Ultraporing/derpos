@@ -60,7 +60,10 @@ impl Process {
                 }
                 2 => dynamic = Some((offset, in_file)),
                 1 => {
-                    if in_file > in_memory || in_memory > 1 << 26 || (!fixed && address > 1 << 27) {
+                    if in_file > in_memory
+                        || in_memory > END - BASE
+                        || (!fixed && address.checked_add(in_memory).is_none_or(|e| e > INTERPRETER))
+                    {
                         return Err(BAD);
                     }
                     if fixed && !(address >= LOW_START && address.checked_add(in_memory).is_some_and(|e| e <= LOW_END))
@@ -98,7 +101,7 @@ impl Process {
                     _ => {}
                 }
             }
-            if table > 1 << 27 || total > 1 << 24 {
+            if table > INTERPRETER || total > 1 << 28 {
                 return Err(BAD);
             }
             // the table lies in a loaded segment: read it from memory
@@ -154,7 +157,7 @@ impl Process {
             }
             let (flags, offset, address) = (word(h + 4, 4)?, word(h + 8, 8)?, word(h + 16, 8)?);
             let (in_file, in_memory) = (word(h + 32, 8)?, word(h + 40, 8)?);
-            if in_file > in_memory || in_memory > 1 << 26 || address > 1 << 26 {
+            if in_file > in_memory || in_memory > 1 << 30 || address > 1 << 30 {
                 return Err(BAD);
             }
             let (write, execute) = (flags & 2 != 0, flags & 1 != 0);

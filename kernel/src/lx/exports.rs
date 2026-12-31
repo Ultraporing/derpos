@@ -20,12 +20,30 @@ extern "sysv64" fn dk_log(text: *const u8, length: usize) {
 }
 
 extern "sysv64" fn dk_alloc(size: usize, align: usize) -> *mut u8 {
+    allocate(size, align, u64::MAX)
+}
+
+/// The same for a device that reaches the addresses up to `mask` only.
+extern "sysv64" fn dk_alloc_dma(size: usize, align: usize, mask: u64) -> *mut u8 {
+    allocate(size, align, mask.saturating_add(1))
+}
+
+/// Zeroed memory below the physical address `limit`, as its physical address; null if it would eat into the kernel's
+/// reserve or there is none.
+fn allocate(size: usize, align: usize, limit: u64) -> *mut u8 {
     let align = align.clamp(HEADER, 1 << 16);
+    if size > crate::mem::spare() {
+        return core::ptr::null_mut();
+    }
     let Some(layout) = size.checked_add(align).and_then(|n| Layout::from_size_align(n, align).ok()) else {
         return core::ptr::null_mut();
     };
-    // SAFETY: the layout has a non-zero size
-    let start = unsafe { alloc_zeroed(layout) };
+    let start = if limit == u64::MAX {
+        // SAFETY: the layout has a non-zero size
+        unsafe { alloc_zeroed(layout) }
+    } else {
+        crate::mem::alloc_below(layout, limit)
+    };
     if start.is_null() {
         return start;
     }
@@ -197,6 +215,11 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_log" => dk_log as *const () as u64,
         "dk_alloc" => dk_alloc as *const () as u64,
         "dk_free" => dk_free as *const () as u64,
+        "dk_alloc_dma" => dk_alloc_dma as *const () as u64,
+        "dk_vmemmap" => super::pages::dk_vmemmap as *const () as u64,
+        "dk_pages" => super::pages::dk_pages as *const () as u64,
+        "dk_pages_head" => super::pages::dk_pages_head as *const () as u64,
+        "dk_pages_free" => super::pages::dk_pages_free as *const () as u64,
         "dk_time_ms" => dk_time_ms as *const () as u64,
         "dk_delay_us" => dk_delay_us as *const () as u64,
         "dk_pci_read" => dk_pci_read as *const () as u64,

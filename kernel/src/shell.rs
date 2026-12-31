@@ -11,6 +11,7 @@ mod candidates;
 mod complete;
 pub mod deskterm;
 mod help;
+mod limits;
 mod line;
 mod linux;
 mod linuxjobs;
@@ -180,6 +181,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             gui::run(runtime, files)
         }
         "selftest" => selftest(),
+        "limits" => limits::command(args),
         "set" => vars::set_variable(args),
         "ps" | "jobs" => {
             let list = process::job_list();

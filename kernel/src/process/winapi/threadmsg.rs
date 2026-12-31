@@ -7,7 +7,7 @@ use crate::sync::Lock;
 use alloc::collections::{BTreeMap, VecDeque};
 
 /// Messages that may wait for one thread; more are refused, as Windows does with a full queue. It holds what all wave
-/// devices of a program can report at once, and with at most `THREAD_LIMIT` live threads the total is bounded.
+/// devices of a program can report at once, and with at most `limits::threads` live threads the total is bounded.
 const WAITING: usize = 2048;
 /// Sent messages one thread can be inside of that are still followed.
 const SENT: usize = 64;

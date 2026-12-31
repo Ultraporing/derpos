@@ -76,9 +76,8 @@ impl Process {
             p.set_error(code);
             0
         };
-        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
-            return fail(self, 8);
-        }
+        let room = crate::limits::thread_room(self.own.live.load(Ordering::Acquire));
+        let Some(slot) = room.then(task::reserve).flatten() else { return fail(self, 8) };
         let stack_size = stack_reserve(stack_size, flags) + super::faults::RESERVE;
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
         // the thread environment block and the array of its thread local storage
@@ -127,7 +126,7 @@ impl Process {
         let mut frame = Frame::user(entry, top - 0x28);
         frame.saved[12] = parameter; // rcx
         let pointer = self as *mut Process as usize;
-        let (handle, tid) = task::spawn_win64(frame, self.root, pointer, done, block);
+        let (handle, tid) = task::spawn_win64(slot, frame, self.root, pointer, done, block);
         self.own.live.fetch_add(1, Ordering::AcqRel);
         self.own.targets.add(tid, handle.clone()); // thread snapshots list it (toolhelp.rs)
         self.own.threads.lock().push(handle);

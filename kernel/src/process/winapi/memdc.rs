@@ -13,7 +13,6 @@ const STOCK_BITMAP: u64 = 0x7200_0002;
 /// Largest side of a bitmap or a blit, and what one program may hold: count, pixels, DIB section bytes.
 const LIMIT: i32 = 4096;
 const KEPT_BITMAPS: usize = 1024;
-const BITMAP_PIXELS: usize = 24 * 1024 * 1024;
 const DIB_BYTES: u64 = 128 << 20;
 /// A pixel the source did not have (colors use 24 bits).
 const MISSING: u32 = u32::MAX;
@@ -136,7 +135,7 @@ pub(super) fn new_bitmap(p: &mut Process, width: i32, height: i32) -> u64 {
         return 0;
     }
     let size = width as usize * height as usize;
-    if p.winx.bitmap_pixels + size > BITMAP_PIXELS || crate::mem::spare() / 4 < size {
+    if p.winx.bitmap_pixels + size > crate::limits::pixels() || crate::mem::spare() / 4 < size {
         return 0;
     }
     let mut pixels = Vec::new();
