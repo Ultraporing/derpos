@@ -115,6 +115,7 @@ const STEPS: &[&str] = &[
     "key:h",
     "expect:hostile -1 0 -1 0 -1 0 0 0 0",
     "expect:bounded 1",
+    "expect:again 0",
     "expect:emptied 0",
     "key:q",
     "expect:end",

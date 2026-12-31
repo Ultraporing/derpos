@@ -45,6 +45,13 @@ pub struct Data {
     bytes: usize,
 }
 
+impl Data {
+    /// Counts the rows again, after their cells changed all at once (a column came or went).
+    pub fn recount(&mut self) {
+        self.bytes = self.rows.iter().map(Row::cost).sum();
+    }
+}
+
 /// The state of a list view; shared so that drawing a frame copies no rows.
 pub type List = Arc<Data>;
 

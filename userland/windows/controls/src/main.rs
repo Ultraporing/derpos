@@ -165,6 +165,17 @@ fn hostile(window: Handle) {
     }
     let mut line = Line::new("bounded ");
     line.number(isize::from(added > 100 && added < 4096)).say();
+    // columns that come and go change what every row holds; the rows are still counted right when they leave
+    let mut name = wide("First");
+    let mut column = Column::new(name.as_mut_ptr(), 40);
+    send(window, LIST, LVM_INSERTCOLUMNW, 0, &mut column);
+    for _ in 0..added + 12 {
+        ask(window, LIST, LVM_DELETEITEM, 0);
+    }
+    ask(window, LIST, LVM_DELETECOLUMN, 0);
+    let mut entry = ListItem::new(LVIF_TEXT, 0, 0, long.as_mut_ptr(), 0, 0);
+    let mut line = Line::new("again ");
+    line.number(send(window, LIST, LVM_INSERTITEMW, 0, &mut entry)).say();
     ask(window, LIST, LVM_DELETEALLITEMS, 0);
     let mut line = Line::new("emptied ");
     line.number(ask(window, LIST, LVM_GETITEMCOUNT, 0)).say();

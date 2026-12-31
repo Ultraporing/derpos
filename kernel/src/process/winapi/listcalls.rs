@@ -66,6 +66,7 @@ fn insert_column(p: &mut Process, handle: u64, at: u64, column: u64) -> u64 {
             row.cells.insert(at, String::new());
             row.cells.truncate(COLUMNS);
         }
+        list.recount();
         at as u64
     })
     .unwrap_or(FAILED)
@@ -240,6 +241,7 @@ pub(super) fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, l
                     for row in list.rows.iter_mut().filter(|r| r.cells.len() > at) {
                         row.cells.remove(at);
                     }
+                    list.recount();
                     1
                 }
                 // LVM_GETCOLUMNWIDTH, LVM_SETCOLUMNWIDTH (negative: fit)
