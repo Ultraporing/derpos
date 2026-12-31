@@ -100,6 +100,11 @@ pub(super) const MORE_API: &[&str] = &[
     "WSAAsyncSelect",
     "WSAAsyncGetHostByName",
     "WSACancelAsyncRequest",
+    // mswsock (winsock/extension.rs)
+    "AcceptEx",
+    "ConnectEx",
+    "DisconnectEx",
+    "GetAcceptExSockaddrs",
     "WSAAsyncGetHostByAddr",
     "WSAAsyncGetServByName",
     "WSAAsyncGetServByPort",

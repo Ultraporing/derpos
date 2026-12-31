@@ -313,7 +313,7 @@ impl Process {
     }
 
     /// The next connection of a listening socket, from the network or from loopback.
-    pub(super) fn inet_accept(&mut self, sock: &Inet, nonblock: bool) -> Result<Accepted, i64> {
+    pub(super) fn inet_accept(&mut self, sock: &Inet, nonblock: bool, wait: bool) -> Result<Accepted, i64> {
         let start = cpu::ticks();
         loop {
             let state = sock.state.lock().clone();
@@ -350,7 +350,7 @@ impl Process {
                 sock.count.connections.fetch_sub(1, Ordering::AcqRel);
             }
             let late = state.timeout != 0 && cpu::ticks() >= start + state.timeout;
-            if sock.nonblock.load(Ordering::Acquire) || late {
+            if !wait || sock.nonblock.load(Ordering::Acquire) || late {
                 return Err(EAGAIN);
             }
             if self.interrupted() {

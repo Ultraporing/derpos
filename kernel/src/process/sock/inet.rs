@@ -47,6 +47,8 @@ pub(super) struct State {
     pub(super) connecting: Option<Addr>,
     /// What a `connect` that did not wait failed with (SO_ERROR), 0: nothing.
     pub(super) error: i64,
+    /// `bind` was called.
+    pub(super) bound: bool,
 }
 
 pub(in super::super) struct Inet {
@@ -131,6 +133,7 @@ impl Inet {
                 timeout: 0,
                 connecting: None,
                 error: 0,
+                bound: false,
             }),
             sending: AtomicBool::new(false),
             count: count.clone(),
@@ -244,7 +247,9 @@ impl Inet {
         if self.only_here(addr) {
             let v4 = addr.v4().is_some();
             match table.claim(self.udp, v4, !v4, addr.port, self.v6) {
-                Ok(local) => (state.local, state.local_only, state.ip) = (Some(local), true, addr.ip),
+                Ok(local) => {
+                    (state.local, state.local_only, state.ip, state.bound) = (Some(local), true, addr.ip, true)
+                }
                 Err(e) => return e,
             }
             return 0;
@@ -256,6 +261,7 @@ impl Inet {
         if let Err(e) = network_port(addr.port) {
             return e;
         }
+        state.bound = true;
         state.ip = addr.ip;
         if !self.udp {
             state.port = addr.port; // `listen` takes it

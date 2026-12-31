@@ -192,3 +192,58 @@ impl Process {
         self.unlocked(|| crate::net::resolve(name))
     }
 }
+
+impl Process {
+    /// Takes the next connection of `listener` into the unused socket `into`, without waiting: 0, or a Linux error
+    /// (-11: nothing is there).
+    pub(in crate::process) fn accept_into(&mut self, listener: u64, into: u64) -> i64 {
+        let (Some(from), Some(target)) = (self.sock_of(listener), self.sock_of(into)) else { return ENOTSOCK };
+        let (Sock::Inet(listening), Sock::Inet(socket)) = (&*from, &*target) else { return ENOTSOCK };
+        match self.inet_accept(listening, false, false) {
+            Ok(inet_io::Accepted::Network(new, _)) => {
+                let mut fresh = new.state.lock();
+                let mut state = socket.state.lock();
+                (state.tcp, state.peer, state.port, state.ip) = (fresh.tcp.take(), fresh.peer, fresh.port, fresh.ip);
+                0
+            }
+            Ok(inet_io::Accepted::Local(end)) => {
+                end.nonblock.store(socket.nonblock.load(Ordering::Acquire), Ordering::Release);
+                socket.join(end);
+                self.file(into); // the descriptor turns into the connection
+                0
+            }
+            Err(e) => e,
+        }
+    }
+
+    /// Is `into` a stream socket of the listener's family that was never used?
+    pub(in crate::process) fn inet_unused(&mut self, into: u64, listener: u64) -> bool {
+        let (Some(from), Some(target)) = (self.sock_of(listener), self.sock_of(into)) else { return false };
+        let (Sock::Inet(listening), Sock::Inet(s)) = (&*from, &*target) else { return false };
+        let state = s.state.lock();
+        !s.udp && s.v6 == listening.v6 && state.tcp.is_none() && state.listener.is_none() && state.local.is_none()
+    }
+
+    /// Was `bind` called (which `ConnectEx` asks for)?
+    pub(in crate::process) fn inet_bound(&mut self, descriptor: u64) -> bool {
+        let Some(sock) = self.sock_of(descriptor) else { return false };
+        matches!(&*sock, Sock::Inet(s) if s.state.lock().bound)
+    }
+
+    /// Makes a connected socket a new one (`DisconnectEx` with `TF_REUSE_SOCKET`).
+    pub(in crate::process) fn recycle_inet(&mut self, descriptor: u64) {
+        let v6 = match self.sock_of(descriptor).as_deref() {
+            Some(Sock::Inet(s)) => s.v6,
+            _ => match self.loop_names(descriptor) {
+                Some(names) => names.v6,
+                None => return,
+            },
+        };
+        let Ok(fresh) = inet::Inet::new(false, v6, false, &self.shared.inet) else { return };
+        fresh.v6only.store(v6, Ordering::Release);
+        if let Some(file) = self.file(descriptor) {
+            file.pipe = None;
+            file.special = Some(fds::Special::Socket(Arc::new(Sock::Inet(fresh))));
+        }
+    }
+}

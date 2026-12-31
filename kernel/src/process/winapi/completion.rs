@@ -16,7 +16,6 @@ use alloc::collections::VecDeque;
 /// The most ports and packets of a program: it decides the numbers, the kernel holds the lists.
 const PORT_LIMIT: usize = 64;
 const PACKET_LIMIT: usize = 16 * 1024;
-const ENTRY_SIZE: u64 = 32; // OVERLAPPED_ENTRY
 const ENTRY_LIMIT: u64 = 1024;
 const SKIP_ON_SUCCESS: u64 = 1;
 const SKIP_EVENT: u64 = 2;
@@ -103,6 +102,7 @@ impl Process {
             return;
         }
         if let Some((port, key)) = self.port_member(descriptor) {
+            let ov = self.program_pointer(ov);
             self.post(&port, Packet { key, ov, status, bytes });
         }
     }
@@ -221,7 +221,8 @@ impl Process {
 
     /// GetQueuedCompletionStatus(port, &bytes, &key, &overlapped, milliseconds)
     fn next_packet(&mut self, [port, bytes, key, ov]: [u64; 4], ms: u64) -> Done {
-        if !self.accessible(bytes, 4, true) || !self.accessible(key, 8, true) || !self.accessible(ov, 8, true) {
+        let width = self.ptr_size();
+        if !self.accessible(bytes, 4, true) || !self.accessible(key, width, true) || !self.accessible(ov, width, true) {
             return self.overlapped_fail(998);
         }
         let taken = self.take_packets(port, 1, ms, false);
@@ -229,13 +230,13 @@ impl Process {
             Ok(Some(packet)) => packet,
             Ok(None) => return self.overlapped_fail(WAIT_TIMEOUT as u32),
             Err(error) => {
-                self.store_qword(ov, 0); // no packet, as opposed to one of an operation that failed
+                self.put_value(ov, 0); // no packet, as opposed to one of an operation that failed
                 return self.overlapped_fail(error);
             }
         };
         self.store_dword(bytes, packet.bytes);
-        self.store_qword(key, packet.key);
-        self.store_qword(ov, packet.ov);
+        self.put_value(key, packet.key);
+        self.put_value(ov, packet.ov);
         if packet.status == 0 { Done::Return(1) } else { self.overlapped_fail(error_of(packet.status)) }
     }
 
@@ -246,16 +247,19 @@ impl Process {
         if count == 0 {
             return self.overlapped_fail(87);
         }
-        if !self.accessible(entries, count * ENTRY_SIZE, true) || !self.accessible(removed, 4, true) {
+        // OVERLAPPED_ENTRY: key, overlapped, status, bytes
+        let width = self.ptr_size();
+        let size = 4 * width;
+        if !self.accessible(entries, count * size, true) || !self.accessible(removed, 4, true) {
             return self.overlapped_fail(998);
         }
         match self.take_packets(port, count as usize, ms, alertable) {
             Ok(packets) => {
-                for (at, packet) in (entries..).step_by(ENTRY_SIZE as usize).zip(&packets) {
-                    self.store_qword(at, packet.key);
-                    self.store_qword(at + 8, packet.ov);
-                    self.store_qword(at + 16, packet.status as u64);
-                    self.store_dword(at + 24, packet.bytes);
+                for (at, packet) in (entries..).step_by(size as usize).zip(&packets) {
+                    self.put_value(at, packet.key);
+                    self.put_value(at + width, packet.ov);
+                    self.put_value(at + 2 * width, packet.status as u64);
+                    self.store_dword(at + 3 * width, packet.bytes);
                 }
                 self.store_dword(removed, packets.len() as u32);
                 Done::Return(1)

@@ -275,7 +275,7 @@ impl Process {
         match self.sock_of(descriptor).as_deref() {
             Some(Sock::Unix(s)) => self.unix_accept(s, address, length, flags),
             Some(Sock::Inet(s)) => {
-                let new = match self.inet_accept(s, flags & SOCK_NONBLOCK != 0) {
+                let new = match self.inet_accept(s, flags & SOCK_NONBLOCK != 0, true) {
                     Ok(accepted) => accepted,
                     Err(e) => return e,
                 };

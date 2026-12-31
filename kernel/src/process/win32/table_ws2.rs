@@ -2,6 +2,11 @@
 
 use super::table::{Function, f};
 
+/// A function that may run completion routines.
+const fn alertable(name: &'static str, arguments: u8, pointers: u16) -> Function {
+    Function { calls_back: true, ..f(name, arguments, pointers) }
+}
+
 pub(super) const WS2: &[Function] = &[
     f("accept", 3, 0b110),
     f("bind", 3, 0b010),
@@ -66,7 +71,7 @@ pub(super) const WS2: &[Function] = &[
     f("WSAResetEvent", 1, 0),
     f("WSAEventSelect", 3, 0),
     f("WSAEnumNetworkEvents", 3, 0b100),
-    f("WSAWaitForMultipleEvents", 5, 0b00010),
+    alertable("WSAWaitForMultipleEvents", 5, 0b00010),
     f("WSAAsyncSelect", 4, 0),
     f("WSAAsyncGetHostByName", 5, 0b01100),
     f("WSAAsyncGetHostByAddr", 7, 0b10_0100),
@@ -75,5 +80,10 @@ pub(super) const WS2: &[Function] = &[
     f("WSAAsyncGetProtoByName", 5, 0b01100),
     f("WSAAsyncGetProtoByNumber", 5, 0b01000),
     f("WSACancelAsyncRequest", 1, 0),
-    f("WSAGetOverlappedResult", 5, 0),
+    f("WSAGetOverlappedResult", 5, 0b10110),
+    // mswsock's
+    f("AcceptEx", 8, 0b1100_0100),
+    f("ConnectEx", 7, 0b110_1010),
+    f("DisconnectEx", 4, 0b0010),
+    f("GetAcceptExSockaddrs", 8, 0b1111_0001),
 ];

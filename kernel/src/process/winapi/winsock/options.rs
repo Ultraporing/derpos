@@ -115,6 +115,9 @@ impl Process {
             return Ok(0);
         }
         // WSAIoctl(s, code, in, in size, out, out size, &returned, overlapped, routine)
+        if Self::is_extension_query(command) {
+            return self.extension_pointer(rsp, a);
+        }
         let [output, size, returned, overlapped] = [0, 1, 2, 3].map(|i| self.stack_argument(rsp, i));
         if overlapped != 0 || command == FIONREAD && size & 0xFFFF_FFFF < 4 {
             return Err(if overlapped != 0 { WSAEOPNOTSUPP } else { WSAEFAULT });

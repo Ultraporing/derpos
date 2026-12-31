@@ -68,7 +68,8 @@ impl Process {
         if self.winx.ov.queue.apcs.lock().len() >= APC_LIMIT {
             return Err(NO_RESOURCES);
         }
-        if self.winx.ov.apc_stub == 0 {
+        // a 32 bit program's stubs make the calls themselves
+        if self.win32.is_none() && self.winx.ov.apc_stub == 0 {
             self.winx.ov.apc_stub = self.stub_for("ApcReturn").map_err(|_| 8u32)?;
         }
         Ok(())
@@ -82,8 +83,31 @@ impl Process {
     /// Runs the routines of the calling thread before the wait function called at `rsp` returns `result` (0: a failure
     /// with the error WAIT_IO_COMPLETION). None if there are none.
     pub(super) fn run_apcs(&mut self, rsp: u64, result: u64) -> Option<Done> {
+        if self.win32.is_some() {
+            return self.run_apcs32(rsp, result);
+        }
         let apc = self.next_apc()?;
         Some(self.enter_apc(apc, rsp, result))
+    }
+
+    /// The routines of a 32 bit program go into the list of calls its stub makes (`win32`); the alertable wait is
+    /// one of the functions that have such a list, and returns `result`.
+    fn run_apcs32(&mut self, rsp: u64, result: u64) -> Option<Done> {
+        if !self.has_apc() {
+            return None;
+        }
+        let mut calls = Vec::new();
+        while let Some(apc) = self.next_apc() {
+            let [a, b, c] = apc.args;
+            calls.push((apc.function, [a, b, c, 0]));
+        }
+        // the list is the process's: the wait itself runs without the lock
+        while !self.with_own(|p| {
+            p.call_chain(rsp, &calls, Some(result));
+        }) {
+            task::yield_now();
+        }
+        Some(Done::Return(result))
     }
 
     fn enter_apc(&mut self, apc: Apc, back: u64, result: u64) -> Done {

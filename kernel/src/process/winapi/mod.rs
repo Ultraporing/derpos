@@ -203,6 +203,7 @@ mod wavefmt;
 mod waveout;
 mod wavequeue;
 mod waveservice;
+mod width;
 mod wildcard;
 mod window;
 mod winpos;

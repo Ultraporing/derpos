@@ -218,11 +218,6 @@ impl Process {
         true
     }
 
-    /// The address of an event handle as the program passes it.
-    pub(super) fn event_address(&self, value: u64) -> u64 {
-        if self.narrow() && value != 0 { BASE + (value & 0xFFFF_FFFF) } else { value }
-    }
-
     /// Replaces the socket's selection (mask 0: none); the socket is non-blocking from here on.
     fn select_for(&mut self, descriptor: u64, notice: Notice, mask: u64) -> Result<(), u32> {
         let mask = mask as u32 & (FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE);
