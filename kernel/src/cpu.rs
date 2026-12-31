@@ -8,6 +8,7 @@ mod entry;
 pub mod features;
 pub mod flags;
 pub mod ldt;
+mod syscall;
 pub mod tlb;
 mod tls;
 use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE};

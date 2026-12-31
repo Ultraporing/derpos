@@ -69,6 +69,7 @@ global_asm!(
     "pop qword ptr [rax + 56]",
     "mov rsp, rax",
     "pop rax",
+    ".global isr_common", // `syscall_entry` (syscall.rs) goes on here
     "isr_common:",
     // from a 32 bit program (CS 0x3B) or a 16 bit one (a selector of the LDT): on its page tables and the entry stack
     "test byte ptr [rsp + 24], 4",
@@ -177,26 +178,6 @@ global_asm!(
     "pop rbx",
     "jmp rax",
     handler = sym super::interrupt,
-);
-
-// `syscall` leaves the user stack in place: switch to the thread's kernel stack
-// and build the same frame an interrupt would. GS is swapped back at once, so
-// nothing else has to care about it.
-global_asm!(
-    ".global syscall_entry",
-    "syscall_entry:",
-    "swapgs",
-    "mov qword ptr gs:[8], rsp",
-    "mov rsp, qword ptr gs:[0]",
-    "push 0x2B",
-    "push qword ptr gs:[8]",
-    "push r11",
-    "push 0x33",
-    "push rcx",
-    "push 0",
-    "push 0x100",
-    "swapgs",
-    "jmp isr_common",
 );
 
 unsafe extern "C" {
