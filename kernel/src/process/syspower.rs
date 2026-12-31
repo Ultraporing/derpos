@@ -3,6 +3,7 @@
 //! is there. Governor, preference and turbo/boost can be written (with the right to configure).
 
 use super::sysfs::Node;
+use crate::power::freq::{governor, written_governor};
 use crate::power::{self, Driver, Processor, Profile, Vendor, sensors};
 use crate::{settings, task};
 use alloc::format;
@@ -40,14 +41,6 @@ fn preferences(driver: Driver) -> bool {
     matches!(driver, Driver::Hwp | Driver::AmdCppc)
 }
 
-fn governor(driver: Driver) -> &'static str {
-    match power::wanted().0 {
-        Profile::Performance => "performance",
-        Profile::Balanced if !preferences(driver) => "ondemand",
-        _ => "powersave",
-    }
-}
-
 const CPUFREQ: [&str; 10] = [
     "affected_cpus",
     "related_cpus",
@@ -65,6 +58,14 @@ fn cpufreq(n: usize, p: &Processor, name: &str) -> Option<Node> {
     let s = p.scaling;
     let (profile, boost) = power::wanted();
     let ceiling = if boost { s.highest_khz } else { s.nominal_khz };
+    // a frequency that is not known has no file
+    let known = |file: &str| match file {
+        "scaling_cur_freq" => p.khz != 0,
+        _ => s.highest_khz != 0 || !(file.ends_with("_freq") || file == "base_frequency"),
+    };
+    if !name.is_empty() && !known(name) {
+        return None;
+    }
     match name {
         "" => {
             let mut names = files(&CPUFREQ);
@@ -72,6 +73,7 @@ fn cpufreq(n: usize, p: &Processor, name: &str) -> Option<Node> {
             if preferences(s.driver) {
                 names.extend(files(&["energy_performance_preference", "energy_performance_available_preferences"]));
             }
+            names.retain(|f| known(&f.0));
             folder(names)
         }
         "affected_cpus" | "related_cpus" => text(n),
@@ -84,7 +86,7 @@ fn cpufreq(n: usize, p: &Processor, name: &str) -> Option<Node> {
         }
         "scaling_cur_freq" => text(p.khz),
         "scaling_driver" => text(s.driver.name()),
-        "scaling_governor" => text(governor(s.driver)),
+        "scaling_governor" => text(governor(s.driver, profile)),
         "scaling_available_governors" if preferences(s.driver) => text("performance powersave"),
         "scaling_available_governors" => text("ondemand performance powersave"),
         "energy_performance_preference" if preferences(s.driver) => text(match profile {
@@ -178,10 +180,10 @@ fn cpus(rest: &str) -> Option<Node> {
         ("online" | "possible" | "present", "") if count == 1 => text(0),
         ("online" | "possible" | "present", "") => text(format_args!("0-{}", count - 1)),
         ("intel_pstate", "") if intel => folder(files(&["no_turbo", "status"])),
-        ("intel_pstate", "no_turbo") if intel => text(u8::from(!power::wanted().1)),
+        ("intel_pstate", "no_turbo") if intel => text(u8::from(!(power::wanted().1 && first.scaling.turbo))),
         ("intel_pstate", "status") if intel => text("active"),
         ("cpufreq", "") if boost => folder(files(&["boost"])),
-        ("cpufreq", "boost") if boost => text(u8::from(power::wanted().1)),
+        ("cpufreq", "boost") if boost => text(u8::from(power::wanted().1 && first.scaling.turbo)),
         _ => None,
     }
 }
@@ -321,20 +323,18 @@ pub(super) fn node(path: &str) -> Option<Node> {
 
 fn parse(path: &str, value: &str) -> Option<(Option<Profile>, Option<bool>)> {
     let name = path.rsplit('/').next()?;
-    let driver = power::processor(0).map_or(Driver::None, |p| p.scaling.driver);
+    let scaling = power::processor(0).map(|p| p.scaling).unwrap_or_default();
+    // turbo/boost that the firmware switched off cannot be switched on
+    let switch = |on: bool| (scaling.turbo || !on).then_some((None, Some(on)));
     let profile = match (name, value) {
-        ("scaling_governor", "performance") => Profile::Performance,
-        ("scaling_governor", "ondemand") if !preferences(driver) => Profile::Balanced,
-        ("scaling_governor", "powersave") if preferences(driver) => Profile::Balanced,
-        ("scaling_governor", "powersave") => Profile::Powersave,
-        ("energy_performance_preference", "performance") => Profile::Performance,
+        ("scaling_governor", _) => written_governor(scaling.driver, power::wanted().0, value)?,
+        ("energy_performance_preference" | "platform_profile", "performance") => Profile::Performance,
         ("energy_performance_preference", "default" | "balance_performance") => Profile::Balanced,
         ("energy_performance_preference", "balance_power" | "power") => Profile::Powersave,
-        ("platform_profile", "performance") => Profile::Performance,
         ("platform_profile", "balanced") => Profile::Balanced,
         ("platform_profile", "low-power") => Profile::Powersave,
-        ("boost", "0" | "1") => return Some((None, Some(value == "1"))),
-        ("no_turbo", "0" | "1") => return Some((None, Some(value == "0"))),
+        ("boost", "0" | "1") => return switch(value == "1"),
+        ("no_turbo", "0" | "1") => return switch(value == "0"),
         _ => return None,
     };
     Some((Some(profile), None))
@@ -350,6 +350,10 @@ pub(super) fn writable(path: &str) -> bool {
 /// What was written to such a file; false if it is no value of it.
 pub(super) fn set(path: &str, data: &[u8]) -> bool {
     let value = core::str::from_utf8(data).map(str::trim).unwrap_or("");
+    // writing back what is read changes nothing
+    if matches!(node(path), Some(Node::File(now)) if now.trim_ascii() == value.as_bytes()) {
+        return true;
+    }
     let Some((profile, boost)) = parse(path, value) else { return false };
     settings::update(|s| {
         s.power_profile = profile.unwrap_or(s.power_profile);

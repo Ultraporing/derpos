@@ -71,8 +71,9 @@ fn register(aml: &[u8]) -> Option<(Option<Entry>, &[u8])> {
     let (space, width, offset) = (data[3], data[4], data[5]);
     let address = u64::from_le_bytes(data[7..15].try_into().ok()?);
     let entry = match space {
-        // functional fixed hardware of Intel's kind: class 1 is C1 through MWAIT (the hint in the address)
-        0x7F if width != 0 && offset == 1 => u32::try_from(address).ok().map(Entry::Mwait),
+        // functional fixed hardware of Intel's kind (Linux' cstate.c): class 2 is MWAIT with the hint in the
+        // address, anything else (class 1) is HLT
+        0x7F if width != 0 && offset == 2 => u32::try_from(address).ok().map(Entry::Mwait),
         0x7F => Some(Entry::Halt),
         1 => u16::try_from(address).ok().filter(|&p| p > 0xFF).map(Entry::Port),
         _ => None,

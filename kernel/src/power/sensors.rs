@@ -12,8 +12,19 @@ const HOT: u64 = 1 << 0;
 const HOT_LOG: u64 = 1 << 1;
 const LIMITED: u64 = 1 << 10;
 const LIMITED_LOG: u64 = 1 << 11;
-/// The sticky bits: writing 0 clears one, writing 1 leaves it.
-const LOGS: u64 = 0xAAA;
+/// The sticky log bits (writing 0 clears one, writing 1 leaves it), only those the processor has: a 1 in a reserved
+/// bit is refused. As Linux' therm_throt: status, PROCHOT, critical and the two thresholds; the power limit's with
+/// PLN; the current and cross domain limits' with HWP, in the core's register.
+fn logs(f: &Features, core: bool) -> u64 {
+    let mut mask = 0x2AA;
+    if f.power_limit_notice {
+        mask |= 1 << 11;
+    }
+    if core && f.hwp {
+        mask |= 1 << 13 | 1 << 15;
+    }
+    mask
+}
 const VALID: u64 = 1 << 31;
 
 const INTEL_UNITS: u32 = 0x606;
@@ -61,7 +72,7 @@ impl Thermal {
             }
         }
         if clear != 0 {
-            hw.write(register, LOGS & !clear);
+            hw.write(register, logs(f, core) & !clear);
         }
     }
 

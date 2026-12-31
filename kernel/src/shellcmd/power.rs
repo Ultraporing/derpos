@@ -32,6 +32,8 @@ fn frequency() {
             "this processor offers none"
         };
         println!("frequency control: none ({why})");
+    } else if s.highest_khz == 0 {
+        println!("frequency control: {} (this family's frequencies are not decoded)", s.driver.name());
     } else {
         println!(
             "frequency control: {}, {} to {} MHz, without turbo {} MHz",
@@ -109,7 +111,13 @@ fn package() {
 
 fn show() {
     let (profile, boost) = power::wanted();
-    println!("profile: {}, turbo/boost: {}", profile.name(), if boost { "on" } else { "off" });
+    let locked = power::processor(0).is_some_and(|p| p.scaling.driver != Driver::None && !p.scaling.turbo);
+    let boost = match boost {
+        _ if locked => "off (the firmware has it disabled)",
+        true => "on",
+        false => "off",
+    };
+    println!("profile: {}, turbo/boost: {boost}", profile.name());
     frequency();
     package();
     processors();

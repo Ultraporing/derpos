@@ -323,6 +323,8 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if vector == YIELD_VECTOR {
         return crate::task::switch(pointer); // software interrupt: no EOI
     }
+    // whatever woke an idle processor ends its sleep, the TLB message included
+    crate::power::woke();
     if vector == tlb::VECTOR {
         tlb::answer();
         return pointer;
@@ -330,7 +332,6 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
     }
-    crate::power::woke();
     if vector == TIMER_VECTOR {
         // one-shot: a full period again; the scheduler shortens it for a sleeper that is due earlier
         apic_write(0x380, TIMER_COUNT.load(Ordering::Relaxed));

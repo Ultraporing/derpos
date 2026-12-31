@@ -100,7 +100,15 @@ impl Process {
             };
             let listing = self.proc_folder(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
             let listing = listing.or_else(|| dri::listing(&path));
-            let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
+            let Ok(mut listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
+            // a folder of the virtual /sys also shows what the volume has there
+            if sysfs::lookup(&path, true).is_some() {
+                for entry in self.list(&path).unwrap_or_default() {
+                    if !listing.iter().any(|e| e.0 == entry.0) {
+                        listing.push(entry);
+                    }
+                }
+            }
             let mut data = Vec::new();
             for dot in ["..", "."] {
                 data.extend_from_slice(&[b'd', 0, 0, 0, 0, 0, 0, 0, 0, dot.len() as u8, 0]);

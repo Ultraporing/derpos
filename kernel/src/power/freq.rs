@@ -98,21 +98,65 @@ pub struct Scaling {
     pub lowest_khz: u32,
     pub nominal_khz: u32,
     pub highest_khz: u32,
+    /// The firmware allows turbo/boost; without, `highest` is `nominal` and the switch stays as it is.
+    pub turbo: bool,
     /// AMD: the lowest level that still saves energy, and the P-state number of level 0.
     nonlinear: u32,
     slowest_pstate: u32,
 }
 
-/// The core clock of an AMD P-state definition in kHz (families 0x17 and later).
+/// The core clock of an AMD P-state definition in kHz, from the family's BKDG or PPR; 0 where DerpOS does not know
+/// the encoding (families 12h and 14h count in their own way).
 pub fn pstate_khz(family: u32, definition: u64) -> u32 {
-    if definition >> 63 == 0 || family < 0x17 {
+    if definition >> 63 == 0 {
         return 0;
     }
-    if family >= 0x1A {
-        return (definition & 0xFFF) as u32 * 5_000;
+    // before family 17h: CpuFid in bits 0-5, CpuDid in bits 6-8
+    let old = |base: u32| {
+        let (fid, did) = ((definition & 0x3F) as u32, (definition >> 6 & 7) as u32);
+        if did > 4 { 0 } else { ((fid + base) * 100_000) >> did }
+    };
+    match family {
+        0x10 | 0x15 | 0x16 => old(0x10),
+        0x11 => old(8),
+        0x17..=0x19 => {
+            let (fid, did) = ((definition & 0xFF) as u32, (definition >> 8 & 0x3F) as u32);
+            if did == 0 { 0 } else { fid * 200_000 / did }
+        }
+        0x1A => (definition & 0xFFF) as u32 * 5_000,
+        _ => 0,
     }
-    let (fid, did) = ((definition & 0xFF) as u32, (definition >> 8 & 0x3F) as u32);
-    if did == 0 { 0 } else { fid * 200_000 / did }
+}
+
+/// Whether the firmware switched turbo/boost off, which DerpOS then leaves so (as Linux). Read before DerpOS sets
+/// anything: AMD's switch is the register DerpOS uses itself.
+pub fn firmware_boost_off(hw: &mut impl Hw, f: &Features) -> bool {
+    match f.vendor {
+        Vendor::Intel if f.hwp || f.eist => hw.read(MISC_ENABLE).is_some_and(|v| v >> 38 & 1 != 0),
+        Vendor::Amd if f.boost_control => hw.read(HWCR).is_some_and(|v| v & BOOST_OFF != 0),
+        _ => false,
+    }
+}
+
+/// The governor Linux would show for a profile: HWP and CPPC have two, the preference tells the profiles apart.
+pub fn governor(driver: Driver, profile: Profile) -> &'static str {
+    match profile {
+        Profile::Performance => "performance",
+        Profile::Balanced if driver.needs_load() => "ondemand",
+        _ => "powersave",
+    }
+}
+
+/// The profile after a program wrote `value` as the governor; writing back what it reads changes nothing.
+pub fn written_governor(driver: Driver, current: Profile, value: &str) -> Option<Profile> {
+    match value {
+        _ if value == governor(driver, current) => Some(current),
+        "performance" => Some(Profile::Performance),
+        "ondemand" if driver.needs_load() => Some(Profile::Balanced),
+        "powersave" if driver.needs_load() => Some(Profile::Powersave),
+        "powersave" => Some(Profile::Balanced),
+        _ => None,
+    }
 }
 
 fn byte(value: u64, at: u32) -> u32 {
@@ -121,15 +165,20 @@ fn byte(value: u64, at: u32) -> u32 {
 
 impl Scaling {
     /// Looks at what there is; `tsc_khz` is the rate of the time stamp counter, the nominal frequency.
-    pub fn probe(hw: &mut impl Hw, f: &Features, tsc_khz: u32) -> Scaling {
-        match f.vendor {
+    pub fn probe(hw: &mut impl Hw, f: &Features, tsc_khz: u32, boost_off: bool) -> Scaling {
+        let mut found = match f.vendor {
             Vendor::Intel if f.hwp => Scaling::hwp(hw, f),
             Vendor::Intel if f.eist => Scaling::speedstep(hw),
             Vendor::Amd if f.cppc => Scaling::cppc(hw, tsc_khz),
             Vendor::Amd if f.hw_pstate => Scaling::amd_pstate(hw, f),
             _ => None,
         }
-        .unwrap_or_default()
+        .unwrap_or_default();
+        found.turbo = !boost_off;
+        if boost_off {
+            (found.highest, found.highest_khz) = (found.nominal, found.nominal_khz);
+        }
+        found
     }
 
     fn ratios(driver: Driver, lowest: u32, nominal: u32, highest: u32) -> Option<Scaling> {
@@ -146,6 +195,7 @@ impl Scaling {
             lowest_khz: khz(lowest),
             nominal_khz: khz(nominal),
             highest_khz: khz(highest),
+            turbo: false,
             nonlinear: lowest,
             slowest_pstate: 0,
         })
@@ -164,10 +214,7 @@ impl Scaling {
         let info = hw.read(PLATFORM_INFO)?;
         let nominal = byte(info, 8);
         let turbo = hw.read(TURBO_RATIO_LIMIT).map_or(0, |v| byte(v, 0));
-        // turbo may be switched off by the firmware
-        let off = hw.read(MISC_ENABLE).is_some_and(|v| v >> 38 & 1 != 0);
-        let highest = if off { nominal } else { turbo.max(nominal) };
-        Scaling::ratios(Driver::SpeedStep, byte(info, 40), nominal, highest)
+        Scaling::ratios(Driver::SpeedStep, byte(info, 40), nominal, turbo.max(nominal))
     }
 
     fn cppc(hw: &mut impl Hw, tsc_khz: u32) -> Option<Scaling> {
@@ -189,28 +236,29 @@ impl Scaling {
             lowest_khz: khz(lowest),
             nominal_khz: tsc_khz,
             highest_khz: khz(highest),
+            turbo: false,
             nonlinear: nonlinear.clamp(lowest, nominal),
             slowest_pstate: 0,
         })
     }
 
     fn amd_pstate(hw: &mut impl Hw, f: &Features) -> Option<Scaling> {
-        let limits = hw.read(PSTATE_LIMIT)?;
-        let (fastest, slowest) = ((limits & 7) as u32, (limits >> 4 & 7) as u32);
-        if slowest <= fastest {
+        // P0 is the fastest; CurPstateLimit only says how far down a limit holds it at this moment
+        let slowest = (hw.read(PSTATE_LIMIT)? >> 4 & 7) as u32;
+        if slowest == 0 {
             return None;
         }
         let mut khz = |p: u32| hw.read(PSTATE_0 + p).map_or(0, |d| pstate_khz(f.family, d));
-        let (top, bottom) = (khz(fastest), khz(slowest));
-        let highest = slowest - fastest;
+        let (top, bottom) = (khz(0), khz(slowest));
         Some(Scaling {
             driver: Driver::AmdPstate,
             lowest: 0,
-            nominal: highest,
-            highest,
+            nominal: slowest,
+            highest: slowest,
             lowest_khz: bottom,
             nominal_khz: top,
             highest_khz: top,
+            turbo: false,
             nonlinear: 0,
             slowest_pstate: slowest,
         })
@@ -225,6 +273,7 @@ impl Scaling {
     pub fn apply(&self, hw: &mut impl Hw, f: &Features, profile: Profile, boost: bool, target: u32) {
         let max = self.ceiling(boost);
         if f.boost_control
+            && self.turbo
             && let Some(value) = hw.read(HWCR)
         {
             let wanted = if boost { value & !BOOST_OFF } else { value | BOOST_OFF };

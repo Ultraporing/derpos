@@ -117,30 +117,34 @@ impl Table {
                 .for_each(|s| table.add(*s));
         }
         if table.count == 0 {
-            for state in firmware.iter().flatten() {
-                let name = ["C1", "C2", "C3"][usize::from(state.kind.clamp(1, 3) - 1)];
-                let usable = match state.entry {
-                    Entry::Mwait(_) => f.monitor,
-                    // C3 through a port needs the bus masters stopped, which is not done
-                    Entry::Port(_) => state.kind == 2,
-                    Entry::Halt => state.kind == 1,
-                };
-                let latency_us = state.latency_us.max(1);
-                if usable {
-                    let residency_us = if state.kind == 1 { latency_us } else { latency_us.saturating_mul(2) };
-                    table.add(State { name, entry: state.entry, latency_us, residency_us });
-                }
-            }
-        }
-        if table.count == 0 {
-            let intel = f.monitor && f.vendor == Vendor::Intel;
-            table.add(if intel { mwait("C1", 0, 2, 2) } else { HALT });
+            table.from_firmware(f, firmware);
         }
         // deeper states stop the APIC timer or the time stamp counter on processors that do not say otherwise
         if !f.deep_sleep_safe {
             table.count = 1;
         }
         table
+    }
+
+    /// C1 first, whatever `_CST` lists (its own C1 if it has a usable one), then its deeper states.
+    fn from_firmware(&mut self, f: &Features, firmware: &[Option<Cst>]) {
+        let usable = |state: &&Cst| match state.entry {
+            Entry::Mwait(_) => f.monitor,
+            // C3 through a port needs the bus masters stopped, which is not done
+            Entry::Port(_) => state.kind == 2,
+            Entry::Halt => state.kind == 1,
+        };
+        let described = |state: &Cst| {
+            let name = ["C1", "C2", "C3"][usize::from(state.kind.clamp(1, 3) - 1)];
+            let latency_us = state.latency_us.max(1);
+            let residency_us = if state.kind == 1 { latency_us } else { latency_us.saturating_mul(2) };
+            State { name, entry: state.entry, latency_us, residency_us }
+        };
+        let intel = f.monitor && f.vendor == Vendor::Intel;
+        let fallback = if intel { mwait("C1", 0, 2, 2) } else { HALT };
+        let first = firmware.iter().flatten().filter(usable).find(|s| s.kind == 1);
+        self.add(first.map_or(fallback, described));
+        firmware.iter().flatten().filter(usable).filter(|s| s.kind > 1).for_each(|s| self.add(described(s)));
     }
 
     /// The deepest state worth a sleep of `expected_us` that is quick enough to leave.

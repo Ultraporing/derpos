@@ -29,7 +29,8 @@ each register is used only where CPUID offers it, and every access survives a re
 | AMD with P-states | `acpi-cpufreq` | P0 | by load (ondemand) | slowest P-state |
 
 Without HWP's preference field the energy/performance bias is set (0, 6, 15). Boost off limits Intel to the non-turbo
-ratio and switches AMD's core performance boost off.
+ratio and switches AMD's core performance boost off. Turbo/boost that the firmware disabled stays disabled. AMD
+P-state frequencies are decoded for families 10h, 11h and 15h on; 12h and 14h are controlled without them.
 
 ## Sensors
 

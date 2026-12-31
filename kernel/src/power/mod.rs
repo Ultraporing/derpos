@@ -52,6 +52,7 @@ static CPUS: [Lock<Option<Processor>>; MAX_CPUS] = [const { Lock::new(None) }; M
 static WANTED: AtomicU32 = AtomicU32::new(Profile::Balanced as u32 | 1 << 8);
 static GENERATION: AtomicU32 = AtomicU32::new(1);
 static READY: AtomicBool = AtomicBool::new(false);
+static FIRMWARE_BOOST_OFF: AtomicBool = AtomicBool::new(false);
 
 pub fn wanted() -> (Profile, bool) {
     let value = WANTED.load(Ordering::Relaxed);
@@ -75,6 +76,8 @@ pub fn processor(n: usize) -> Option<Processor> {
 pub fn init() {
     let features = detect::detect(&mut Real);
     idle::init(&features, acpi::info().and_then(|a| a.cst.as_ref()));
+    // before any processor sets something
+    FIRMWARE_BOOST_OFF.store(freq::firmware_boost_off(&mut Real, &features), Ordering::Relaxed);
     READY.store(true, Ordering::Release);
 }
 
@@ -96,7 +99,7 @@ pub fn tick() {
     let n = task::this_cpu();
     let mut slot = CPUS[n].lock();
     let fresh = slot.is_none();
-    let p = slot.get_or_insert_with(|| Processor::new(&mut Real));
+    let p = slot.get_or_insert_with(|| Processor::new(&mut Real, FIRMWARE_BOOST_OFF.load(Ordering::Relaxed)));
     let generation = GENERATION.load(Ordering::Acquire);
     let (profile, boost) = wanted();
     p.ticks += 1;
@@ -126,10 +129,10 @@ fn first_thread(n: usize) -> bool {
 }
 
 impl Processor {
-    pub(crate) fn new(hw: &mut impl Hw) -> Processor {
+    pub(crate) fn new(hw: &mut impl Hw, boost_off: bool) -> Processor {
         let features = detect::detect(hw);
         let tsc_khz = (cpu::tsc_per_second() / 1000) as u32;
-        let scaling = Scaling::probe(hw, &features, tsc_khz);
+        let scaling = Scaling::probe(hw, &features, tsc_khz, boost_off);
         let mut name = [0u8; 48];
         if features.vendor == Vendor::Amd {
             for (leaf, part) in (0x8000_0002..).zip(name.chunks_exact_mut(16)) {
