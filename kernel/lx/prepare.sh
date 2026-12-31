@@ -14,6 +14,8 @@ echo "$SHA256  $tarball" | sha256sum -c - >/dev/null
 [ -f "$source/.unpacked" ] || { rm -rf "$source"; tar -C "$work" -xf "$tarball"; touch "$source/.unpacked"; }
 jobs=$(nproc)
 cd "$source"
+# A build of the whole kernel (nvidia.sh) leaves these: emul.ko would be told that vmlinux already exports its names.
+rm -f Module.symvers vmlinux.symvers
 make -s LLVM=1 tinyconfig
 cat "$here/config" >>.config
 make -s LLVM=1 olddefconfig
