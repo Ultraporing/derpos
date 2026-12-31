@@ -49,18 +49,22 @@ pub fn args() -> Args {
 const FILES_MAX: u64 = 64;
 
 /// DerpOS stores a written file when it is closed, not when the program ends: close what is still open.
-fn close_files() {
+fn close_files() -> bool {
+    let mut stored = true;
     for descriptor in 3..3 + FILES_MAX {
         let result = sys::call(number::CLOSE, [descriptor, 0, 0, 0, 0, 0]);
         if result < 0 && result != -9 {
             crate::eprintln!("exit: a written file could not be stored: {}", sys::Error(-result as i32));
+            stored = false;
         }
     }
+    stored
 }
 
-/// Ends the program with all its threads; open files are stored first.
+/// Ends the program with all its threads; open files are stored first, and a failure to
+/// store one turns an exit code of 0 into 1.
 pub fn exit(code: i32) -> ! {
-    close_files();
+    let code = if !close_files() && code == 0 { 1 } else { code };
     loop {
         sys::call(number::EXIT_GROUP, [code as u64, 0, 0, 0, 0, 0]);
     }
