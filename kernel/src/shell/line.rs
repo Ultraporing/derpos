@@ -93,6 +93,8 @@ pub fn replace_line(line: &mut String, new: &str) {
 pub(super) fn read_answer() -> Option<String> {
     let target = input::console_target();
     let mut line = String::new();
+    // an answer cut off at the limit is not the one that was typed
+    let mut too_long = false;
     loop {
         let seen = process::background_events();
         let Some(c) = input::next_typed_by_user(target) else {
@@ -113,11 +115,11 @@ pub(super) fn read_answer() -> Option<String> {
                     show_change(&old, &line);
                 }
             }
-            _ => {}
+            _ => too_long = true,
         }
     }
     console::put('\n');
-    Some(line)
+    Some(if too_long { String::new() } else { line })
 }
 
 pub(super) fn read_line(files: &mut Files) -> String {
