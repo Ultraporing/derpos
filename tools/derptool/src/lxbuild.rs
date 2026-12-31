@@ -10,7 +10,6 @@ use std::process::Command;
 const PACKAGES: &str = "e2fsprogs,clang,lld,llvm,make,flex,bison,bc,perl,xz,elfutils-dev,openssl-dev,gcc,\
                         musl-dev,bash,linux-headers,findutils,diffutils,tar";
 
-/// Runs `script` of kernel/lx in the VM with `extra` arguments; the files it writes land in `.scratch/lxbuild/<folder>`.
 fn valid_id(id: &str) -> bool {
     // `gpu`: the DRM drivers and what they lack; `dir:<folder of the Linux source>`: every driver of a folder
     if id == "gpu" {
@@ -24,6 +23,7 @@ fn valid_id(id: &str) -> bool {
     })
 }
 
+/// Runs `script` of kernel/lx in the VM with `extra` arguments; the files it writes land in `.scratch/lxbuild/<folder>`.
 fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let dir = root.join(".scratch").join("lxbuild");
@@ -95,12 +95,15 @@ fn check_emul(out: &Path) -> Result<(), String> {
 pub fn run(ids: &[String]) -> i32 {
     let result = if ids == ["all"] {
         build("buildall.sh", "", "all")
+    } else if ids == ["nvidia"] {
+        // NVIDIA's open kernel modules (#328) and the DRM modules they sit on
+        build("nvidia.sh", "", "extra")
     } else if ids.is_empty() {
         build("build.sh", "", "out")
     } else if ids.iter().all(|i| valid_id(i)) {
         build("buildid.sh", &ids.join(" "), "extra")
     } else {
-        Err(String::from("an id is vendor:device in hex, e.g. 8086:10d3, or gpu"))
+        Err(String::from("an id is vendor:device in hex, e.g. 8086:10d3, or gpu, or nvidia alone"))
     };
     match result {
         Ok(()) => 0,

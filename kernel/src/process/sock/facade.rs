@@ -1,0 +1,154 @@
+//! The sockets as the Windows layer uses them (winapi/winsock): the same sockets, rights and limits as a Linux
+//! program's, on descriptors, with addresses as Linux `struct sockaddr` bytes and errors as Linux error numbers.
+
+use super::*;
+
+/// What a socket is and what it is doing.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::process) enum Stage {
+    Datagram,
+    /// A stream socket that is neither connected nor listening.
+    Idle,
+    Listening,
+    Connected,
+}
+
+impl Process {
+    /// Is the descriptor an internet socket, connected over loopback or not?
+    pub(in crate::process) fn is_inet_socket(&mut self, descriptor: u64) -> bool {
+        matches!(self.sock_of(descriptor).as_deref(), Some(Sock::Inet(_))) || self.loop_names(descriptor).is_some()
+    }
+
+    /// A new TCP or UDP socket. An IPv6 one starts IPv6 only, as on Windows.
+    pub(in crate::process) fn open_inet(&mut self, v6: bool, udp: bool) -> i64 {
+        let family = if v6 { AF_INET6 } else { AF_INET };
+        let descriptor = self.socket(family, if udp { SOCK_DGRAM } else { SOCK_STREAM }, 0);
+        if v6 && descriptor >= 0 {
+            v6only(self.sock_of(descriptor as u64).as_deref(), Some(true));
+        }
+        descriptor
+    }
+
+    pub(in crate::process) fn bind_inet(&mut self, descriptor: u64, raw: &[u8]) -> i64 {
+        self.bind_raw(descriptor, raw)
+    }
+
+    pub(in crate::process) fn connect_inet(&mut self, descriptor: u64, raw: &[u8]) -> i64 {
+        self.connect_raw(descriptor, raw)
+    }
+
+    pub(in crate::process) fn listen_inet(&mut self, descriptor: u64, backlog: u64) -> i64 {
+        self.listen(descriptor, backlog)
+    }
+
+    /// The next connection; it is non-blocking if the listener is.
+    pub(in crate::process) fn accept_inet(&mut self, descriptor: u64) -> i64 {
+        let nonblock = self.file(descriptor).is_some_and(|f| f.nonblock());
+        self.accept(descriptor, 0, 0, if nonblock { SOCK_NONBLOCK } else { 0 })
+    }
+
+    /// Never raises SIGPIPE: a Windows program has none.
+    pub(in crate::process) fn send_inet(
+        &mut self,
+        descriptor: u64,
+        data: Vec<u8>,
+        to: Option<&[u8]>,
+        flags: u64,
+    ) -> i64 {
+        self.send_data(descriptor, data, to, flags | MSG_NOSIGNAL)
+    }
+
+    /// Receives into buffers of the program: the bytes, the sender of a datagram and whether it was cut.
+    pub(in crate::process) fn receive_inet(
+        &mut self,
+        descriptor: u64,
+        buffers: &[(u64, u64)],
+        flags: u64,
+    ) -> Result<(i64, Option<Vec<u8>>, bool), i64> {
+        self.receive_into(descriptor, buffers, flags)
+    }
+
+    /// As on Windows it is the socket that stops, so the copies this program has of a loopback connection stop too
+    /// (copies another process got keep their side open).
+    pub(in crate::process) fn shutdown_inet(&mut self, descriptor: u64, how: u64) -> i64 {
+        let Some(own) = self.file(descriptor).and_then(|f| f.pipe.as_ref()).map(|e| e.pipe.clone()) else {
+            return self.shutdown(descriptor, how);
+        };
+        let copies: Vec<u64> = (3..3 + self.files.len() as u64)
+            .filter(|&d| self.file(d).and_then(|f| f.pipe.as_ref()).is_some_and(|e| Arc::ptr_eq(&e.pipe, &own)))
+            .collect();
+        copies.into_iter().map(|d| self.shutdown(d, how)).find(|&r| r < 0).unwrap_or(0)
+    }
+
+    /// The local address, or the peer's; None without a peer.
+    pub(in crate::process) fn inet_name(&mut self, descriptor: u64, peer: bool) -> Option<Vec<u8>> {
+        match self.sock_of(descriptor) {
+            Some(sock) => sock_name(&sock, peer),
+            None => self.loop_names(descriptor).map(|names| connected_name(&names, peer)),
+        }
+    }
+
+    pub(in crate::process) fn inet_stage(&mut self, descriptor: u64) -> Stage {
+        let Some(sock) = self.sock_of(descriptor) else { return Stage::Connected };
+        let Sock::Inet(s) = &*sock else { return Stage::Idle };
+        if s.udp {
+            return Stage::Datagram;
+        }
+        let state = s.state.lock();
+        if state.listener.is_some() || state.local.as_ref().is_some_and(|l| l.listening()) {
+            Stage::Listening
+        } else if state.peer.is_some() {
+            Stage::Connected
+        } else {
+            Stage::Idle
+        }
+    }
+
+    /// Has the other end of a connection closed its side?
+    pub(in crate::process) fn inet_peer_closed(&mut self, descriptor: u64) -> bool {
+        if let Some(sock) = self.sock_of(descriptor) {
+            let Sock::Inet(s) = &*sock else { return false };
+            let tcp = s.state.lock().tcp;
+            return tcp.is_some_and(|tcp| crate::net::tcp_status(tcp).1);
+        }
+        self.file(descriptor)
+            .and_then(|f| f.pipe.as_ref())
+            .is_some_and(|end| end.pipe.writers.load(Ordering::Acquire) == 0)
+    }
+
+    /// Bytes a read would get at once.
+    pub(in crate::process) fn inet_waiting(&mut self, descriptor: u64) -> usize {
+        match self.sock_of(descriptor) {
+            Some(sock) => match &*sock {
+                Sock::Inet(s) => s.waiting(),
+                _ => 0,
+            },
+            None => self.file(descriptor).and_then(|f| f.pipe.as_ref()).map_or(0, |e| e.pipe.bytes.lock().len()),
+        }
+    }
+
+    /// IPV6_V6ONLY of an IPv6 socket, set to `on` if given.
+    pub(in crate::process) fn inet_v6only(&mut self, descriptor: u64, on: Option<bool>) -> Option<bool> {
+        v6only(self.sock_of(descriptor).as_deref(), on)
+    }
+
+    /// SO_RCVTIMEO in ticks (0: no limit), set to `ticks` if given.
+    pub(in crate::process) fn inet_timeout(&mut self, descriptor: u64, ticks: Option<u64>) -> u64 {
+        if let Some(ticks) = ticks {
+            match self.sock_of(descriptor) {
+                Some(sock) => set_timeout(Some(&sock), ticks),
+                None => {
+                    if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.as_ref()) {
+                        end.timeout.store(ticks, Ordering::Release);
+                    }
+                }
+            }
+        }
+        self.receive_timeout(descriptor)
+    }
+
+    /// An IPv4 address for a name, from the DNS server.
+    pub(in crate::process) fn resolve_name(&mut self, name: &str) -> Result<[u8; 4], &'static str> {
+        self.unlocked(|| crate::net::resolve(name))
+    }
+}

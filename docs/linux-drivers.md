@@ -287,5 +287,53 @@ sleeps, so spinlocks, atomics and RCU readers may stay empty.
 
 ### Scope (owner's decision)
 
-All acceleration drivers come from Linux: AMD, Intel and NVIDIA (nouveau). Device firmware is not shipped with them;
-it is downloaded on request, after the user was shown its licence and accepted it (#321, #323).
+All acceleration drivers come from Linux: AMD, Intel and NVIDIA (its open kernel modules, #328). Device firmware is
+not shipped with them; it is downloaded on request, after the user was shown its licence and accepted it (#321, #323).
+
+## NVIDIA's open kernel modules (#328): stage 1, measured
+
+`derptool lxbuild nvidia` downloads the source of
+[open-gpu-kernel-modules](https://github.com/NVIDIA/open-gpu-kernel-modules) 620.85.02 (MIT/GPL, Turing and later; the
+newest release on GitHub not marked as a pre-release, pinned by SHA-256) and builds `nvidia`, `nvidia-modeset`,
+`nvidia-drm` and `nvidia-uvm` against Linux 6.18.67, with the DRM modules above. No firmware, binaries or user-space
+libraries are fetched. The result is `.scratch/lxbuild/extra/nvidia.lacks` and `nvidia.summary`. Nothing has been
+loaded yet.
+
+One line is changed in the script's copy of the source: `nvidia/nv-vm.c` tests `percpu_counter.counters`, which Linux
+has only with SMP, and DerpOS builds Linux for one processor. Everything else is unchanged. All four modules build and
+have none of the sections the loader refuses (stripped: `nvidia.ko` 19.6 MB, `nvidia-modeset` 2.0 MB, `nvidia-uvm`
+1.8 MB, `nvidia-drm` 0.15 MB).
+
+**172 symbols are missing**, 62 of them also in the DRM list above, so 110 are new.
+Per module (they overlap): `nvidia` 126 of 276 imports, `nvidia-modeset` 22 of 72, `nvidia-drm` 33 of 236,
+`nvidia-uvm` 77 of 253. Symbols that `drm.ko` and the other DRM modules export count as present.
+
+| Group | Symbols | of them for `nvidia-uvm` |
+|---|---|---|
+| Memory: `vmap`, page tables and mapping to programs, pinning user pages, caching attributes, slab, shrinkers | 46 | 25 |
+| Files and procfs: character devices, `fd`s, `filp_open`, `/proc` entries | 28 | 12 |
+| Threads and locks: kthreads, `ww_mutex`, rwsem, bit waits, PIDs | 23 | 13 |
+| dma-buf, fences, reservations, sync files | 20 | 9 |
+| PCI: BAR resize, FLR, DVSEC, atomics, host bridge | 13 | 0 |
+| Library: rbtree, radix tree, bitmap, idr, strings | 12 | 8 |
+| Rest: page clearing, console lock, `panic`, `screen_info`, random | 11 | 2 |
+| DMA mapping of scatter lists | 10 | 7 |
+| Driver core: classes, devices | 6 | 0 |
+| Time, I2C | 3 | 1 |
+
+As for DRM, the count is a lower bound: what resolves but does nothing or busy-waits (see the work list above) is not
+in it, and `nvidia` also runs its own kernel threads and interrupt bottom halves.
+
+**What `nvidia-uvm` needs** (the module CUDA programs depend on; a display works without it):
+
+- its character device with `ioctl` and `mmap`, the memory of a program as a `mm_struct` with VMAs, `find_vma`,
+  `handle_mm_fault` and a lock on it;
+- VMAs whose page faults come into the module (`vm_ops`), pages inserted and removed there later (`vm_insert_page`,
+  `vmf_insert_pfn`, `unmap_mapping_range`), and pinned program pages (`pin_user_pages`, `get_user_pages_remote`) to
+  move data between the card and main memory;
+- real kthreads, rwsems with trylock and downgrade, and waiting on bits.
+
+Its optional parts are compiled out, as this configuration has none of them: HMM (ordinary `malloc` memory usable on
+the card) needs `CONFIG_HMM_MIRROR` and `CONFIG_DEVICE_PRIVATE`, and ATS needs an IOMMU with shared virtual addresses.
+CUDA's managed memory does not depend on either. The build also has no ACPI (laptop power and displays), no DRM fbdev
+console and no peer-to-peer DMA.

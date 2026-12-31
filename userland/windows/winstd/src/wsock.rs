@@ -1,6 +1,5 @@
 //! `hello-winstd wsock`: Winsock start-up, byte order and address text, and calls on a socket that does not exist
-//! (#34). DerpOS has no network: it makes no socket, and the calls that need one fail the way Windows fails them for
-//! a number that was never given out. The output is the same on Windows and on DerpOS.
+//! (#34). The output is the same on Windows and on DerpOS; `net.rs` uses the network.
 
 use std::ffi::{CStr, c_char};
 

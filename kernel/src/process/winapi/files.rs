@@ -231,6 +231,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "CloseHandle" => {
             p.overlapped_closed(fd(a[0]));
+            p.winx.wsa.cancel(fd(a[0]));
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
         }

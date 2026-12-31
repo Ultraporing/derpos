@@ -4,6 +4,7 @@
 //! program, like `http` and `fetch`. A port is open to the network only while a program listens on it.
 
 mod addr;
+mod facade;
 mod inet;
 mod inet_io;
 mod loopback;
@@ -18,6 +19,7 @@ use super::*;
 use pipe::PipeEnd;
 
 pub(super) use addr::{AF_INET6, Names};
+pub(super) use facade::Stage;
 pub(super) use inet::Count;
 pub(super) use loopback::Table;
 pub(super) use rights::Passed;
@@ -221,11 +223,15 @@ impl Process {
             Ok(raw) => raw,
             Err(e) => return e,
         };
+        self.connect_raw(descriptor, &raw)
+    }
+
+    fn connect_raw(&mut self, descriptor: u64, raw: &[u8]) -> i64 {
         match self.sock_of(descriptor).as_deref() {
-            Some(Sock::Inet(s)) => self.inet_connect(descriptor, s, &raw),
-            Some(Sock::Unix(s)) => self.unix_connect(descriptor, s, &raw),
-            Some(Sock::Netlink(_)) => netlink_address(&raw),
-            Some(Sock::Ping(s)) => s.connect(&raw),
+            Some(Sock::Inet(s)) => self.inet_connect(descriptor, s, raw),
+            Some(Sock::Unix(s)) => self.unix_connect(descriptor, s, raw),
+            Some(Sock::Netlink(_)) => netlink_address(raw),
+            Some(Sock::Ping(s)) => s.connect(raw),
             None => EISCONN,
         }
     }
@@ -235,13 +241,17 @@ impl Process {
             Ok(raw) => raw,
             Err(e) => return e,
         };
+        self.bind_raw(descriptor, &raw)
+    }
+
+    fn bind_raw(&mut self, descriptor: u64, raw: &[u8]) -> i64 {
         match self.sock_of(descriptor) {
             Some(sock) => match &*sock {
-                Sock::Inet(s) if s.unasked(&raw) => self.refuse_inbound(),
-                Sock::Inet(s) => s.bind(&raw, &self.shared.loopback),
-                Sock::Unix(_) => self.unix_bind(&sock, &raw),
-                Sock::Netlink(_) => netlink_address(&raw),
-                Sock::Ping(s) => s.bind(&raw),
+                Sock::Inet(s) if s.unasked(raw) => self.refuse_inbound(),
+                Sock::Inet(s) => s.bind(raw, &self.shared.loopback),
+                Sock::Unix(_) => self.unix_bind(&sock, raw),
+                Sock::Netlink(_) => netlink_address(raw),
+                Sock::Ping(s) => s.bind(raw),
             },
             None => EINVAL,
         }
