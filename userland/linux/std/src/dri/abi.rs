@@ -3,7 +3,7 @@
 use std::ffi::{c_char, c_int, c_long, c_void};
 
 unsafe extern "C" {
-    fn syscall(number: c_long, ...) -> c_long;
+    pub fn syscall(number: c_long, ...) -> c_long;
 }
 
 pub const CARD: &[u8] = b"/dev/dri/card0\0";

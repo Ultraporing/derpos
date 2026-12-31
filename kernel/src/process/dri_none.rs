@@ -36,4 +36,12 @@ impl File {
 
 pub fn restore() {}
 
+pub fn screen_changing() {}
+
+pub fn screen_lost() {}
+
+pub fn changing() -> bool {
+    false
+}
+
 pub fn drain() {}

@@ -52,22 +52,27 @@ extern "sysv64" fn dk_copy_out(to: u64, from: *const u8, length: u64) -> u64 {
 extern "sysv64" fn dk_fd_reserve(flags: u32) -> i32 {
     with(-9, |p| {
         let free = p.files.iter().position(Option::is_none).unwrap_or(p.files.len());
-        let descriptor = p.add_dri(DriFile::reserved(), free);
-        p.close_on_exec(descriptor, flags as u64 & O_CLOEXEC != 0) as i32
+        let descriptor = p.add_dri(DriFile::reserved(task::current_tid() as u64), free);
+        // not through `close_on_exec`, to which a reserved number is no file
+        if descriptor >= 0 && flags as u64 & O_CLOEXEC != 0 {
+            p.cloexec.insert(descriptor as u64);
+        }
+        descriptor as i32
     })
 }
 
-/// The reserved slot of a descriptor, if it still is one.
+/// The slot of a descriptor this thread has reserved.
 fn reserved(p: &mut Process, descriptor: u32) -> Option<usize> {
     let slot = (descriptor as usize).checked_sub(3)?;
     let file = p.files.get(slot)?.as_ref()?;
-    matches!(&file.special, Some(fds::Special::Dri(d)) if d.is_reserved()).then_some(slot)
+    let thread = task::current_tid() as u64;
+    matches!(&file.special, Some(fds::Special::Dri(d)) if d.reserved_by(thread)).then_some(slot)
 }
 
-extern "sysv64" fn dk_fd_install(descriptor: u32, pointer: u64) -> i32 {
+extern "sysv64" fn dk_fd_install(descriptor: u32, pointer: u64, writable: u32, inode: u64) -> i32 {
     with(-9, |p| match reserved(p, descriptor).and_then(|slot| p.files[slot].as_mut()) {
         Some(file) => {
-            file.special = Some(fds::Special::Dri(Arc::new(DriFile::adopted(pointer))));
+            file.special = Some(fds::Special::Dri(Arc::new(DriFile::adopted(pointer, writable != 0, inode))));
             0
         }
         None => -9,
@@ -87,6 +92,26 @@ extern "sysv64" fn dk_fd_file(descriptor: u32) -> u64 {
     with(0, |p| p.dri_of(descriptor.into()).map_or(0, |file| file.pointer()))
 }
 
+/// GPU memory the calling program asks for. The count is its own `Arc`, handed to the object that holds the memory,
+/// which can outlive the program.
+extern "sysv64" fn dk_charge(bytes: u64) -> u64 {
+    let Some(p) = current() else { return 0 };
+    let limit = crate::limits::program_memory().saturating_sub(p.own.pages.load(Ordering::Relaxed) as u64 * PAGE);
+    let take = |used: u64| used.checked_add(bytes).filter(|&n| n <= limit);
+    match p.own.gpu.try_update(Ordering::AcqRel, Ordering::Acquire, take) {
+        Ok(_) => Arc::into_raw(p.own.gpu.clone()) as u64,
+        Err(_) => u64::MAX,
+    }
+}
+
+extern "sysv64" fn dk_uncharge(account: u64, bytes: u64) {
+    if account != 0 {
+        // SAFETY: from `dk_charge`, given back once
+        let used = unsafe { Arc::from_raw(account as *const AtomicU64) };
+        used.fetch_sub(bytes, Ordering::AcqRel);
+    }
+}
+
 extern "sysv64" fn dk_interrupted() -> u32 {
     let Some(p) = current() else { return 0 };
     if p.shared.kill.load(Ordering::Acquire) || p.own.exiting.load(Ordering::Acquire) {
@@ -104,6 +129,8 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_fd_install" => dk_fd_install as *const () as u64,
         "dk_fd_release" => dk_fd_release as *const () as u64,
         "dk_fd_file" => dk_fd_file as *const () as u64,
+        "dk_charge" => dk_charge as *const () as u64,
+        "dk_uncharge" => dk_uncharge as *const () as u64,
         "dk_interrupted" => dk_interrupted as *const () as u64,
         _ => return None,
     })

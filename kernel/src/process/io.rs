@@ -1,5 +1,6 @@
 //! Reading and writing descriptors, pipes and dup.
 
+use super::dri::EBUSY;
 use super::*;
 
 impl Process {
@@ -264,6 +265,7 @@ impl Process {
         }
         match new {
             Some(n) if n == old => n as i64,
+            Some(n) if self.reserved_descriptor(n) => EBUSY,
             Some(n) if n < 3 => {
                 self.stdio[n as usize] = copy; // None: back to the terminal
                 n as i64

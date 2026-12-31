@@ -5,6 +5,9 @@
 use super::space::leaf;
 use super::*;
 
+pub(super) const DEVICE: u64 = 1 << 53; // a driver's frame, shared: never copied or freed with the program's
+pub(super) const DEVICE_RO: u64 = 1 << 54; // of those, one that may never become writable
+
 /// One mmap of a driver's file: where it lies, and what keeps its frames.
 #[derive(Clone)]
 pub(super) struct Device {
@@ -22,13 +25,36 @@ impl Process {
         self.mapped(page).is_some_and(|entry| entry & DEVICE != 0)
     }
 
+    /// The pages of all mappings, counted whole while any page of them is left.
+    pub(super) fn device_pages(&self) -> u64 {
+        self.devices.iter().map(|d| d.pages).sum()
+    }
+
+    /// Is a page of the range driver memory that may never be writable (the file was not)?
+    pub(super) fn any_read_only_device_page(&mut self, start: u64, pages: u64) -> bool {
+        !self.devices.is_empty()
+            && (0..pages).any(|i| self.mapped(start + i * PAGE).is_some_and(|e| e & DEVICE_RO != 0))
+    }
+
     pub(super) fn any_device_page(&mut self, start: u64, pages: u64) -> bool {
         !self.devices.is_empty() && (0..pages).any(|i| self.device_page(start + i * PAGE))
     }
 
     /// mmap's choice of an address, for the frames of `mapping`. MAP_FIXED replaces what is there.
-    pub(super) fn map_device(&mut self, address: u64, flags: u64, protection: u64, mapping: dri::Mapping) -> i64 {
+    pub(super) fn map_device(
+        &mut self,
+        address: u64,
+        flags: u64,
+        protection: u64,
+        may_write: bool,
+        mapping: dri::Mapping,
+    ) -> i64 {
         let pages = mapping.frames.len() as u64;
+        // again: another thread may have mapped while the driver was asked
+        if !self.may_map_device(pages) || self.devices.try_reserve(1).is_err() {
+            return ENOMEM;
+        }
+        let rights = if may_write { DEVICE } else { DEVICE | DEVICE_RO };
         let exact = flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0;
         let start = if exact {
             if self.page_range(address, pages * PAGE).is_none() {
@@ -60,17 +86,22 @@ impl Process {
                 return ENOMEM;
             };
             // SAFETY: an entry of this process's tables that maps nothing of its own
-            unsafe { *entry = leaf(frame & ADDRESS, protection) | DEVICE }
+            unsafe { *entry = leaf(frame & ADDRESS, protection) | rights }
         }
         self.flush_pages(start, pages);
         self.devices.push(Device { start, pages, _mapping: Arc::new(mapping) });
         start as i64
     }
 
-    /// After pages were given back: mappings none of whose pages are left go.
-    pub(super) fn sweep_devices(&mut self) {
+    /// After the pages from `start` were given back: mappings there none of whose pages are left go.
+    pub(super) fn sweep_devices(&mut self, start: u64, pages: u64) {
+        let end = start + pages * PAGE;
         let mut devices = core::mem::take(&mut self.devices);
-        devices.retain(|d| (0..d.pages).any(|i| self.device_page(d.start + i * PAGE)));
+        devices.retain(|d| {
+            d.start >= end
+                || d.start + d.pages * PAGE <= start
+                || (0..d.pages).any(|i| self.device_page(d.start + i * PAGE))
+        });
         self.devices = devices;
     }
 

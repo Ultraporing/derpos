@@ -1,5 +1,6 @@
 //! Opening, stat, seek and close, and the file server requests.
 
+use super::dri::EBUSY;
 use super::*;
 
 impl Process {
@@ -313,8 +314,15 @@ impl Process {
         out.len() as i64
     }
 
+    /// A number a call into a driver holds for a file that is not there yet (dri_calls.rs): no file to any call,
+    /// and not to be closed or replaced.
+    pub(super) fn reserved_descriptor(&self, descriptor: u64) -> bool {
+        let slot = descriptor.checked_sub(3).and_then(|i| self.files.get(usize::try_from(i).ok()?)?.as_ref());
+        slot.is_some_and(OpenFile::is_reserved)
+    }
+
     pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
-        if self.no_standard(descriptor) {
+        if self.no_standard(descriptor) || self.reserved_descriptor(descriptor) {
             return None;
         }
         let file = if descriptor < 3 {
@@ -482,6 +490,9 @@ impl Process {
             }
             self.stdio[descriptor as usize] = None;
             return 0;
+        }
+        if self.reserved_descriptor(descriptor) {
+            return EBUSY;
         }
         let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
         let Some(file) = slot.and_then(Option::take) else { return EBADF };

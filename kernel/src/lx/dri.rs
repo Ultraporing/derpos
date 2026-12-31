@@ -6,7 +6,7 @@ use super::load::Symbols;
 use super::threads::Layer;
 use crate::sync::Lock;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[derive(Clone, Copy)]
 struct Calls {
@@ -34,6 +34,11 @@ enum Dead {
 
 static DEAD: Lock<Vec<Dead>> = Lock::new(Vec::new());
 static SOME_DEAD: AtomicBool = AtomicBool::new(false);
+/// The open files of card0, which can be DRM master. Changed with the modules' code entered only.
+static CARDS: Lock<Vec<u64>> = Lock::new(Vec::new());
+/// Switches of the screen whose masters are not dropped yet.
+static LEAVING: AtomicU32 = AtomicU32::new(0);
+const DROP_MASTER: u32 = 0x641F;
 
 fn bury(dead: Dead) {
     DEAD.lock().push(dead);
@@ -95,7 +100,18 @@ impl File {
         drain();
         let _code = calls.layer.code();
         let pointer = (calls.open)(minor);
-        if pointer < 0 { Err(pointer) } else { Ok(File { pointer: pointer as u64, card: minor < 64 }) }
+        if pointer < 0 {
+            return Err(pointer);
+        }
+        let file = File { pointer: pointer as u64, card: minor < 64 };
+        if file.card {
+            let mut cards = CARDS.lock();
+            if cards.try_reserve(1).is_err() {
+                return Err(-12); // ENOMEM; dropping `file` closes it
+            }
+            cards.push(file.pointer);
+        }
+        Ok(file)
     }
 
     pub fn ioctl(&self, command: u32, argument: u64) -> i64 {
@@ -136,7 +152,12 @@ impl File {
         }
         // SAFETY: the mapping holds one frame for each page, in the modules' memory, which the identity map shows
         let frames = unsafe { core::slice::from_raw_parts((calls.frames)(pointer as u64), pages as usize) };
-        Ok(Mapping { pointer: pointer as u64, frames: frames.to_vec() })
+        let mut mapping = Mapping { pointer: pointer as u64, frames: Vec::new() };
+        if mapping.frames.try_reserve_exact(frames.len()).is_err() {
+            return Err(-12); // ENOMEM; dropping `mapping` closes it
+        }
+        mapping.frames.extend_from_slice(frames);
+        Ok(mapping)
     }
 }
 
@@ -162,6 +183,42 @@ pub fn restore() {
     crate::display::damage_all();
 }
 
+/// The screen is about to go to another console or the desktop: `screen_lost` follows.
+pub fn screen_changing() {
+    LEAVING.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Is a change of the screen under way? Then no file may become master.
+pub fn changing() -> bool {
+    LEAVING.load(Ordering::Acquire) != 0
+}
+
+/// Another console or the desktop has taken the screen: no program's file stays DRM master (it may ask again when its
+/// console is back), and DerpOS's picture returns. In a thread of its own, since the caller may be a key handler.
+pub fn screen_lost() {
+    let done = || {
+        LEAVING.fetch_sub(1, Ordering::AcqRel);
+    };
+    let Some(calls) = calls() else { return done() };
+    if CARDS.lock().is_empty() {
+        return done();
+    }
+    crate::task::spawn(move || {
+        {
+            let _code = calls.layer.code();
+            let cards = CARDS.lock().clone();
+            for card in cards {
+                // closed while an earlier one slept: not ours any more
+                if CARDS.lock().contains(&card) {
+                    (calls.ioctl)(card, DROP_MASTER, 0);
+                }
+            }
+        }
+        restore();
+        done();
+    });
+}
+
 /// Closes what was dropped. Only where the thread may sleep and holds no lock of the kernel but its program's.
 pub fn drain() {
     if !SOME_DEAD.swap(false, Ordering::AcqRel) {
@@ -177,6 +234,7 @@ pub fn drain() {
                 Dead::File(file) => (calls.put)(file),
                 Dead::Card(file) => {
                     card = true;
+                    CARDS.lock().retain(|&c| c != file);
                     (calls.put)(file);
                 }
                 Dead::Mapping(mapping) => (calls.unmap)(mapping),

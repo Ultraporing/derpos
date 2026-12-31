@@ -60,7 +60,11 @@ unsigned long dk_copy_in(void *to, unsigned long from, unsigned long length);   
 unsigned long dk_copy_out(unsigned long to, const void *from, unsigned long length);
 struct file;
 int dk_fd_reserve(unsigned int flags);                // a free descriptor, or -errno
-int dk_fd_install(unsigned int fd, struct file *file); // 0: the descriptor owns the reference now
+// `writable`: the file may be mapped writable; `ino`: what fstat tells
+int dk_fd_install(unsigned int fd, void *file, int writable, unsigned long ino);
+// GPU memory of the calling program, counted against its memory limit: 0 without a program, ~0 if it is too much
+unsigned long dk_charge(unsigned long bytes);
+void dk_uncharge(unsigned long account, unsigned long bytes);
 void dk_fd_release(unsigned int fd);                  // a reserved one that is not used
 struct file *dk_fd_file(unsigned int fd);             // the driver file of a descriptor, or NULL
 unsigned int dk_interrupted(void);                    // 0, 1: a signal waits, 2: the program is being ended

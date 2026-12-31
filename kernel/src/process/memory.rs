@@ -5,7 +5,7 @@ use crate::limits;
 
 impl Process {
     pub(super) fn page(&mut self) -> Result<u64, &'static str> {
-        if self.pages.len() >= limits::program_pages() || crate::mem::spare() < PAGE as usize {
+        if self.pages.len() + self.gpu_pages() >= limits::program_pages() || crate::mem::spare() < PAGE as usize {
             return Err("program uses too much memory");
         }
         let page = mem::alloc_frame().ok_or("out of memory")?;
@@ -14,10 +14,15 @@ impl Process {
         Ok(page)
     }
 
+    /// The pages of the GPU buffers it made.
+    fn gpu_pages(&self) -> usize {
+        (self.own.gpu.load(Ordering::Relaxed) / PAGE) as usize
+    }
+
     /// How many pages the program may still get.
     pub(super) fn page_budget(&self) -> u64 {
         let free = crate::mem::spare() as u64 / PAGE;
-        (limits::program_pages().saturating_sub(self.pages.len()) as u64).min(free)
+        (limits::program_pages().saturating_sub(self.pages.len() + self.gpu_pages()) as u64).min(free)
     }
 
     /// The page table entry for `address`; `None` if there is no table and

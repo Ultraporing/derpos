@@ -26,6 +26,10 @@ impl Process {
             self.write_through(descriptor);
         }
         child.files = self.files.clone();
+        // a reserved number is the parent's call's, as on Linux
+        for slot in &mut child.files {
+            slot.take_if(|file| file.is_reserved());
+        }
         child.devices = self.devices.clone();
         child.screen = self.screen;
         child.stdio = self.stdio.clone();

@@ -20,12 +20,17 @@ const INODES: u64 = 0xD1D1_0000_0000;
 const MAJOR: u64 = 226;
 const O_NONBLOCK: u64 = 0o4000;
 const ENODEV: i64 = -19;
+/// close and dup2 on a number that a call into a driver holds.
+pub(super) const EBUSY: i64 = -16;
 const EACCES: i64 = -13;
 const EAGAIN_READ: i64 = -11;
 const FIONBIO: u64 = 0x5421;
 const FIOCLEX: u64 = 0x5451;
 const FIONCLEX: u64 = 0x5450;
+const SET_MASTER: u64 = 0x641E;
 const DROP_MASTER: u64 = 0x641F;
+/// Mappings of driver memory one program may have, as Linux's `vm.max_map_count`.
+const MAPPINGS_MOST: usize = 65530;
 
 /// An open file of the driver. Copies (dup, fork) share it.
 pub(super) struct DriFile {
@@ -34,7 +39,17 @@ pub(super) struct DriFile {
     /// The device node's minor number; None for a dma-buf or a sync file.
     node: Option<u32>,
     pub nonblock: AtomicBool,
+    /// May it be mapped writable: the file's `f_mode`.
     writable: bool,
+    /// A dma-buf's or sync file's inode number; a reserved descriptor's thread.
+    number: u64,
+}
+
+impl OpenFile {
+    /// A number a call into a driver holds for a file that is not there yet (dri_calls.rs).
+    pub(super) fn is_reserved(&self) -> bool {
+        matches!(&self.special, Some(fds::Special::Dri(file)) if file.is_reserved())
+    }
 }
 
 impl DriFile {
@@ -43,17 +58,24 @@ impl DriFile {
         self.file.as_ref().map_or(0, |f| (f.poll() & (events as u16 as u32 | 0x18)) as i16)
     }
 
+    /// A descriptor `thread`'s call into the driver has taken and not filled: only that call installs or releases it.
     #[cfg(feature = "linux-drivers")]
-    pub(super) fn reserved() -> DriFile {
-        DriFile { file: None, node: None, nonblock: AtomicBool::new(false), writable: true }
+    pub(super) fn reserved(thread: u64) -> DriFile {
+        DriFile { file: None, node: None, nonblock: AtomicBool::new(false), writable: false, number: thread }
     }
 
     #[cfg(feature = "linux-drivers")]
-    pub(super) fn adopted(pointer: u64) -> DriFile {
-        DriFile { file: Some(drivers::File::adopt(pointer)), ..DriFile::reserved() }
+    pub(super) fn adopted(pointer: u64, writable: bool, inode: u64) -> DriFile {
+        let file = Some(drivers::File::adopt(pointer));
+        DriFile { file, node: None, nonblock: AtomicBool::new(false), writable, number: inode }
     }
 
     #[cfg(feature = "linux-drivers")]
+    pub(super) fn reserved_by(&self, thread: u64) -> bool {
+        self.file.is_none() && self.number == thread
+    }
+
+    /// Not yet a file: no descriptor to the program.
     pub(super) fn is_reserved(&self) -> bool {
         self.file.is_none()
     }
@@ -96,6 +118,16 @@ pub(super) fn device_number(inode: u64) -> u64 {
     }
 }
 
+/// The screen is about to be taken from the programs; `screen_lost` follows.
+pub(crate) fn screen_changing() {
+    drivers::screen_changing();
+}
+
+/// Another console or the desktop takes the screen from the programs.
+pub(crate) fn screen_lost() {
+    drivers::screen_lost();
+}
+
 /// Closes what the programs dropped. Where the thread may sleep.
 pub(super) fn drain() {
     drivers::drain();
@@ -113,7 +145,11 @@ impl Process {
     /// program that has the screen: started in the foreground on the console that is shown, with no desktop.
     fn may_open(&self, minor: u32) -> bool {
         let shown = crate::console::home(crate::console::shown());
-        minor != 0 || (self.screen && !crate::gui::active() && crate::console::home(task::console()) == shown)
+        minor != 0
+            || (self.screen
+                && !drivers::changing()
+                && !crate::gui::active()
+                && crate::console::home(task::console()) == shown)
     }
 
     /// open of a node: None if the path is none.
@@ -137,11 +173,16 @@ impl Process {
             Ok(file) => file,
             Err(e) => return Some(e),
         };
+        // the console may have been switched while the driver opened: the file, then master, goes again
+        if !self.may_open(minor) {
+            return Some(EACCES);
+        }
         let file = DriFile {
             file: Some(file),
             node: Some(minor),
             nonblock: AtomicBool::new(flags & O_NONBLOCK != 0),
             writable: flags & 3 != 0,
+            number: 0,
         };
         let free = self.files.iter().position(Option::is_none).unwrap_or(free.max(self.files.len()));
         Some(self.add_dri(file, free))
@@ -179,8 +220,17 @@ impl Process {
             _ => {}
         }
         let Some(driver) = &file.file else { return EBADF };
+        // master is for the program whose console is shown, as at open
+        if request as u32 as u64 == SET_MASTER && file.node == Some(0) && !self.may_open(0) {
+            return EACCES;
+        }
         self.own.unlock();
-        let result = driver.ioctl(request as u32, argument);
+        let mut result = driver.ioctl(request as u32, argument);
+        // switched away while the driver took the request: master goes back
+        if request as u32 as u64 == SET_MASTER && result == 0 && file.node == Some(0) && !self.may_open(0) {
+            driver.ioctl(DROP_MASTER as u32, 0);
+            result = EACCES;
+        }
         if request as u32 as u64 == DROP_MASTER && result == 0 && file.node == Some(0) {
             drivers::restore();
         }
@@ -225,11 +275,19 @@ impl Process {
         match (file.node, &file.file) {
             (Some(minor), _) => (0o020660, 0, INODES + minor as u64),
             (None, driver) => {
+                // a number of its own, the same for every descriptor of the buffer
                 // a dma-buf tells its size through llseek(SEEK_END), which moves nothing
                 let size = driver.as_ref().map_or(0, |f| f.seek(0, 2).max(0) as u64);
-                (0o100600, size, file as *const DriFile as u64 | 1)
+                (0o100600, size, INODES + (1 << 34) + file.number)
             }
         }
+    }
+
+    /// Room for another mapping of `pages` pages: all mappings of driver memory together stay within the program's
+    /// memory limit, as their tables and the drivers' records are its memory too.
+    pub(super) fn may_map_device(&self, pages: u64) -> bool {
+        self.devices.len() < MAPPINGS_MOST
+            && self.device_pages().saturating_add(pages) <= crate::limits::program_pages() as u64
     }
 
     /// mmap of a driver's buffer: shared, the frames are the driver's.
@@ -249,11 +307,14 @@ impl Process {
             return EACCES;
         }
         let Some(driver) = &file.file else { return EBADF };
+        if !self.may_map_device(pages) {
+            return ENOMEM;
+        }
         self.own.unlock();
-        let mapping = driver.mmap(pages, offset / PAGE, protection & 2 != 0);
+        let mapping = driver.mmap(pages, offset / PAGE, file.writable);
         self.own.lock();
         match mapping {
-            Ok(mapping) => self.map_device(address, flags, protection, mapping),
+            Ok(mapping) => self.map_device(address, flags, protection, file.writable, mapping),
             Err(e) => e,
         }
     }

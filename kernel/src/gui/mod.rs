@@ -427,6 +427,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             let keys = focus::Input::take();
             let setup = settings::setup_wanted(files);
             console::start_capture();
+            crate::process::screen_changing();
+            crate::process::screen_lost();
             let mut desktop = Desktop {
                 canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
                 files,

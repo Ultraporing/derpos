@@ -74,6 +74,7 @@ pub fn winapi_selftest() -> bool {
     winapi::selftest() && win16::selftest()
 }
 
+pub(crate) use dri::{screen_changing, screen_lost};
 #[cfg(feature = "linux-drivers")]
 pub use dri_calls::address as dri_address;
 pub use i386::syscall32;
@@ -102,6 +103,7 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use devmap::{DEVICE, DEVICE_RO};
 use pipe::{Pipe, PipeEnd};
 
 const PAGE: u64 = 4096;
@@ -218,7 +220,6 @@ const ALIAS: u64 = 1 << 9; // the frame belongs to another mapping
 const NONE: u64 = 1 << 10; // no rights: present for the kernel only
 const RETIRED: u64 = 1 << 11; // released: shows the sink page
 const EXACT: u64 = 1 << 52; // the rights were set on purpose and are not widened
-const DEVICE: u64 = 1 << 53; // a driver's frame, shared: never copied or freed with the program's (devmap.rs)
 const KEY: u64 = 0xF << 59; // the protection key (the CPU ignores it without CR4.PKE)
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
@@ -306,6 +307,7 @@ struct Own {
     alarm_interval: AtomicU64,
     image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,         // pages of memory it holds (its `pages`), for the task manager
+    gpu: Arc<AtomicU64>,        // bytes of GPU buffers it made (dri_calls.rs); the buffers may outlive it
     address: AtomicUsize,       // where its `Process` lies: the `process` of its threads in `task::threads`
     about: Lock<procdir::About>, // for /proc (procdir.rs)
 }

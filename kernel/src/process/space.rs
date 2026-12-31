@@ -270,7 +270,7 @@ impl Process {
             return true; // gone for the program; the frames stay its own until it ends
         }
         if !self.devices.is_empty() {
-            self.sweep_devices();
+            self.sweep_devices(start, pages);
         }
         for frame in frames {
             if self.pages.remove(&frame) {
@@ -309,9 +309,10 @@ impl Process {
     fn set_rights(&mut self, page: u64, protection: u64, key: Option<u64>) {
         let Some(entry) = self.mapped(page) else { return };
         // a read only view of another block stays read only
-        let protection = if entry & ALIAS != 0 { protection & !2 } else { protection };
+        // so does driver memory of a file that was not writable
+        let protection = if entry & (ALIAS | DEVICE_RO) != 0 { protection & !2 } else { protection };
         let key = key.map_or(entry & KEY, |key| key << 59);
-        let mut new = leaf(entry & ADDRESS, protection) | (entry & (ALIAS | DEVICE)) | key;
+        let mut new = leaf(entry & ADDRESS, protection) | (entry & (ALIAS | DEVICE | DEVICE_RO)) | key;
         if entry & PRESENT == 0 {
             new &= !PRESENT; // a guard page of a stack stays one
         }
@@ -332,6 +333,9 @@ impl Process {
             return EINVAL;
         }
         let Some(pages) = self.page_range(address, length) else { return ENOMEM };
+        if protection & 2 != 0 && self.any_read_only_device_page(address, pages) {
+            return -13; // EACCES, as Linux without VM_MAYWRITE
+        }
         if (0..pages).any(|i| self.mapped(address + i * PAGE).is_none()) {
             return ENOMEM;
         }

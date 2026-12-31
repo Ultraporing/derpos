@@ -232,6 +232,16 @@ jobs:
             'expect:dri: hostile descriptors true' 'expect:dri: hostile out of memory comes back true' \
             'expect:dri: hostile endless waits are interrupted true' 'expect:dri: hostile threads true' \
             'expect:dri: hostile opens and closes true' \
+            'cmd:run MUSL.ELF dri security' 'expect:dri: security read-only stays so true' \
+            'expect:dri: security writable export true' 'expect:dri: security inode numbers true' \
+            'expect:dri: security reserved numbers true' \
+            'cmd:limits program 128' 'cmd:run MUSL.ELF dri budget' 'expect:dri: budget counts buffers true' \
+            'expect:dri: budget counts mappings true' 'expect:dri: budget given back true' \
+            'cmd:limits program default' \
+            'type:run MUSL.ELF dri hold' 'expect:dri: holding' 'wait:2' 'screen:held:1280x800:3070C0' \
+            'key:alt-f2' 'wait:3' 'screen:away:1280x800:000000' 'key:alt-f1' 'wait:2' \
+            'screen:again:1280x800:3070C0' 'expect:dri: hold lost true, refused while away true, back true' \
+            'expect:dri: leaving' 'wait:2' \
             'type:run MUSL.ELF dri show' 'expect:dri: showing' 'wait:2' 'screen:program:1280x800:3070C0' \
             'expect:dri: leaving' 'wait:2' 'screen:back:1280x800:000000' \
             'type:gui' 'wait:4' 'type:run MUSL.ELF dri card' 'expect:dri: no screen, error 13'

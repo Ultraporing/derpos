@@ -296,20 +296,27 @@ driver hands out (`poll`, `lseek`, `mmap`, `ioctl`). Closing, `execve` and the e
 **Rights.** The render node is for every program (programs only run within a session). The card node, which sets
 display modes, is for a program that has the screen: started in the foreground on the text console that is shown,
 with no desktop running; else `EACCES`. When it closes the card (or drops the DRM master), DerpOS's picture comes
-back.
+back. Switching to another console or starting the desktop takes the master away; `SET_MASTER` is refused until the
+program's console is shown again.
+
+**Limits.** The GPU buffers a program makes count against its memory limit (`limits`), also after it has closed the
+card file they came from, and so do the pages of all its mappings of them (at most 65530 mappings, as Linux's
+`vm.max_map_count`); else `ENOMEM`. A mapping of a dma-buf that was exported without `DRM_RDWR` never becomes
+writable (`mmap`, `mprotect`: `EACCES`).
 
 **Programs are hostile.** The drivers never dereference a program's address: module code runs on tables without the
 program's pages, so `copy_from_user`, `get_user` and their relatives go through DerpOS, which checks every page
 against what the program may read or write. Buffers come out of the kernel's memory and fail with `ENOMEM` before its
-reserve is touched. A program waiting in the driver (a fence, an event) is interrupted by signals and by its end. The
+reserve is touched. A number a driver call has reserved for a new descriptor is no file yet, and `close` and `dup2`
+on it give `EBUSY`. A program waiting in the driver (a fence, an event) is interrupted by signals and by its end. The
 DRM core checks which client may map which object.
 
-A test program is `hello-std dri [card|show|hostile]` (`userland/linux/std/src/dri/`); CI runs it, and it runs on
+A test program is `hello-std dri [card|show|hostile|security|budget|hold]` (`userland/linux/std/src/dri/`); CI runs it, and it runs on
 Linux too.
 
 Not there yet: 32-bit programs (`ENODEV`: the drivers' compat layer is not built); `ioctl`s on `/sys` and udev that
 Mesa's device discovery reads (stage 3); DRM leases and `eventfd` on syncobjs; mappings of memory on the device itself
-(virtio blob "vram"); switching consoles while a program has the card does not take the screen away from it.
+(virtio blob "vram").
 
 Tested in QEMU only (`virtio-vga` and `virtio-gpu-pci`, 2D; no virgl on a Windows host). Limits: one display device;
 a changed host window size is not followed;

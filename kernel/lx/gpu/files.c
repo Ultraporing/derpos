@@ -157,7 +157,7 @@ void fd_install(unsigned int fd, struct file *file)
 {
 	int refused;
 
-	ACROSS(refused, dk_fd_install(fd, file));
+	ACROSS(refused, dk_fd_install(fd, file, !!(file->f_mode & FMODE_WRITE), file_inode(file)->i_ino));
 	if (refused)
 		fput(file); // the program closed or reused the number meanwhile
 }
@@ -228,10 +228,13 @@ void kill_anon_super(struct super_block *super)
 
 struct inode *alloc_anon_inode(struct super_block *super)
 {
+	// above dma-buf's own numbers, which it counts from 1
+	static atomic64_t numbers = ATOMIC64_INIT(1L << 32);
 	struct inode *inode = kzalloc(sizeof(*inode), GFP_KERNEL);
 
 	if (!inode)
 		return ERR_PTR(-ENOMEM);
+	inode->i_ino = atomic64_inc_return(&numbers);
 	inode->i_sb = super;
 	inode->i_mapping = &inode->i_data;
 	inode->i_data.host = inode;
