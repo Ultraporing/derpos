@@ -18,27 +18,44 @@ static struct amdgpu_bo *object_of(struct vm_area_struct *vma)
 	return amdgpu_bo_is_amdgpu_bo(tbo) ? container_of(tbo, struct amdgpu_bo, tbo) : NULL;
 }
 
-// pins the object where it is now
-static int pin(struct vm_area_struct *vma)
+// Pins the object where it is now. In video memory the card's size is the bound; what is pinned in RAM counts against
+// the program's memory limit (`limits program`), which leaves the kernel its share.
+static int pin(struct vm_area_struct *vma, unsigned long *account)
 {
 	struct amdgpu_bo *bo = object_of(vma);
+	struct amdgpu_device *adev;
 	int error;
 
 	if (!bo)
 		return 0;
+	adev = amdgpu_ttm_adev(bo->tbo.bdev);
+	*account = 0;
 	dma_resv_lock(bo->tbo.base.resv, NULL);
 	error = bo->tbo.resource ? amdgpu_bo_pin(bo, amdgpu_mem_type_to_domain(bo->tbo.resource->mem_type)) : -EFAULT;
+	if (!error) {
+		if (bo->tbo.resource->mem_type == TTM_PL_VRAM) {
+			if (!lx_pins_fit(atomic64_read(&adev->visible_pin_size), adev->gmc.visible_vram_size))
+				error = -ENOMEM;
+		} else {
+			*account = dk_charge(vma->vm_end - vma->vm_start);
+			if (*account == ~0UL)
+				error = -ENOMEM;
+		}
+		if (error)
+			amdgpu_bo_unpin(bo);
+	}
 	dma_resv_unlock(bo->tbo.base.resv);
 	return error ? error : 1;
 }
 
-static void unpin(struct vm_area_struct *vma)
+static void unpin(struct vm_area_struct *vma, unsigned long account)
 {
 	struct amdgpu_bo *bo = object_of(vma);
 
 	dma_resv_lock(bo->tbo.base.resv, NULL);
 	amdgpu_bo_unpin(bo);
 	dma_resv_unlock(bo->tbo.base.resv);
+	dk_uncharge(account, vma->vm_end - vma->vm_start);
 }
 
 // DerpOS's own picture: amdgpu takes the domain the object was made for, which is one the display can show

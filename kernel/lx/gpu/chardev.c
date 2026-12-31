@@ -92,7 +92,7 @@ struct lx_map {
 	unsigned long pages;
 	unsigned long *frames;
 	bool pinned;
-	unsigned long account; // the program whose pins the mapping counts against
+	unsigned long account; // the program charged for the pin
 };
 
 vm_fault_t vmf_insert_pfn_prot(struct vm_area_struct *vma, unsigned long address, unsigned long pfn,
@@ -114,12 +114,13 @@ vm_fault_t vmf_insert_pfn(struct vm_area_struct *vma, unsigned long address, uns
 }
 
 // ---- objects that could move while a program has them mapped (TTM): pinned where they are (derpttm.c)
-static int (*pin_object)(struct vm_area_struct *vma);
-static void (*unpin_object)(struct vm_area_struct *vma);
+static int (*pin_object)(struct vm_area_struct *vma, unsigned long *account);
+static void (*unpin_object)(struct vm_area_struct *vma, unsigned long account);
 
 static int (*hold_buffer)(struct drm_gem_object *object, bool hold);
 
-void lx_set_pinner(int (*pin)(struct vm_area_struct *vma), void (*unpin)(struct vm_area_struct *vma),
+void lx_set_pinner(int (*pin)(struct vm_area_struct *vma, unsigned long *account),
+		   void (*unpin)(struct vm_area_struct *vma, unsigned long account),
 		   int (*hold)(struct drm_gem_object *object, bool hold))
 {
 	pin_object = pin;
@@ -139,11 +140,8 @@ void lx_map_close(void *mapping)
 {
 	struct lx_map *map = mapping;
 
-	if (map->pinned) {
-		unpin_object(&map->vma);
-		lx_pin_release(map->account, map->pages << PAGE_SHIFT);
-		dk_uncharge(map->account, 0);
-	}
+	if (map->pinned)
+		unpin_object(&map->vma, map->account);
 	if (map->vma.vm_ops && map->vma.vm_ops->close)
 		map->vma.vm_ops->close(&map->vma);
 	fput(map->vma.vm_file);
@@ -171,18 +169,18 @@ static int fault_page(struct lx_map *map, unsigned long i)
 
 // The first fault may move the object to where the CPU reaches it; then it is pinned there. It may have moved again
 // while the pin waited for the object, which the same fault would then show: tried anew.
-static int pin_and_check(struct lx_map *map)
+static int pin_in_place(struct lx_map *map)
 {
 	unsigned int attempt;
 
-	for (attempt = 0; attempt < 3; attempt++) {
+	for (attempt = 0; pin_object && attempt < 3; attempt++) {
 		unsigned long first;
 		int pinned, error = fault_page(map, 0);
 
 		if (error)
 			return error;
 		first = map->frames[0];
-		pinned = pin_object(&map->vma);
+		pinned = pin_object(&map->vma, &map->account);
 		if (pinned <= 0)
 			return pinned; // 0: not an object that moves
 		memset(map->frames, 0, map->pages * sizeof(*map->frames));
@@ -191,35 +189,12 @@ static int pin_and_check(struct lx_map *map)
 		if (!error && map->frames[0] == first)
 			return 0;
 		map->pinned = false;
-		unpin_object(&map->vma);
+		unpin_object(&map->vma, map->account);
 		if (error)
 			return error;
 		memset(map->frames, 0, map->pages * sizeof(*map->frames));
 	}
-	return -EBUSY;
-}
-
-// the mapping counts against its program's pins from before the object is pinned
-static int pin_in_place(struct lx_map *map)
-{
-	unsigned long bytes = map->pages << PAGE_SHIFT;
-	int error;
-
-	if (!pin_object)
-		return 0;
-	map->account = dk_charge(0);
-	if (map->account == ~0UL)
-		return -ENOMEM;
-	if (!lx_pin_reserve(map->account, bytes)) {
-		dk_uncharge(map->account, 0);
-		return -ENOMEM;
-	}
-	error = pin_and_check(map);
-	if (!map->pinned) {
-		lx_pin_release(map->account, bytes);
-		dk_uncharge(map->account, 0);
-	}
-	return error;
+	return pin_object ? -EBUSY : 0;
 }
 
 static int fault_all(struct lx_map *map)

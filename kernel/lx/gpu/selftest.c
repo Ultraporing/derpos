@@ -260,16 +260,11 @@ static void test_binding(void)
 	check(!pci_register_driver(&late) && probes == 2, "a bound PCI function is not probed again");
 }
 
-// ---- what a program may keep pinned
+// ---- what may be pinned follows the card: without a resizable BAR, and with a 16 GiB one
 static void test_pins(void)
 {
-	check(lx_pin_reserve(1, LX_PINS_MOST - PAGE_SIZE) && lx_pin_reserve(1, PAGE_SIZE), "pins up to the cap");
-	check(!lx_pin_reserve(1, PAGE_SIZE), "no pin beyond the cap");
-	check(lx_pin_reserve(2, PAGE_SIZE), "each program has its own cap");
-	lx_pin_release(1, PAGE_SIZE);
-	check(lx_pin_reserve(1, PAGE_SIZE), "a released pin makes room");
-	lx_pin_release(1, LX_PINS_MOST);
-	lx_pin_release(2, PAGE_SIZE);
+	check(lx_pins_fit(224UL << 20, 256UL << 20) && !lx_pins_fit(225UL << 20, 256UL << 20), "pins of a small BAR");
+	check(lx_pins_fit(14UL << 30, 16UL << 30) && !lx_pins_fit(15UL << 30, 16UL << 30), "pins of a 16 GiB card");
 }
 
 void lx_gpu_selftest(void)
