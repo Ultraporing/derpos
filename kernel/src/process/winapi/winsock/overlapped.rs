@@ -125,7 +125,10 @@ impl Process {
     pub(super) fn start_socket(&mut self, call: &Call, mut op: Op) -> Result<(), u32> {
         self.begin_overlapped(call);
         match self.try_now(&mut op) {
-            Some((status, bytes)) => {
+            Some((status, mut bytes)) => {
+                if let Op::Socket(socket) = &mut op {
+                    bytes = self.socket_followup(socket, status, bytes);
+                }
                 self.end_at_once(call, status, bytes);
                 if status == 0 { Ok(()) } else { Err(socket_error(status)) }
             }

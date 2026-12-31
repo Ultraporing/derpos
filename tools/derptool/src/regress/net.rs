@@ -66,6 +66,8 @@ pub fn g_net(r: &mut R) {
     let windows = p.add(steps!["mount d0p1", "dhcp", format!("run --listen winstd.exe net {web_port} {echo}")]);
     let window_serve = p.add(steps!["mount d0p1", "run --listen winstd.exe netserve 8082"]);
     let window_closed = p.add(steps!["mount d0p1", "run winstd.exe netserve 8083"]);
+    // last, as it starts the desktop: notices by window messages need a window
+    let notices = p.add(steps!["mount d0p1", "gui", "run winstd.exe netnotices"]);
     let asked = ask_server(inbound);
     let window_inbound = free_port();
     let window_asked = ask_server(window_inbound);
@@ -157,6 +159,10 @@ pub fn g_net(r: &mut R) {
     );
 
     windows_sockets(r, &all.seg(windows)[2]);
+    r.check(
+        "Winsock: WSAAsyncSelect and WSAAsyncGetHostByName tell by window messages",
+        all.seg(notices)[2].contains("net messages ok"),
+    );
     let (served, refused) = (&all.seg(window_serve)[1], &all.seg(window_closed)[1]);
     r.check(
         "Winsock: a listening port is reached from the network only with --listen",
@@ -196,6 +202,16 @@ pub fn g_net(r: &mut R) {
 fn windows_sockets(r: &mut R, out: &str) {
     let said = |words: &[&str]| words.iter().all(|w| out.contains(&format!("net {w} ok")));
     r.check("Winsock: TCP and UDP to the network", said(&["tcp", "udp"]));
+    r.check(
+        "Winsock: connect that does not wait, over loopback and the network: select, SO_ERROR",
+        said(&["connecting"]),
+    );
+    r.check("Winsock: a selected event ends WaitForSingleObject", said(&["waits"]));
+    r.check("Winsock: overlapped I/O with events, ReadFile, CancelIoEx, datagrams", said(&["overlapped"]));
+    r.check("Winsock: completion routines in alertable waits", said(&["routines"]));
+    r.check("Winsock: I/O completion ports, also with a thread that waits", said(&["ports"]));
+    r.check("Winsock: AcceptEx, ConnectEx, DisconnectEx, over loopback and the network", said(&["extensions"]));
+    r.check("Winsock: hostile overlapped requests, freed buffers, the number of operations", said(&["hostile-io"]));
     r.check("Winsock: servers and clients over 127.0.0.1 and ::1, threads, copied sockets", said(&["loop4", "loop6"]));
     r.check("Winsock: non-blocking mode, timeouts, refused and cut datagrams; names", said(&["modes", "names"]));
     r.check("Winsock: select, WSAPoll and event objects", said(&["select", "events"]));
