@@ -67,10 +67,13 @@ impl Process {
         Ok(())
     }
 
-    /// The bytes of the buffers (at most `CHUNK`).
-    fn gather_buffers(&mut self, buffers: &[(u64, u64)]) -> Result<Vec<u8>, u32> {
+    /// The bytes of the buffers after the first `skip` (at most `CHUNK`).
+    fn gather_buffers(&mut self, buffers: &[(u64, u64)], mut skip: u64) -> Result<Vec<u8>, u32> {
         let mut data = Vec::new();
         for &(at, length) in buffers {
+            let passed = skip.min(length);
+            skip -= passed;
+            let (at, length) = (at.saturating_add(passed), length - passed);
             let n = length.min(CHUNK - data.len() as u64);
             if n != 0 {
                 if !self.accessible(at, n, false) {
@@ -107,12 +110,28 @@ impl Process {
             return Err(WSAEOPNOTSUPP);
         }
         let to = if to == 0 { None } else { Some(self.address_at(to, size)?) };
-        let data = self.gather_buffers(buffers)?;
-        let sent = self.send_inet(descriptor, data, to.as_deref(), 0);
-        if sent == -11 {
-            self.winx.wsa.ready.would_block(descriptor);
-        }
-        if sent < 0 { Err(wsa_error(sent)) } else { Ok(sent as u64) }
+        // a blocking stream socket sends everything, piece by piece
+        let whole =
+            self.inet_stage(descriptor) != Stage::Datagram && !self.file(descriptor).is_some_and(|f| f.nonblock());
+        let total = buffers.iter().fold(0u64, |sum, b| sum.saturating_add(b.1));
+        self.blocking(&[descriptor], |p| {
+            let mut done = 0;
+            loop {
+                let data = p.gather_buffers(buffers, done)?;
+                let piece = data.len();
+                let sent = p.send_inet(descriptor, data, to.as_deref(), 0);
+                if sent == -11 {
+                    p.winx.wsa.ready.would_block(descriptor);
+                }
+                if sent < 0 {
+                    return if done > 0 { Ok(done) } else { Err(wsa_error(sent)) };
+                }
+                done += sent as u64;
+                if !whole || piece == 0 || sent == 0 || done >= total {
+                    return Ok(done);
+                }
+            }
+        })
     }
 
     /// Receives into the buffers: the bytes, and whether a datagram did not fit. The sender goes to `from`.
@@ -136,7 +155,7 @@ impl Process {
         }
         self.winx.wsa.ready.received(descriptor);
         let blocking = !self.file(descriptor).is_some_and(|f| f.nonblock());
-        match self.receive_inet(descriptor, buffers, ours) {
+        match self.blocking(&[descriptor], |p| p.receive_inet(descriptor, buffers, ours)) {
             Ok((n, sender, cut)) => {
                 if let Some(sender) = sender.filter(|_| from != 0) {
                     self.put_address(from, size, sender)?;
@@ -173,16 +192,17 @@ impl Process {
             return self.make(a[0], a[1], a[2], inherit);
         }
         self.started()?;
-        if self.peek32(a[3] + 20) != DUPLICATE {
+        let [mark, number] = [20, 24].map(|at| a[3].checked_add(at).ok_or(WSAEFAULT));
+        if self.peek32(mark?) != DUPLICATE {
             return Err(WSAEINVAL);
         }
-        let socket = u64::from(self.peek32(a[3] + 24));
+        let socket = u64::from(self.peek32(number?));
         self.socket_of(socket)?;
         let copy = self.duplicate_handle(socket, inherit, false).ok_or(WSAEMFILE)?;
         Ok(copy)
     }
 
-    fn duplicate_socket(&mut self, a: [u64; 4]) -> Result<u64, u32> {
+    fn duplicate_socket(&mut self, a: [u64; 4], wide: bool) -> Result<u64, u32> {
         self.socket_of(a[0])?;
         if a[1] as u32 != self.id {
             return Err(WSAEOPNOTSUPP);
@@ -190,7 +210,9 @@ impl Process {
         let mut info = [0u8; PROTOCOL_INFO];
         info[20..24].copy_from_slice(&DUPLICATE.to_le_bytes());
         info[24..28].copy_from_slice(&(a[0] as u32).to_le_bytes());
-        self.copy_out(a[2], &info).map_err(|_| WSAEFAULT)?;
+        // WSAPROTOCOL_INFOA ends in 256 characters of one byte, not two
+        let length = if wide { PROTOCOL_INFO } else { PROTOCOL_INFO - 256 };
+        self.copy_out(a[2], &info[..length]).map_err(|_| WSAEFAULT)?;
         Ok(0)
     }
 
@@ -203,7 +225,7 @@ impl Process {
             return Err(WSAEFAULT);
         }
         self.winx.wsa.ready.accepted(listener);
-        let descriptor = self.accept_inet(listener);
+        let descriptor = self.blocking(&[listener], |p| p.accept_inet(listener));
         let new = self.hand_out(descriptor, true)?;
         let descriptor = descriptor as u64;
         // the new socket has the listener's event selection
@@ -211,7 +233,7 @@ impl Process {
         if address != 0 {
             let peer = self.inet_name(descriptor, true).unwrap_or_default();
             if let Err(e) = self.put_address(address, length, peer) {
-                self.close(descriptor);
+                self.drop_socket(descriptor);
                 return Err(e);
             }
         }
@@ -221,7 +243,7 @@ impl Process {
     fn connect_socket(&mut self, socket: u64, address: u64, length: u64) -> Result<u64, u32> {
         let descriptor = self.socket_of(socket)?;
         let raw = self.address_at(address, length)?;
-        match self.connect_inet(descriptor, &raw) {
+        match self.blocking(&[descriptor], |p| p.connect_inet(descriptor, &raw)) {
             0 => Ok(0),
             // every connection the program may have is taken
             -11 if self.inet_stage(descriptor) == Stage::Idle => Err(WSAENOBUFS),
@@ -231,10 +253,26 @@ impl Process {
 
     fn close_socket(&mut self, socket: u64) -> Result<u64, u32> {
         let descriptor = self.socket_of(socket)?;
+        self.drop_socket(descriptor);
+        Ok(0)
+    }
+
+    /// Closes a socket: who waits for it in another thread gives up, and it leaves its events and completion port.
+    fn drop_socket(&mut self, descriptor: u64) {
+        self.winx.wsa.cancel(descriptor);
         self.winx.wsa.ready.forget(descriptor);
+        self.overlapped_closed(descriptor);
         self.close(descriptor);
         self.reap_sockets();
-        Ok(0)
+    }
+
+    /// The last `WSACleanup`: every socket the program has is closed.
+    pub(super) fn drop_all_sockets(&mut self) {
+        for descriptor in 3..3 + self.files.len() as u64 {
+            if self.is_inet_socket(descriptor) {
+                self.drop_socket(descriptor);
+            }
+        }
     }
 
     fn end_name(&mut self, a: [u64; 4], peer: bool) -> Result<u64, u32> {
@@ -250,11 +288,8 @@ impl Process {
     fn many(&mut self, rsp: u64, name: &str, a: [u64; 4]) -> Result<u64, u32> {
         let [flags, fifth, sixth] = [0, 1, 2].map(|i| self.stack_argument(rsp, i));
         let datagram = name.ends_with("To") || name.ends_with("From");
-        let overlapped = match name {
-            "WSASendTo" => self.stack_argument(rsp, 3),
-            "WSARecvFrom" => sixth,
-            _ => fifth,
-        };
+        // the addressed forms have the address and its length before it
+        let overlapped = if datagram { self.stack_argument(rsp, 3) } else { fifth };
         if overlapped != 0 {
             return Err(WSAEOPNOTSUPP);
         }
@@ -300,7 +335,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Option
     Some(match name {
         "socket" => p.make(a[0], a[1], a[2], true).map_err(failed(INVALID_SOCKET)),
         "WSASocketA" | "WSASocketW" => p.wsa_socket(rsp, a).map_err(failed(INVALID_SOCKET)),
-        "WSADuplicateSocketA" | "WSADuplicateSocketW" => p.duplicate_socket(a).map_err(failed(SOCKET_ERROR)),
+        "WSADuplicateSocketA" | "WSADuplicateSocketW" => {
+            p.duplicate_socket(a, name.ends_with('W')).map_err(failed(SOCKET_ERROR))
+        }
         "closesocket" => p.close_socket(a[0]).map_err(failed(SOCKET_ERROR)),
         "bind" => p
             .socket_of(a[0])

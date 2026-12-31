@@ -7,6 +7,8 @@ use crate::net;
 
 /// One `addrinfo` with its address and canonical name, and the fixed places inside it.
 const BLOCK: u64 = 640;
+/// The room of `inet_ntoa`'s text.
+const TEXT: u64 = 16;
 const AT_ADDRESS: u64 = 64;
 const AT_NAME: u64 = 96;
 /// The longest name that is looked up, and the most blocks and threads with buffers of their own.
@@ -81,7 +83,15 @@ fn loopback(v6: bool) -> (bool, [u8; 16]) {
 }
 
 impl Process {
-    /// A small buffer that belongs to the calling thread (0 without memory).
+    /// `inet_ntoa`'s text: behind the thread's `hostent`, which `gethostbyname` fills anew (0 without memory).
+    pub(super) fn address_text_buffer(&mut self) -> u64 {
+        match self.thread_scratch() {
+            0 => 0,
+            at => at + BLOCK,
+        }
+    }
+
+    /// A buffer that belongs to the calling thread (0 without memory).
     pub(super) fn thread_scratch(&mut self) -> u64 {
         let tid = task::current_tid();
         if let Some(&(_, at)) = self.winx.wsa.memory.scratch.iter().find(|s| s.0 == tid) {
@@ -91,7 +101,7 @@ impl Process {
         if self.winx.wsa.memory.scratch.len() >= THREADS {
             return self.winx.wsa.memory.scratch[0].1;
         }
-        let at = self.heap_alloc(BLOCK);
+        let at = self.heap_alloc(BLOCK + TEXT);
         if at != 0 {
             self.winx.wsa.memory.scratch.push((tid, at));
         }
@@ -152,6 +162,10 @@ impl Process {
         }
         let node = self.lookup_text(a[0], wide)?;
         let service = self.lookup_text(a[1], wide)?;
+        if a[2] != 0 && !self.accessible(a[2], 16, false) {
+            return Err(WSAEFAULT);
+        }
+        // checked: the four numbers lie in the program's memory
         let [flags, family, kind, protocol] =
             if a[2] == 0 { [0; 4] } else { [0, 4, 8, 12].map(|at| self.peek32(a[2] + at)) };
         if !matches!(u64::from(family), 0 | AF_INET | AF_INET6) {

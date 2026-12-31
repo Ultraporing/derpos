@@ -51,7 +51,28 @@ unsafe extern "system" {
     fn WSAEnumNetworkEvents(socket: usize, event: usize, out: *mut [u32; 11]) -> i32;
     fn WSAWaitForMultipleEvents(count: u32, events: *const usize, all: i32, ms: u32, alertable: i32) -> u32;
     fn gethostbyname(name: *const c_char) -> *const HostEntry;
+    fn WSACleanup() -> i32;
+    fn WSASocketW(family: i32, kind: i32, protocol: i32, info: *const u8, group: u32, flags: u32) -> usize;
+    fn WSADuplicateSocketA(socket: usize, process: u32, info: *mut u8) -> i32;
+    fn WSARecvFrom(
+        socket: usize,
+        buffers: *const Buffer,
+        count: u32,
+        received: *mut u32,
+        flags: *mut u32,
+        from: *mut u8,
+        length: *mut i32,
+        overlapped: usize,
+        routine: usize,
+    ) -> i32;
+    fn inet_ntoa(address: u32) -> *const c_char;
     fn getaddrinfo(node: *const c_char, service: *const c_char, hints: *const u8, result: *mut usize) -> i32;
+}
+
+#[repr(C)]
+struct Buffer {
+    length: u32,
+    at: *mut u8,
 }
 
 const FIONBIO: u32 = 0x8004_667E;
@@ -259,7 +280,90 @@ unsafe fn hostile() -> bool {
         for socket in many.into_iter().chain([s, udp]) {
             closesocket(socket);
         }
-        pointers && lengths && buffers && handles && limited
+        // addresses at the end of the address space must not wrap around
+        let end = (usize::MAX - 2) as *const u8;
+        let wraps = WSASocketW(2, 1, 6, end, 0, 0) == usize::MAX
+            && getaddrinfo(c"localhost".as_ptr(), std::ptr::null(), end, &mut result) == 10014;
+        pointers && lengths && buffers && handles && limited && wraps
+    }
+}
+
+/// `WSARecvFrom` with an address, the ANSI form of `WSADuplicateSocket`, and `inet_ntoa`'s own buffer.
+unsafe fn details() -> bool {
+    unsafe {
+        let (udp, mut here) = (socket(2, 2, 17), [0u8; 16]);
+        (here[0], here[4], here[7]) = (2, 127, 1);
+        let mut length = 16;
+        bind(udp, here.as_ptr(), 16);
+        getsockname(udp, here.as_mut_ptr(), &mut length);
+        connect(udp, here.as_ptr(), 16);
+        send(udp, b"four".as_ptr(), 4, 0);
+        let mut bytes = [0u8; 8];
+        let buffer = Buffer { length: 8, at: bytes.as_mut_ptr() };
+        let (mut got, mut flags, mut from) = (0, 0, [0u8; 16]);
+        let came = WSARecvFrom(udp, &buffer, 1, &mut got, &mut flags, from.as_mut_ptr(), &mut length, 0, 0) == 0
+            && got == 4
+            && from == here;
+        let mut info = [0xAAu8; 640];
+        let shorter = WSADuplicateSocketA(udp, std::process::id(), info.as_mut_ptr()) == 0
+            && info[372..].iter().all(|&b| b == 0xAA);
+        closesocket(udp);
+        let text = inet_ntoa(0x0403_0201);
+        gethostbyname(c"localhost".as_ptr());
+        let kept = std::ffi::CStr::from_ptr(text) == c"1.2.3.4";
+        came && shorter && kept
+    }
+}
+
+/// `closesocket` in one thread ends the accept, recv and select another one waits in.
+unsafe fn wakes() -> bool {
+    unsafe {
+        let (server, address) = raw_listener();
+        let client = socket(2, 1, 6);
+        connect(client, address.as_ptr(), 16);
+        let peer = accept(server, std::ptr::null_mut(), std::ptr::null_mut());
+        let (idle, _) = raw_listener();
+        let accepting = std::thread::spawn(move || accept(server, std::ptr::null_mut(), std::ptr::null_mut()));
+        let receiving = std::thread::spawn(move || recv(peer, [0u8; 8].as_mut_ptr(), 8, 0));
+        let selecting = std::thread::spawn(move || {
+            let mut set = set_of(idle);
+            let null = std::ptr::null_mut();
+            select(0, &mut set, null, null, std::ptr::null())
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        for socket in [server, peer, idle] {
+            closesocket(socket);
+        }
+        let ended = accepting.join().is_ok_and(|s| s == usize::MAX)
+            && receiving.join().is_ok_and(|n| n == -1)
+            && selecting.join().is_ok_and(|n| n == -1);
+        closesocket(client);
+        ended
+    }
+}
+
+/// One blocking `send` of a mebibyte sends all of it.
+fn bulk() -> std::io::Result<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut client = TcpStream::connect(listener.local_addr()?)?;
+    let (mut peer, _) = listener.accept()?;
+    let reader = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        peer.read_to_end(&mut all).map(|_| all)
+    });
+    let data: Vec<u8> = (0..1 << 20).map(|i: u32| (i % 251) as u8).collect();
+    let sent = client.write(&data)?;
+    client.shutdown(Shutdown::Write)?;
+    Ok(sent == data.len() && reader.join().is_ok_and(|r| r.is_ok_and(|all| all == data)))
+}
+
+/// The last `WSACleanup` closes the sockets.
+unsafe fn cleanup() -> bool {
+    unsafe {
+        let s = socket(2, 2, 17);
+        while WSACleanup() == 0 {}
+        WSAStartup(0x0202, &mut [0; 408]);
+        send(s, b"x".as_ptr(), 1, 0) == -1 && WSAGetLastError() == 10038
     }
 }
 
@@ -283,6 +387,14 @@ pub fn run(web: &str, echo: &str) {
     said("select", unsafe { selecting() });
     said("events", unsafe { events() });
     said("hostile", unsafe { hostile() });
+    said("details", unsafe { details() });
+    said("wakes", unsafe { wakes() });
+    match bulk() {
+        Ok(ok) => said("bulk", ok),
+        Err(e) => println!("net bulk: {e}"),
+    }
+    // last: it closes every socket
+    said("cleanup", unsafe { cleanup() });
 }
 
 /// One connection from the network: `ping` is answered with `pong`.

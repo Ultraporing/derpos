@@ -91,6 +91,11 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Was the socket closed that the calling thread waits for?
+    pub(in crate::process) fn wait_closed(&self) -> bool {
+        self.wsa.cancelled(crate::task::current_tid())
+    }
+
     /// The program ends: its sound devices close.
     pub(in crate::process) fn end_sound(&mut self) {
         self.waves = Default::default();

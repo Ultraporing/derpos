@@ -200,6 +200,10 @@ fn windows_sockets(r: &mut R, out: &str) {
     r.check("Winsock: non-blocking mode, timeouts, refused and cut datagrams; names", said(&["modes", "names"]));
     r.check("Winsock: select, WSAPoll and event objects", said(&["select", "events"]));
     r.check("Winsock: bad pointers, lengths and sockets are refused, sockets per program limited", said(&["hostile"]));
+    r.check(
+        "Winsock: closesocket ends waiting calls, a blocking send sends all, the last WSACleanup closes",
+        said(&["details", "wakes", "bulk", "cleanup"]),
+    );
 }
 
 pub fn g_net_virtio(r: &mut R) {

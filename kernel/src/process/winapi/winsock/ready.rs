@@ -267,17 +267,23 @@ impl Process {
             deadline = Some(cpu::ticks() + ticks);
         }
         let mut ready: [Vec<u64>; 3] = Default::default();
-        let found = self.block_until(immediate, deadline, |p| {
-            for (i, events) in [POLLIN, POLLOUT].into_iter().enumerate() {
-                ready[i].clear();
-                for &(socket, descriptor) in &wanted[i] {
-                    let got = p.ready_for(descriptor, events);
-                    if got & (events | POLLHUP | POLLERR) != 0 {
-                        ready[i].push(socket);
+        let descriptors: Vec<u64> = wanted.iter().flatten().map(|w| w.1).collect();
+        let found = self.blocking(&descriptors, |p| {
+            p.block_until(immediate, deadline, |p| {
+                if p.winx.wsa.cancelled(task::current_tid()) {
+                    return -88; // ENOTSOCK
+                }
+                for (i, events) in [POLLIN, POLLOUT].into_iter().enumerate() {
+                    ready[i].clear();
+                    for &(socket, descriptor) in &wanted[i] {
+                        let got = p.ready_for(descriptor, events);
+                        if got & (events | POLLHUP | POLLERR) != 0 {
+                            ready[i].push(socket);
+                        }
                     }
                 }
-            }
-            (ready[0].len() + ready[1].len()) as i64
+                (ready[0].len() + ready[1].len()) as i64
+            })
         });
         if found < 0 {
             return Err(wsa_error(found));

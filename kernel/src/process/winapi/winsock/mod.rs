@@ -49,6 +49,19 @@ pub(super) struct Wsa {
     started: u32,
     ready: ready::Events,
     memory: names::Memory,
+    /// The calls that wait: thread, descriptor, and whether the socket was closed meanwhile.
+    waiting: Vec<(u32, u64, bool)>,
+}
+
+impl Wsa {
+    /// Is the socket the thread waits for closed?
+    pub(super) fn cancelled(&self, tid: u32) -> bool {
+        self.waiting.iter().any(|w| w.0 == tid && w.2)
+    }
+
+    fn cancel(&mut self, descriptor: u64) {
+        self.waiting.iter_mut().filter(|w| w.1 == descriptor).for_each(|w| w.2 = true);
+    }
 }
 
 /// The Winsock error for an error of the sockets (a Linux error number, negative).
@@ -114,6 +127,16 @@ impl Process {
         let bytes = value.to_le_bytes();
         let size = self.ptr_size() as usize;
         self.copy_out(address, &bytes[..size]).is_ok()
+    }
+
+    /// Runs `call`, which may wait for these sockets: `closesocket` in another thread ends its wait.
+    fn blocking<T>(&mut self, descriptors: &[u64], call: impl FnOnce(&mut Self) -> T) -> T {
+        let tid = task::current_tid();
+        self.winx.wsa.waiting.extend(descriptors.iter().map(|&d| (tid, d, false)));
+        let result = call(self);
+        // a thread waits in one call at a time
+        self.winx.wsa.waiting.retain(|w| w.0 != tid);
+        result
     }
 
     fn started(&self) -> Result<(), u32> {
@@ -211,6 +234,9 @@ fn plain(p: &mut Process, name: &str, a: [u64; 4]) -> Option<Result<u64, (u32, u
         "WSACleanup" => match p.started() {
             Ok(()) => {
                 p.winx.wsa.started -= 1;
+                if p.winx.wsa.started == 0 {
+                    p.drop_all_sockets();
+                }
                 Ok(0)
             }
             Err(e) => Err((e, SOCKET_ERROR)),
@@ -228,7 +254,7 @@ fn plain(p: &mut Process, name: &str, a: [u64; 4]) -> Option<Result<u64, (u32, u
         "inet_ntoa" => {
             let b = (a[0] as u32).to_le_bytes();
             let text = format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3]);
-            let buffer = p.thread_scratch();
+            let buffer = p.address_text_buffer();
             let stored = buffer != 0 && p.put_narrow(buffer, 16, &text) == text.len() as u64;
             Ok(if stored { p.program_pointer(buffer) } else { 0 })
         }

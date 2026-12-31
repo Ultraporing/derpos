@@ -231,6 +231,7 @@ pub const NET: Group = Group {
         "Winsock: non-blocking mode, timeouts, refused and cut datagrams; names",
         "Winsock: select, WSAPoll and event objects",
         "Winsock: bad pointers, lengths and sockets are refused, sockets per program limited",
+        "Winsock: closesocket ends waiting calls, a blocking send sends all, the last WSACleanup closes",
         "Winsock: a listening port is reached from the network only with --listen",
         "sockets of a Linux program: TCP to a web server",
         "sockets of a Linux program: UDP datagrams",
