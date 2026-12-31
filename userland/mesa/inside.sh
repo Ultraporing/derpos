@@ -19,7 +19,7 @@ DESTDIR=/dist meson install -C "$build" --no-rebuild >/dev/null
 cd /src/test
 glslangValidator -V --vn compute_spirv -o compute_spv.h compute.comp >/dev/null
 gcc -O2 -Wall -Wextra -o vkcompute vkcompute.c -lvulkan
-gcc -O2 -Wall -Wextra -I/dist/usr/include -o eglrender eglrender.c -L/dist/usr/lib -lEGL -lGLESv2 -lgbm
+gcc -O2 -Wall -Wextra -I/dist/usr/include -o eglrender eglrender.c -L/dist/usr/lib -Wl,-rpath-link,/dist/usr/lib -lEGL -lGLESv2 -lgbm
 install -D -m 755 vkcompute /dist/bin/vkcompute
 install -D -m 755 eglrender /dist/bin/eglrender
 

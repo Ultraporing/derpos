@@ -18,7 +18,7 @@ out=$(cd "$2" && pwd)
 jobs=$(nproc)
 
 packages="alpine-base build-base meson samurai python3 py3-mako py3-yaml py3-packaging bison flex glslang
-llvm23-dev llvm23-static zlib-dev zlib-static zstd-dev zstd-static libdrm-dev vulkan-loader vulkan-loader-dev
+llvm23-dev llvm23-static zlib-dev zlib-static zstd-dev zstd-static libxml2-dev libdrm-dev vulkan-loader vulkan-loader-dev
 vulkan-headers libffi-dev linux-headers e2fsprogs sfdisk git"
 
 # The build system lives in a folder of the work disk, so that it is kept between runs.
