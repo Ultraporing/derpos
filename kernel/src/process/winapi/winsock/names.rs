@@ -29,6 +29,16 @@ pub(super) struct Memory {
     blocks: Vec<(u64, bool)>,
     /// Per thread: the buffer of `inet_ntoa` and `gethostbyname`.
     scratch: Vec<(u32, u64)>,
+    /// The last handle of a `WSAAsyncGet...` call.
+    lookups: u64,
+}
+
+impl Memory {
+    /// Handles are 16 bit and not 0.
+    fn next_lookup(&mut self) -> u64 {
+        self.lookups = self.lookups % 0xFFFF + 1;
+        self.lookups
+    }
 }
 
 /// The port of a service given as a number, or as one of the usual names.
@@ -240,24 +250,19 @@ impl Process {
         }
     }
 
-    /// `gethostbyname(name)`: a `hostent` in the thread's buffer.
-    fn host_by_name(&mut self, address: u64) -> Result<u64, u32> {
-        self.started()?;
-        let mut name = self.lookup_text(address, false)?.unwrap_or_default();
-        if name.is_empty() {
-            name = String::from(HOST_NAME);
-        }
-        let ip = self.addresses(&name, false)?.into_iter().find(|a| !a.0).ok_or(WSANO_DATA)?.1;
-        let at = self.thread_scratch();
-        if at == 0 || !self.accessible(at, BLOCK, true) {
-            return Err(NOT_ENOUGH_MEMORY);
-        }
-        usercopy::fill(at, 0, BLOCK as usize);
-        // the structure, the list of aliases (empty), the list of addresses, the address, the name
+    /// The bytes `write_host` needs.
+    fn host_room(name: &str) -> u64 {
+        AT_NAME + 32 + name.len() as u64 + 1
+    }
+
+    /// A `hostent` at `at` (writable for `host_room` bytes): the structure, the list of aliases (empty), the list
+    /// of addresses, the address, the name.
+    fn write_host(&mut self, at: u64, name: &str, ip: [u8; 16]) {
+        usercopy::fill(at, 0, Self::host_room(name) as usize);
         let size = self.ptr_size();
         let (aliases, list, value, text) = (at + 64, at + 80, at + 112, at + AT_NAME + 32);
         let _ = self.copy_out(value, &ip[..4]);
-        self.put_narrow(text, NAME, &name);
+        self.put_narrow(text, NAME, name);
         let pointer = self.program_pointer(value);
         self.put_value(list, pointer);
         let [name_at, aliases, list] = [text, aliases, list].map(|p| self.program_pointer(p));
@@ -266,7 +271,60 @@ impl Process {
         self.store_dword(at + 2 * size, AF_INET as u32 | 4 << 16);
         let addresses_at = if self.narrow() { 12 } else { 24 };
         self.put_value(at + addresses_at, list);
+    }
+
+    /// The name asked for (none: this machine) and its first IPv4 address.
+    fn host_of(&mut self, address: u64) -> Result<(String, [u8; 16]), u32> {
+        let mut name = self.lookup_text(address, false)?.unwrap_or_default();
+        if name.is_empty() {
+            name = String::from(HOST_NAME);
+        }
+        let ip = self.addresses(&name, false)?.into_iter().find(|a| !a.0).ok_or(WSANO_DATA)?.1;
+        Ok((name, ip))
+    }
+
+    /// `gethostbyname(name)`: a `hostent` in the thread's buffer.
+    fn host_by_name(&mut self, address: u64) -> Result<u64, u32> {
+        self.started()?;
+        let (name, ip) = self.host_of(address)?;
+        let at = self.thread_scratch();
+        if at == 0 || !self.accessible(at, BLOCK, true) {
+            return Err(NOT_ENOUGH_MEMORY);
+        }
+        self.write_host(at, &name, ip);
         Ok(self.program_pointer(at))
+    }
+
+    /// `WSAAsyncGet...By...(window, message, ..., buffer, size)`: the answer comes as a message with the handle and
+    /// `WSAMAKEASYNCREPLY(length, error)`. The lookup is made at once, in the call, so there is nothing to cancel.
+    /// Only hosts by name are known; there is no database of addresses, services or protocols.
+    fn async_lookup(&mut self, rsp: u64, name: &str, a: [u64; 4]) -> Result<u64, u32> {
+        self.started()?;
+        let window = window_of(self, a[0]).ok_or(WSAEINVAL)?;
+        let (length, error) = match name {
+            "WSAAsyncGetHostByName" => {
+                let size = self.stack_argument(rsp, 0) & 0xFFFF_FFFF;
+                match self.host_of(a[2]) {
+                    Ok((host, ip)) => {
+                        let needed = Self::host_room(&host);
+                        if needed > size {
+                            (needed, 10055) // WSAENOBUFS
+                        } else if !self.accessible(a[3], needed, true) {
+                            return Err(WSAEFAULT);
+                        } else {
+                            self.write_host(a[3], &host, ip);
+                            (needed, 0)
+                        }
+                    }
+                    Err(error) => (0, error),
+                }
+            }
+            "WSAAsyncGetHostByAddr" => (0, WSAHOST_NOT_FOUND),
+            _ => (0, WSANO_DATA),
+        };
+        let handle = self.winx.wsa.memory.next_lookup();
+        let lparam = length & 0xFFFF | u64::from(error) << 16;
+        if crate::gui::native::post_if_room(window, a[1] as u32, handle, lparam) { Ok(handle) } else { Err(10055) }
     }
 
     /// `getnameinfo(&address, size, host, room, service, room, flags)`: numbers only.
@@ -315,6 +373,17 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Option
             Ok(0)
         }
         "gethostbyname" => p.host_by_name(a[0]).map_err(|e| (e, 0)),
+        "WSAAsyncGetHostByName"
+        | "WSAAsyncGetHostByAddr"
+        | "WSAAsyncGetServByName"
+        | "WSAAsyncGetServByPort"
+        | "WSAAsyncGetProtoByName"
+        | "WSAAsyncGetProtoByNumber" => p.async_lookup(rsp, name, a).map_err(|e| (e, 0)),
+        // the lookup was over before the call that asked for it returned
+        "WSACancelAsyncRequest" => {
+            let done = a[0] != 0 && a[0] <= p.winx.wsa.memory.lookups;
+            Err((if done { 10037 } else { WSAEINVAL }, SOCKET_ERROR))
+        }
         "gethostbyaddr" => Err((WSAHOST_NOT_FOUND, 0)),
         "gethostname" => match p.started() {
             Err(e) => Err((e, SOCKET_ERROR)),

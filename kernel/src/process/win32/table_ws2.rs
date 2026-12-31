@@ -67,9 +67,13 @@ pub(super) const WS2: &[Function] = &[
     f("WSAEventSelect", 3, 0),
     f("WSAEnumNetworkEvents", 3, 0b100),
     f("WSAWaitForMultipleEvents", 5, 0b00010),
-    // not there: they only answer so
     f("WSAAsyncSelect", 4, 0),
-    f("WSAAsyncGetHostByName", 5, 0),
+    f("WSAAsyncGetHostByName", 5, 0b01100),
+    f("WSAAsyncGetHostByAddr", 7, 0b10_0100),
+    f("WSAAsyncGetServByName", 6, 0b01_1100),
+    f("WSAAsyncGetServByPort", 6, 0b01_1000),
+    f("WSAAsyncGetProtoByName", 5, 0b01100),
+    f("WSAAsyncGetProtoByNumber", 5, 0b01000),
     f("WSACancelAsyncRequest", 1, 0),
     f("WSAGetOverlappedResult", 5, 0),
 ];

@@ -135,6 +135,8 @@ struct Conn {
     /// Segments that arrived ahead of `ack`.
     reasm: reasm::Reassembly,
     fin: bool,
+    /// While state 1: when the SYN is sent again, and how many were sent.
+    syn: (cpu::Deadline, u8),
 }
 
 static NET: Mutex<Option<Net>> = Mutex::new(None);

@@ -69,10 +69,11 @@ impl Process {
             }
         };
         let answer: u32 = match (level, option) {
-            (SOL_SOCKET, 3) => kind as u32,          // SO_TYPE
-            (SOL_SOCKET, 4 | 38) => 0,               // SO_ERROR (connect reports at once), SO_PROTOCOL
-            (SOL_SOCKET, 7 | 8) => PIPE_SIZE as u32, // SO_SNDBUF, SO_RCVBUF
-            (SOL_SOCKET, 39) => family as u32,       // SO_DOMAIN
+            (SOL_SOCKET, 3) => kind as u32,                   // SO_TYPE
+            (SOL_SOCKET, 4) => self.socket_error(descriptor), // SO_ERROR
+            (SOL_SOCKET, 38) => 0,                            // SO_PROTOCOL
+            (SOL_SOCKET, 7 | 8) => PIPE_SIZE as u32,          // SO_SNDBUF, SO_RCVBUF
+            (SOL_SOCKET, 39) => family as u32,                // SO_DOMAIN
             (IPPROTO_IPV6, IPV6_V6ONLY) => match v6only(self.sock_of(descriptor).as_deref(), None) {
                 Some(on) => on as u32,
                 None => return ENOPROTOOPT,

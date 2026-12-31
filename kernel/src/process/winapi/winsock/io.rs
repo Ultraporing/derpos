@@ -3,6 +3,8 @@
 use super::*;
 use crate::process::sock::Stage;
 
+const EINPROGRESS: i64 = -115;
+
 /// The most bytes one call moves, and the most `WSABUF`s of one call.
 const CHUNK: u64 = 64 << 10;
 const BUFFERS: u64 = 16;
@@ -240,7 +242,7 @@ impl Process {
         let new = self.hand_out(descriptor, true)?;
         let descriptor = descriptor as u64;
         // the new socket has the listener's event selection
-        self.winx.wsa.ready.inherit(listener, descriptor);
+        self.winx.wsa.ready.inherit(listener, descriptor, new);
         if address != 0 {
             let peer = self.inet_name(descriptor, true).unwrap_or_default();
             if let Err(e) = self.put_address(address, length, peer) {
@@ -254,14 +256,28 @@ impl Process {
     fn connect_socket(&mut self, socket: u64, address: u64, length: u64) -> Result<u64, u32> {
         let descriptor = self.socket_of(socket)?;
         let raw = self.address_at(address, length)?;
+        if self.inet_connecting(descriptor) {
+            return Err(10037); // WSAEALREADY
+        }
+        let nonblock = self.file(descriptor).is_some_and(|f| f.nonblock());
+        let stream = self.inet_stage(descriptor) != Stage::Datagram;
+        self.winx.wsa.ready.connecting(descriptor);
         let result = self.blocking(&[descriptor], |p| {
             let result = p.connect_inet(descriptor, &raw);
             p.still_open().map(|()| result)
         })?;
         match result {
+            // one that does not wait hears of the end later, also over loopback
+            0 if nonblock && stream => Err(WSAEWOULDBLOCK),
             0 => Ok(0),
+            EINPROGRESS => Err(WSAEWOULDBLOCK),
             // every connection the program may have is taken
             -11 if self.inet_stage(descriptor) == Stage::Idle => Err(WSAENOBUFS),
+            // refused, no answer, unreachable
+            e @ (-111 | -110 | -101) if nonblock && stream => {
+                self.inet_set_failure(descriptor, e);
+                Err(WSAEWOULDBLOCK)
+            }
             e => Err(wsa_error(e)),
         }
     }

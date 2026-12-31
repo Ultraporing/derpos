@@ -284,6 +284,11 @@ pub fn with<R>(id: u32, act: impl FnOnce(&mut Native) -> R) -> Option<R> {
 }
 
 pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
+    post_if_room(id, message, wparam, lparam);
+}
+
+/// `post`; false if the window is gone or its queue is full.
+pub fn post_if_room(id: u32, message: u32, wparam: u64, lparam: u64) -> bool {
     with(id, |w| {
         // movements pile up while the program is busy: only the last one counts
         if message == WM_MOUSEMOVE
@@ -291,11 +296,14 @@ pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
         {
             w.events.remove(at);
         }
-        if w.events.len() < 256 {
+        let room = w.events.len() < 256;
+        if room {
             w.events.push_back(Event::new(message, wparam, lparam));
             crate::task::wake(crate::task::message_key(w.owner));
         }
-    });
+        room
+    })
+    .unwrap_or(false)
 }
 
 /// Where the newest message of this kind waits, if only movement (the other kind of it) came after it: so a program

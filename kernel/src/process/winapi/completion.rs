@@ -211,7 +211,7 @@ impl Process {
             }
             // operations and routines come without a wake; else a look once a second is only a safeguard, in case the
             // port was closed and its block used again just before the sleep
-            let nap = if alertable || self.winx.ov.pending() { 1 } else { cpu::TIMER_HZ };
+            let nap = if alertable || self.polling() { 1 } else { cpu::TIMER_HZ };
             let until = deadline.unwrap_or(u64::MAX).min(now + nap);
             if self.futex_wait_until(handle, seen as u64, Some(until)) == EINTR || self.interrupted() {
                 return Err(995);

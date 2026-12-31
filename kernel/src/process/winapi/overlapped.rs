@@ -91,6 +91,11 @@ impl Overlapped {
 }
 
 impl Process {
+    /// Whether a wait has to look around every tick: an operation or a socket selection is under way.
+    pub(super) fn polling(&self) -> bool {
+        self.winx.ov.pending() || self.winx.wsa.ready.watching()
+    }
+
     /// Marks the file behind `descriptor` as opened for overlapped use, or not.
     pub(super) fn set_overlapped(&mut self, descriptor: u64, on: bool) {
         if let Some(slot) = descriptor.checked_sub(3).filter(|&s| s < 64) {
@@ -189,6 +194,7 @@ impl Process {
     /// Ends the operations that can end. `force` is false for the calls that come all the time: those look at most
     /// once per tick.
     pub(super) fn poll_overlapped(&mut self, force: bool) {
+        self.poll_winsock(force);
         let queue = self.winx.ov.queue.clone();
         if queue.count.load(Ordering::Acquire) == 0 {
             return;

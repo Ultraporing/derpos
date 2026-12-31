@@ -7,6 +7,7 @@
 
 mod io;
 mod names;
+mod notify;
 mod options;
 mod ready;
 
@@ -47,7 +48,7 @@ const HOST_NAME: &str = "derpos";
 pub(super) struct Wsa {
     /// WSAStartup calls not yet matched by WSACleanup.
     started: u32,
-    ready: ready::Events,
+    pub(super) ready: notify::Events,
     memory: names::Memory,
     /// The calls that wait: thread, descriptor, and whether the socket was closed meanwhile.
     waiting: Vec<(u32, u64, bool)>,
@@ -83,6 +84,8 @@ fn wsa_error(error: i64) -> u32 {
         95 => WSAEOPNOTSUPP,
         97 => WSAEAFNOSUPPORT,
         98 => 10048,  // WSAEADDRINUSE
+        114 => 10037, // WSAEALREADY
+        115 => 10036, // WSAEINPROGRESS
         99 => 10049,  // WSAEADDRNOTAVAIL
         101 => 10051, // WSAENETUNREACH
         104 => 10054, // WSAECONNRESET
@@ -268,10 +271,8 @@ fn plain(p: &mut Process, name: &str, a: [u64; 4]) -> Option<Result<u64, (u32, u
         "inet_ntop" | "InetNtopW" => address_to_text(p, a, name.ends_with('W')).map_err(|e| (e, 0)),
         // there is no database of services or protocols
         "getservbyname" | "getservbyport" | "getprotobyname" | "getprotobynumber" => Err((WSANO_DATA, 0)),
-        // asynchronous selection by window messages and overlapped I/O are not there
-        "WSAAsyncSelect" | "WSAAsyncGetHostByName" | "WSACancelAsyncRequest" | "WSAGetOverlappedResult" => {
-            Err((WSAEOPNOTSUPP, if name == "WSAAsyncSelect" { SOCKET_ERROR } else { 0 }))
-        }
+        // overlapped I/O is not there
+        "WSAGetOverlappedResult" => Err((WSAEOPNOTSUPP, 0)),
         _ => return None,
     })
 }
@@ -281,6 +282,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         .or_else(|| io::call(p, rsp, name, a))
         .or_else(|| options::call(p, rsp, name, a))
         .or_else(|| ready::call(p, rsp, name, a))
+        .or_else(|| notify::call(p, name, a))
         .or_else(|| names::call(p, rsp, name, a));
     match answer {
         Some(Ok(value)) => Done::Return(value),

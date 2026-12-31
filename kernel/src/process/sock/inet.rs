@@ -43,6 +43,10 @@ pub(super) struct State {
     pub(super) local_only: bool,
     /// Ticks a blocking receive waits (SO_RCVTIMEO); 0: no limit.
     pub(super) timeout: u64,
+    /// The destination of a `connect` over the network that is not over yet.
+    pub(super) connecting: Option<Addr>,
+    /// What a `connect` that did not wait failed with (SO_ERROR), 0: nothing.
+    pub(super) error: i64,
 }
 
 pub(in super::super) struct Inet {
@@ -125,6 +129,8 @@ impl Inet {
                 local: None,
                 local_only: false,
                 timeout: 0,
+                connecting: None,
+                error: 0,
             }),
             sending: AtomicBool::new(false),
             count: count.clone(),
@@ -146,6 +152,29 @@ impl Inet {
         self.stream.lock().clone()
     }
 
+    /// Looks how a `connect` that did not wait is doing.
+    pub(super) fn settle(&self) {
+        let mut state = self.state.lock();
+        let (Some(to), Some(tcp)) = (state.connecting, state.tcp) else { return };
+        let error = match net::tcp_connect_poll(tcp) {
+            net::Connecting::Pending => return,
+            net::Connecting::Open => {
+                (state.connecting, state.peer) = (None, Some(to));
+                return;
+            }
+            net::Connecting::Refused => ECONNREFUSED,
+            net::Connecting::TimedOut => ETIMEDOUT,
+        };
+        (state.connecting, state.tcp, state.error) = (None, None, error);
+        self.count.connections.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// The error of a failed `connect`, which is taken (SO_ERROR).
+    pub(super) fn take_error(&self) -> i64 {
+        self.settle();
+        core::mem::take(&mut self.state.lock().error)
+    }
+
     /// The address `getsockname` gives.
     pub(super) fn name(&self) -> Addr {
         let state = self.state.lock();
@@ -157,6 +186,7 @@ impl Inet {
     }
 
     pub(super) fn peer(&self) -> Option<Addr> {
+        self.settle();
         self.state.lock().peer
     }
 
@@ -289,7 +319,9 @@ impl Inet {
     pub(super) fn ready(&self, events: i16) -> i16 {
         const IN: i16 = 1;
         const OUT: i16 = 4;
+        const ERROR: i16 = 8;
         const HANGUP: i16 = 0x10;
+        self.settle();
         let state = self.state.lock().clone();
         if self.udp {
             let arrived = state.local.as_ref().is_some_and(|l| l.waiting_bytes(state.peer).is_some())
@@ -304,13 +336,18 @@ impl Inet {
             let there = state.listener.is_some_and(|l| room && net::tcp_waiting(l).0);
             return events & if here || there { IN } else { 0 };
         }
-        let Some(tcp) = state.tcp else { return HANGUP | (events & OUT) };
+        if state.connecting.is_some() {
+            return 0;
+        }
+        let failed = if state.error != 0 { ERROR } else { 0 };
+        let Some(tcp) = state.tcp else { return HANGUP | failed | (events & OUT) };
         let (waiting, over, _) = net::tcp_status(tcp);
         let readable = waiting > 0 || over || state.read_off;
         events & (OUT | if readable { IN } else { 0 })
     }
 
     pub(super) fn activity(&self) -> u64 {
+        self.settle();
         let state = self.state.lock().clone();
         let here = state.local.as_ref().map_or(0, |l| l.arrivals());
         if let Some(listener) = state.listener {

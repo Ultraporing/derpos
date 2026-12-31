@@ -42,6 +42,13 @@ pub fn tcp_status(socket: Socket) -> (usize, bool, u32) {
     found.map_or((0, true, 0), |c| (c.buffer.len(), c.fin || c.state == 0, c.ack))
 }
 
+/// Did a reset end the connection?
+pub fn tcp_was_reset(socket: Socket) -> bool {
+    let guard = NET.lock();
+    let Some(net) = guard.as_ref() else { return false };
+    net.conns.iter().find(|c| c.id == socket.0).is_some_and(|c| c.state == 0 && !c.fin)
+}
+
 /// Sends the FIN and goes on; the connection stays for what the peer still sends.
 pub fn tcp_shutdown(socket: Socket) {
     let mut guard = NET.lock();

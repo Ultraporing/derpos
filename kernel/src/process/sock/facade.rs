@@ -94,6 +94,7 @@ impl Process {
         if s.udp {
             return Stage::Datagram;
         }
+        s.settle();
         let state = s.state.lock();
         if state.listener.is_some() || state.local.as_ref().is_some_and(|l| l.listening()) {
             Stage::Listening
@@ -114,6 +115,45 @@ impl Process {
         self.file(descriptor)
             .and_then(|f| f.pipe.as_ref())
             .is_some_and(|end| end.pipe.writers.load(Ordering::Acquire) == 0)
+    }
+
+    /// SO_ERROR: what a `connect` that did not wait failed with (a Linux error number), which is taken.
+    pub(in crate::process) fn socket_error(&mut self, descriptor: u64) -> u32 {
+        match self.sock_of(descriptor).as_deref() {
+            Some(Sock::Inet(s)) => (-s.take_error()) as u32,
+            _ => 0,
+        }
+    }
+
+    /// Is a `connect` over the network under way?
+    pub(in crate::process) fn inet_connecting(&mut self, descriptor: u64) -> bool {
+        let Some(sock) = self.sock_of(descriptor) else { return false };
+        let Sock::Inet(s) = &*sock else { return false };
+        s.settle();
+        s.state.lock().connecting.is_some()
+    }
+
+    /// The error of a failed `connect` without taking it (a negative Linux error number, 0: none).
+    pub(in crate::process) fn inet_failure(&mut self, descriptor: u64) -> i64 {
+        let Some(sock) = self.sock_of(descriptor) else { return 0 };
+        let Sock::Inet(s) = &*sock else { return 0 };
+        s.settle();
+        s.state.lock().error
+    }
+
+    /// Records the failure of a `connect` that failed at once on a socket that does not wait.
+    pub(in crate::process) fn inet_set_failure(&mut self, descriptor: u64, error: i64) {
+        if let Some(Sock::Inet(s)) = self.sock_of(descriptor).as_deref() {
+            s.state.lock().error = error;
+        }
+    }
+
+    /// Was the connection cut off by a reset (and not closed in order)?
+    pub(in crate::process) fn inet_was_reset(&mut self, descriptor: u64) -> bool {
+        let Some(sock) = self.sock_of(descriptor) else { return false };
+        let Sock::Inet(s) = &*sock else { return false };
+        let tcp = s.state.lock().tcp;
+        tcp.is_some_and(crate::net::tcp_was_reset)
     }
 
     /// Bytes a read would get at once.

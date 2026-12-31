@@ -110,6 +110,7 @@ impl Net {
                     buffer: Vec::new(),
                     reasm: Default::default(),
                     fin: false,
+                    syn: (cpu::Deadline::after_ms(0), 0),
                 });
                 self.listeners[at].ready.push_back(id);
                 self.listeners[at].arrived += 1;

@@ -61,8 +61,10 @@ impl Process {
         let (level, option) = (a[1] as u32, a[2] as u32);
         let room_at = self.stack_argument(rsp, 0);
         let value = match (level, option) {
-            // errors of connect are told by connect itself
-            (SOL_SOCKET, SO_ERROR) => 0,
+            (SOL_SOCKET, SO_ERROR) => match self.socket_error(descriptor) {
+                0 => 0,
+                error => wsa_error(-i64::from(error)),
+            },
             (SOL_SOCKET, SO_TYPE) => 1 + u32::from(self.inet_stage(descriptor) == Stage::Datagram),
             (SOL_SOCKET, SO_ACCEPTCONN) => u32::from(self.inet_stage(descriptor) == Stage::Listening),
             (SOL_SOCKET, SO_RCVTIMEO) => (self.inet_timeout(descriptor, None) * 1000 / cpu::TIMER_HZ) as u32,

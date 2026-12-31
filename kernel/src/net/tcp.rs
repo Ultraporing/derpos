@@ -22,70 +22,105 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
 
 /// As `tcp_connect`, from the local port `bound` (0: a random one).
 pub fn tcp_connect_from(destination: Ip, port: u16, bound: u16) -> Result<Socket, &'static str> {
-    let id = {
-        let mut guard = NET.lock();
-        let net = guard.as_mut().ok_or("no network card")?;
-        if net.conns.len() >= 8 {
-            return Err("too many connections");
-        }
-        let mac = net.resolve(destination).ok_or("no answer to the address request")?;
-        // a random local port (RFC 6056) that no open connection uses: a counter lets others guess the next one
-        let local_port = loop {
-            if bound != 0 {
-                if net.conns.iter().any(|c| c.local_port == bound && c.remote == destination && c.remote_port == port) {
-                    return Err("address in use");
-                }
-                break bound;
-            }
-            let port = super::ephemeral_port();
-            if !net.conns.iter().any(|c| c.local_port == port) {
-                break port;
-            }
-        };
-        // a random initial sequence number (RFC 6528): one guessed from the clock lets others inject data
-        let start = u32::from_le_bytes(crate::rng::bytes::<4>());
-        let id = net.next_socket;
-        net.next_socket += 1;
-        net.conns.push(Conn {
-            id,
-            mac,
-            remote: destination,
-            local_port,
-            remote_port: port,
-            state: 1,
-            seq: start,
-            ack: 0,
-            una: start,
-            window: 0,
-            mss: 536,
-            buffer: Vec::new(),
-            reasm: Default::default(),
-            fin: false,
-        });
-        id
-    };
-    let socket = Socket(id);
-    for _ in 0..3 {
-        with_conn(socket, |net, at| net.tcp_segment(at, 0x02, &[], &[2, 4, 0x05, 0xB4]))?; // SYN, maximum segment size 1460
-        let end = cpu::Deadline::after_ms(1000);
-        while !end.expired() {
-            let seen = arrivals();
-            let state = with_conn(socket, |net, _| {
-                net.poll();
-                net.conns.iter().find(|c| c.id == id).map_or(0, |c| c.state)
-            })?;
-            if state == 2 {
-                return Ok(socket);
-            }
-            if state == 0 {
-                forget(id);
-                return Err("connection refused");
-            }
-            pause(seen);
+    let socket = tcp_connect_start(destination, port, bound)?;
+    loop {
+        let seen = arrivals();
+        match tcp_connect_poll(socket) {
+            Connecting::Open => return Ok(socket),
+            Connecting::Refused => return Err("connection refused"),
+            Connecting::TimedOut => return Err("no answer from the server"),
+            Connecting::Pending => pause(seen),
         }
     }
-    forget(id);
-    Err("no answer from the server")
+}
+
+/// How long one SYN waits for its answer, and how many are sent.
+const SYN_MS: u64 = 1000;
+const SYNS: u8 = 3;
+
+/// What became of a connection that `tcp_connect_start` opened.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Connecting {
+    Pending,
+    Open,
+    /// A reset came; the connection is forgotten, as after `TimedOut`.
+    Refused,
+    TimedOut,
+}
+
+/// Sends the SYN of a new connection and does not wait for the answer (only the address request before it may wait).
+pub fn tcp_connect_start(destination: Ip, port: u16, bound: u16) -> Result<Socket, &'static str> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut().ok_or("no network card")?;
+    if net.conns.len() >= 8 {
+        return Err("too many connections");
+    }
+    let mac = net.resolve(destination).ok_or("no answer to the address request")?;
+    // a random local port (RFC 6056) that no open connection uses: a counter lets others guess the next one
+    let local_port = loop {
+        if bound != 0 {
+            if net.conns.iter().any(|c| c.local_port == bound && c.remote == destination && c.remote_port == port) {
+                return Err("address in use");
+            }
+            break bound;
+        }
+        let port = super::ephemeral_port();
+        if !net.conns.iter().any(|c| c.local_port == port) {
+            break port;
+        }
+    };
+    // a random initial sequence number (RFC 6528): one guessed from the clock lets others inject data
+    let start = u32::from_le_bytes(crate::rng::bytes::<4>());
+    let id = net.next_socket;
+    net.next_socket += 1;
+    net.conns.push(Conn {
+        id,
+        mac,
+        remote: destination,
+        local_port,
+        remote_port: port,
+        state: 1,
+        seq: start,
+        ack: 0,
+        una: start,
+        window: 0,
+        mss: 536,
+        buffer: Vec::new(),
+        reasm: Default::default(),
+        fin: false,
+        syn: (cpu::Deadline::after_ms(SYN_MS), 1),
+    });
+    net.syn(net.conns.len() - 1);
+    Ok(Socket(id))
+}
+
+impl Net {
+    /// A SYN with the maximum segment size 1460.
+    fn syn(&mut self, at: usize) {
+        self.tcp_segment(at, 0x02, &[], &[2, 4, 0x05, 0xB4]);
+    }
+}
+
+/// Takes in what arrived and says how the connection is doing; a lost SYN is sent again.
+pub fn tcp_connect_poll(socket: Socket) -> Connecting {
+    let mut guard = NET.lock();
+    let Some(net) = guard.as_mut() else { return Connecting::Refused };
+    net.poll();
+    let Some(at) = net.conns.iter().position(|c| c.id == socket.0) else { return Connecting::Refused };
+    let (expired, tries) = (net.conns[at].syn.0.expired(), net.conns[at].syn.1);
+    match net.conns[at].state {
+        1 if !expired => Connecting::Pending,
+        1 if tries < SYNS => {
+            net.conns[at].syn = (cpu::Deadline::after_ms(SYN_MS), tries + 1);
+            net.syn(at);
+            Connecting::Pending
+        }
+        2 => Connecting::Open,
+        state => {
+            net.conns.remove(at);
+            if state == 0 { Connecting::Refused } else { Connecting::TimedOut }
+        }
+    }
 }
 
 fn forget(id: u32) {

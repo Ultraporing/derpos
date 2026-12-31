@@ -53,6 +53,8 @@ pub(super) const ECONNRESET: i64 = -104;
 pub(super) const EISCONN: i64 = -106;
 pub(super) const ENOTCONN: i64 = -107;
 pub(super) const ECONNREFUSED: i64 = -111;
+pub(super) const EALREADY: i64 = -114;
+pub(super) const EINPROGRESS: i64 = -115;
 pub(super) const EACCES: i64 = -13;
 /// The most bytes one send or receive moves.
 pub(super) const CHUNK: u64 = 64 << 10;

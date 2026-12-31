@@ -316,6 +316,7 @@ struct Shared {
 struct Own {
     exit_code: AtomicI32,
     busy: AtomicBool,                 // the process is inside a system call: one thread at a time
+    holder: AtomicU32,                // the thread that has `busy`, 0: none
     exiting: AtomicBool,              // the whole process is ending
     ended: AtomicBool,                // the last thread is gone and the exit code is in place
     live: AtomicU32,                  // threads that have not ended

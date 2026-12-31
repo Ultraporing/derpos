@@ -100,6 +100,11 @@ pub(super) const MORE_API: &[&str] = &[
     "WSAAsyncSelect",
     "WSAAsyncGetHostByName",
     "WSACancelAsyncRequest",
+    "WSAAsyncGetHostByAddr",
+    "WSAAsyncGetServByName",
+    "WSAAsyncGetServByPort",
+    "WSAAsyncGetProtoByName",
+    "WSAAsyncGetProtoByNumber",
     "WSAGetOverlappedResult",
     "getnameinfo",
     // comctl32 (commoncontrols.rs)
