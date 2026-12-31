@@ -63,6 +63,10 @@ pub(super) struct MemMapping {
 }
 
 impl MemMapping {
+    pub(super) fn file(&self) -> Arc<MemFd> {
+        self.file.clone()
+    }
+
     pub(super) fn may_write(&self) -> bool {
         self.writes
     }

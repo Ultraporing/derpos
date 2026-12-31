@@ -10,13 +10,19 @@ impl Process {
         self.own.lock();
     }
 
-    /// What a futex at `address` is: a private one is the program's address; a shared one (no FUTEX_PRIVATE_FLAG)
-    /// is the memory behind it, so that a fork's two programs meet at a word of a memfd they both map.
-    fn futex_key(&mut self, address: u64, shared: bool) -> Option<Key> {
-        match shared {
-            true => self.translate(address, false).map(|at| Key { process: 0, address: at }),
-            false => Some(Key { process: self.id, address }),
+    /// What a futex at `address` is. It is the program's address, but for a shared one (no FUTEX_PRIVATE_FLAG) in
+    /// shared memory (a memfd, a driver's buffer): there it is that memory, so that a fork's two programs meet. The
+    /// memory then comes with the key and is held while somebody waits, so that its frames are not used again for
+    /// something else whose wakes the old waiter would take. (The program's own memory is copied by fork: nobody
+    /// else can mean it, as on Linux.)
+    fn futex_key(&mut self, address: u64, shared: bool) -> Option<(Key, Option<devmap::Pin>)> {
+        let private = (Key { process: self.id, address }, None);
+        if !shared || !self.mapped(address & !(PAGE - 1)).is_some_and(|entry| entry & DEVICE != 0) {
+            return Some(private);
         }
+        let pin = self.pin_of(address)?;
+        let at = self.translate(address, false)?;
+        Some((Key { process: 0, address: at }, Some(pin)))
     }
 
     /// Wakes up to `count` threads of the program waiting at `address` (a private futex).
@@ -28,7 +34,7 @@ impl Process {
         if address % 4 != 0 {
             return EINVAL;
         }
-        let Some(key) = self.futex_key(address, shared) else { return EFAULT };
+        let Some((key, _memory)) = self.futex_key(address, shared) else { return EFAULT };
         wake_at(key, count)
     }
 
@@ -54,10 +60,12 @@ impl Process {
         if wake > i32::MAX as u64 || requeue > i32::MAX as u64 {
             return EINVAL;
         }
-        let (Some(from), Some(to)) = (self.futex_key(address, shared), self.futex_key(target, shared)) else {
+        let (Some((from, _)), Some((to, memory))) = (self.futex_key(address, shared), self.futex_key(target, shared))
+        else {
             return EFAULT;
         };
         let (mut woken, mut moved) = (0, 0);
+        let mut let_go = Vec::new(); // dropped after the lock
         {
             // under one lock with the comparison, as for a wait
             let mut waiters = FUTEX.lock();
@@ -70,6 +78,7 @@ impl Process {
                     woken += 1;
                 } else if moved < requeue {
                     waiter.key = to;
+                    let_go.push(core::mem::replace(&mut waiter.memory, memory.clone()));
                     moved += 1;
                 } else {
                     break;
@@ -120,7 +129,7 @@ impl Process {
         if address % 4 != 0 || !self.accessible(address, 4, false) {
             return EFAULT;
         }
-        let Some(key) = self.futex_key(address, shared) else { return EFAULT };
+        let Some((key, memory)) = self.futex_key(address, shared) else { return EFAULT };
         static TICKET: AtomicU32 = AtomicU32::new(1);
         let ticket = TICKET.fetch_add(1, Ordering::Relaxed) as u64;
         {
@@ -130,7 +139,7 @@ impl Process {
             if usercopy::UserU32::at(address).load(Ordering::Relaxed) != expected as u32 {
                 return EAGAIN;
             }
-            waiters.push(Waiter { key, ticket, woken: false });
+            waiters.push(Waiter { key, ticket, woken: false, memory });
         }
         let mut spins = 0;
         let mut channel = key.address as usize;
@@ -154,7 +163,11 @@ impl Process {
                 break ETIMEDOUT;
             }
         };
-        FUTEX.lock().retain(|w| w.ticket != ticket);
+        let gone = {
+            let mut waiters = FUTEX.lock();
+            waiters.iter().position(|w| w.ticket == ticket).map(|i| waiters.remove(i))
+        };
+        drop(gone); // its memory may go now: not under the lock
         result
     }
 
@@ -273,6 +286,8 @@ struct Waiter {
     key: Key,
     ticket: u64,
     woken: bool,
+    /// The shared memory the key names.
+    memory: Option<devmap::Pin>,
 }
 
 static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());

@@ -267,6 +267,7 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
         "memfd: write of nothing 0, size 12288",
         "memfd: long name refused true",
         "memfd: futex across fork woken 1, child status 0",
+        "memfd: a stale waiter takes no wake true",
     ];
     r.check("memfd with shared mappings and seals, futex requeue", has_all(&o[38], &memfd));
     r.check(

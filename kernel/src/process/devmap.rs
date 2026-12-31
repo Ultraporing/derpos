@@ -19,6 +19,9 @@ pub(super) struct Device {
     _mapping: Arc<Backing>,
 }
 
+/// Holds the frames of a mapping while something else names them (a futex that is waited at).
+pub(super) type Pin = Arc<dyn core::any::Any + Send + Sync>;
+
 /// Who the frames of a mapping belong to.
 pub(super) enum Backing {
     Driver(dri::Mapping),
@@ -39,6 +42,16 @@ const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
 const ENOMEM: i64 = -12;
 
 impl Process {
+    /// What holds the frames of the mapping at `address`: the latest one there.
+    pub(super) fn pin_of(&self, address: u64) -> Option<Pin> {
+        let device = self.devices.iter().rev().find(|d| (d.start..d.start + d.pages * PAGE).contains(&address))?;
+        Some(match &*device._mapping {
+            // the file, not the mapping: an unmapped one does not count for F_SEAL_WRITE
+            Backing::Memory(mapping) => mapping.file(),
+            Backing::Driver(_) => device._mapping.clone(),
+        })
+    }
+
     fn device_page(&mut self, page: u64) -> bool {
         self.mapped(page).is_some_and(|entry| entry & DEVICE != 0)
     }

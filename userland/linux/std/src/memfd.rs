@@ -97,6 +97,7 @@ pub fn run() {
     requeue();
     other();
     forked();
+    stale();
 }
 
 fn create(name: &[u8]) -> i64 {
@@ -127,6 +128,31 @@ fn other() {
     println!("memfd: long name refused {}", create(&long) == -1 && errno() == 22);
     call(CLOSE, one, 0, 0);
     call(CLOSE, two, 0, 0);
+}
+
+/// A thread still waits at a shared futex whose memory is unmapped and closed: new memory is not that futex, so a
+/// wake there finds nobody.
+fn stale() {
+    let shared_page = || {
+        let fd = create(b"stale\0");
+        call(FTRUNCATE, fd, 4096, 0);
+        let page = map(fd, 4096, SHARED, 0);
+        call(CLOSE, fd, 0, 0);
+        page.map(|p| p as i64)
+    };
+    let Some(old) = shared_page() else { return println!("memfd: no shared page") };
+    let waiter = std::thread::spawn(move || {
+        let limit = [1i64, 0];
+        // SAFETY: the word is mapped when the wait starts; waits while it is 0, at most a second
+        unsafe { syscall(FUTEX, old, 0i64, 0i64, limit.as_ptr()) }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    call(MUNMAP, old, 4096, 0);
+    let Some(new) = shared_page() else { return println!("memfd: no second page") };
+    let woken = call(FUTEX, new, 1, 1);
+    let timed_out = waiter.join().unwrap_or(0) == -1;
+    println!("memfd: a stale waiter takes no wake {}", woken == 0 && timed_out);
+    call(MUNMAP, new, 4096, 0);
 }
 
 /// A futex without FUTEX_PRIVATE_FLAG in a memfd joins a program and its fork.
