@@ -38,3 +38,5 @@ steps are listed at the top of `driver.rs`. Look at the screenshots you take.
 - QEMU ignores memory caching types: caching mistakes do not show up here.
 - QEMU's TCG has no Intel VT-x: test it in Bochs with `derptool bochs` and regress group `vtx` (`BOCHS_DIR`,
   docs/guest.md). Never start Bochs by hand: its warnings open dialogs even without a window.
+- A start without a shell prompt leaves `<dir>/boot-failure.txt` (registers, devices, serial log). One in which the
+  firmware never started the boot image is tried once more, with a warning.

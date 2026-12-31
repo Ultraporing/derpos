@@ -74,18 +74,15 @@ pub fn run(args: &[String]) -> i32 {
     let Some(work) = work else { return usage("--work is required") };
     cfg.work = work.into();
 
-    let mut vm = match Vm::launch(&cfg) {
+    let started = std::time::Instant::now();
+    let (mut vm, ready) = match Vm::boot(&cfg) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("{e}");
             return 1;
         }
     };
-    let started = std::time::Instant::now();
-    let mut failed: Option<String> = None;
-    if !vm.until(b"derp> ", 120.0) {
-        failed = Some("no shell prompt".into());
-    }
+    let mut failed: Option<String> = (!ready).then(|| "no shell prompt".into());
     eprintln!("drive: shell prompt after {:.1} s", started.elapsed().as_secs_f64());
     // where the output of the last step that did something begins (`new:` looks only there)
     let mut mark = 0;

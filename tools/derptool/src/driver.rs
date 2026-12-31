@@ -17,6 +17,7 @@
 //!   `VmConfig::new(work)`               configuration with the defaults of the CLI (set fields afterwards)
 //!   `Vm::start(&VmConfig) -> Result<Vm>` prepares the work dir, launches QEMU, connects serial + monitor,
 //!                                        waits (120 s) for the first "derp> " prompt
+//!   `Vm::boot(&VmConfig)`                like `start`, with the machine also when no prompt came (boot.rs)
 //!   `Vm::launch(&VmConfig)`              same without waiting for the prompt
 //!   `vm.cmd(line) -> Result<String>`     types a line, waits for the next prompt, returns the output
 //!                                        (CRs removed) produced since the line was sent
@@ -31,6 +32,7 @@
 //! Also `write_png(path, w, h, rgb)`, `encode_png` and `read_ppm(bytes)`.
 #![allow(dead_code)]
 
+mod boot;
 mod cli;
 mod png;
 mod vm;
