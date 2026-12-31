@@ -140,6 +140,12 @@ impl Viewer {
         View::new(self.lines.len(), (list_area(area).h / ROW).max(1) as usize, self.scroll)
     }
 
+    /// Where the lines of text are: below the bar, left of the scroll bar.
+    pub(super) fn text_area(area: Rect) -> Rect {
+        let list = list_area(area);
+        Rect::new(list.x, list.y, list.w - BAR_WIDTH, list.h)
+    }
+
     fn bar_rect(area: Rect) -> Rect {
         Scrollbar::window_edge(list_area(area))
     }

@@ -129,6 +129,8 @@ pub fn g_gui_editor_new(r: &mut R) {
             "move:860,442", // New file
             "click",
             "expect:gui: context new file New.txt",
+            "move:500,350", // the text cursor over the editor's text
+            "new:gui: pointer text",
             "key:h",
             "key:i",
             "key:ctrl-s",

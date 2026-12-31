@@ -19,7 +19,7 @@ use super::widgets::{BAR_WIDTH, Scrollbar};
 use crate::files::Files;
 use crate::files::route::Spot;
 use crate::fs::{DirEntry, Kind};
-use crate::i18n::{T, tr};
+use crate::i18n::{Phrase, T, tr};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -83,7 +83,7 @@ pub struct Browser {
     pub notice: Option<(String, String)>, // a message box the desktop shows: title, text
     scroll: usize,
     bar: Scrollbar,
-    pub(crate) status: String,
+    pub(crate) status: Phrase,
     selected: Option<usize>,
     armed: bool,                        // Delete was pressed once
     clipboard: Option<Spot>,            // what Copy took, on its volume
@@ -124,7 +124,7 @@ impl Browser {
             notice: None,
             scroll: 0,
             bar: Scrollbar::new(),
-            status: String::new(),
+            status: Phrase::default(),
             selected: None,
             armed: false,
             clipboard: None,
@@ -189,7 +189,7 @@ impl Browser {
                         trace::line(&format!("gui: explorer dir {}: {}", self.path, names.join(",")));
                     }
                 }
-                Err(e) => self.status = format!("error: {e}"),
+                Err(e) => self.status = Phrase::with(T::ErrorOf, &[e]),
             }
         }
         // the folder may be on another volume than the current one (a mount point)
@@ -233,20 +233,20 @@ impl Browser {
                 }
                 let target = format!("{}/{name}", self.path.trim_end_matches('/'));
                 let result = if name.contains('/') || name == "." || name == ".." {
-                    Err("a name cannot contain / or be . or ..")
+                    Err(Phrase::new(T::BadName))
                 } else if files.exists(&target) {
-                    Err("that name is taken")
+                    Err(Phrase::new(T::NameTaken))
                 } else if files.is_guarded(&from, true) || files.is_guarded(&target, false) {
                     return self.ask_boot(context::Pending::Move(from, target));
                 } else {
-                    files.move_any(&from, &target)
+                    files.move_any(&from, &target).map_err(Phrase::plain)
                 };
                 self.refresh(files);
                 self.status = match result {
-                    Ok(()) => format!("renamed to {name}"),
-                    Err(e) => format!("error: {e}"),
+                    Ok(()) => Phrase::with(T::Renamed, &[&name]),
+                    Err(e) => Phrase::of(T::ErrorOf, &[e]),
                 };
-                trace::line(&format!("gui: explorer {}", self.status));
+                trace::line(&format!("gui: explorer {}", self.status.english));
             }
             '\x08' | '\x7F' => {
                 name.pop();
@@ -308,11 +308,11 @@ impl Browser {
             canvas.button(copy, tr(T::Copy), theme.button);
             canvas.button(paste, tr(T::Paste), ink(theme.button));
         }
-        let prompt = self.renaming.as_ref().map(|(_, name)| format!("New name: {name}_"));
+        let prompt = self.renaming.as_ref().map(|(_, name)| Phrase::with(T::NewName, &[name]).shown);
         let title = if let Some(prompt) = &prompt {
             prompt
         } else if !self.status.is_empty() {
-            &self.status
+            &self.status.shown
         } else if self.mounted {
             &self.path
         } else {
@@ -343,7 +343,7 @@ impl Browser {
             };
             canvas.label(list.x + 4, y + 1, tag, 5, color);
             canvas.label(list.x + 52, y + 1, &e.name, columns - 6 - 12 - 12, color);
-            canvas.label(right - 4 - 12 * 8 - 12 * 8, y + 1, type_name(e), 11, 0x606060);
+            canvas.label(right - 4 - 12 * 8 - 12 * 8, y + 1, tr(type_name(e)), 11, 0x606060);
             canvas.label(right - 4 - size.len() as i32 * 8, y + 1, &size, 12, 0x606060);
         }
         if self.rows() == 0 {
@@ -370,21 +370,21 @@ fn numbered(name: &str, n: u32) -> String {
 }
 
 /// What the file is, from its kind and extension.
-fn type_name(e: &DirEntry) -> &'static str {
+fn type_name(e: &DirEntry) -> T {
     match e.kind {
-        Kind::Directory => "Folder",
-        Kind::Symlink(_) => "Link",
+        Kind::Directory => T::TypeFolder,
+        Kind::Symlink(_) => T::TypeLink,
         Kind::File => {
             let name = e.name.to_ascii_lowercase();
             let extension = name.rsplit_once('.').map_or("", |(_, x)| x);
             match extension {
-                "exe" => "Windows exe",
-                "elf" => "ELF program",
-                "txt" | "md" | "log" | "rs" | "c" | "h" | "toml" | "cfg" | "ini" | "json" | "csv" => "Text",
-                "png" | "jpg" | "bmp" | "gif" => "Image",
-                "wav" | "mp3" | "ogg" => "Audio",
-                "zip" | "gz" | "xz" | "tar" | "7z" => "Archive",
-                _ => "File",
+                "exe" => T::TypeExe,
+                "elf" => T::TypeElf,
+                "txt" | "md" | "log" | "rs" | "c" | "h" | "toml" | "cfg" | "ini" | "json" | "csv" => T::TypeText,
+                "png" | "jpg" | "bmp" | "gif" => T::TypeImage,
+                "wav" | "mp3" | "ogg" => T::TypeAudio,
+                "zip" | "gz" | "xz" | "tar" | "7z" => T::TypeArchive,
+                _ => T::TypeFile,
             }
         }
     }

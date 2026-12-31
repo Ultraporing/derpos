@@ -1,4 +1,5 @@
-//! The pictures of the mouse pointer: the arrow and the double arrows of window edges. '#' outline, '.' fill.
+//! The pictures of the mouse pointer: the arrow (the rat theme's has a tail), the text cursor and the double arrows of
+//! window edges. '#' outline, '.' fill.
 
 use super::draw::{BLACK, Canvas};
 use super::resize::Pointer;
@@ -23,6 +24,36 @@ const ARROW: [&[u8]; 19] = [
     b"      #..#",
     b"      #..#",
     b"       ##",
+];
+
+/// The rat theme's arrow: its stem is a tail that curls.
+const TAIL: [&[u8]; 20] = [
+    b"#",
+    b"##",
+    b"#.#",
+    b"#..#",
+    b"#...#",
+    b"#....#",
+    b"#.....#",
+    b"#......#",
+    b"#.......#",
+    b"#........#",
+    b"#.....#####",
+    b"#..#..#",
+    b"#.# #..#",
+    b"##   #..#",
+    b"#     #..#    ##",
+    b"      #..#   #..#",
+    b"       #..#   #.#",
+    b"       #...###..#",
+    b"        #......#",
+    b"         ######",
+];
+
+/// The text cursor over the terminal and the editor.
+const BEAM: [&[u8]; 17] = [
+    b"### ###", b"#..#..#", b"###.###", b"  #.#", b"  #.#", b"  #.#", b"  #.#", b"  #.#", b"  #.#", b"  #.#", b"  #.#",
+    b"  #.#", b"  #.#", b"  #.#", b"###.###", b"#..#..#", b"### ###",
 ];
 
 /// Left and right; turned by a quarter it is up and down.
@@ -62,7 +93,9 @@ impl Canvas {
     pub(super) fn cursor(&mut self, x: i32, y: i32, picture: Pointer) {
         let fill = super::theme::palette().pointer;
         let (rows, hot): (&[&[u8]], (i32, i32)) = match picture {
+            Pointer::Arrow if super::theme::is_rat() => (&TAIL, (0, 0)),
             Pointer::Arrow => (&ARROW, (0, 0)),
+            Pointer::Text => (&BEAM, (3, 8)),
             Pointer::Horizontal => (&STRAIGHT, (8, 4)),
             Pointer::Vertical => (&STRAIGHT, (4, 8)),
             Pointer::Falling | Pointer::Rising => (&DIAGONAL, (7, 7)),
