@@ -77,6 +77,16 @@ Who may be traced follows Linux with Yama's `ptrace_scope` 1: a descendant, a pr
 `PR_SET_PTRACER`), and only within the programs of one `run`. Never a Windows program, one that is not dumpable, or
 kernel memory and addresses; registers a tracer sets are filtered like those of a signal frame.
 
+Without `ptrace` requests: `/proc/<pid>/mem` and `process_vm_readv`/`writev` with the permission of attaching (or as
+the tracer), `/proc/<pid>/maps`, `auxv`, `status` (with `TracerPid`), `task/<tid>/` and `exe`. Job control: the stop
+signals stop a program until `SIGCONT`, `wait4`/`waitid` tell of both (`WUNTRACED`, `WCONTINUED`), tracees have group
+stops and `PTRACE_LISTEN`. A call that a stop or a tracer interrupted goes on where no handler ran.
+
+Tried with the real tools: gdb 18 (static) runs, breaks, steps, watches and follows threads; strace 7.2 (Alpine) with
+`-f` traces 64 bit programs. gdb needs `set startup-with-shell off` (there is no `/bin/sh`). One difference in favour
+of the program: a tracer that ends before its `PTRACE_ATTACH` took effect leaves it running, where Linux leaves it
+stopped.
+
 ## Performance events (Linux programs)
 
 `perf_event_open` with Linux's `perf_event_paranoid`, the setting `security.perf_event_paranoid` (default 2, readable
@@ -99,8 +109,9 @@ without CPUID faulting and CET.
 
 - `perf_event_open`: no samples of hardware events (`EOPNOTSUPP` with a sample period), no kernel samples or kernel
   call chains, no `mmap`/`comm`/`task` records, user registers or stack dumps.
-- `ptrace`: there is no job control, so no group stops; `/proc/<pid>/mem` and `maps` of another program,
-  `process_vm_readv`, `PEEKSIGINFO` and `GET_THREAD_AREA` are not there.
+- `ptrace`: `PEEKSIGINFO` and `GET_THREAD_AREA` are not there. `execve` cannot change between 64 and 32 bit, so a
+  64 bit debugger or tracer cannot start a 32 bit program.
+- Job control: no process groups, sessions or `^Z` from the terminal.
 - RDPMC faults in Windows programs, as on Windows.
 
 ## Guests

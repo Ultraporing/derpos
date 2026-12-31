@@ -102,6 +102,8 @@ impl Process {
         let Some(path) = self.path(path) else { return EFAULT };
         let target = if self.own_proc(&path) == Some("exe") {
             self.exe.clone().into_bytes()
+        } else if let Some(exe) = self.exe_of(&path) {
+            exe.into_bytes()
         } else if let Some(sysfs::Node::Link(target)) = sysfs::lookup(&path, false) {
             target.into_bytes()
         } else {

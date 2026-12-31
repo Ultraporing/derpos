@@ -4,7 +4,11 @@
 - Debuggers and profilers (#94): Linux programs have `ptrace` (64 and 32 bit: attach, system call stops, registers
   with XSAVE state and debug registers, single steps, breakpoints, memory, forks and threads), the `perf_event_open`
   ring buffer with sampling, events of a whole CPU behind the new setting `security.perf_event_paranoid`, and the
-  `arch_prctl` answers about shadow stacks, CPUID faulting and guest permissions.
+  `arch_prctl` answers about shadow stacks, CPUID faulting and guest permissions. With it `/proc/<pid>/mem`, `maps`,
+  `auxv` and `task`, `process_vm_readv`/`writev`, job control (`SIGSTOP`/`SIGCONT`, `WUNTRACED`, group stops) and
+  `nanosleep` to the microsecond; gdb and strace from Alpine or a static build run. Also fixed: a Linux program's
+  threads lost each other's registers (`set_tid_address`), `poll` without descriptors failed, orphaned children used
+  up the fork limit, and dynamically linked programs ignored `LD_LIBRARY_PATH` (no `AT_UID` in the auxiliary vector).
 - Tests: a CI boot with virtio-gpu-pci once stayed in the UEFI firmware, before it loaded DerpOS. `derptool
   drive` now writes such a machine's state to `boot-failure.txt` (kept by CI) and starts it once more; a machine whose
   boot image was started is not tried again.

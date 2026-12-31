@@ -189,7 +189,22 @@ fn traced_stop_and_go(seize: bool) {
     raw(3, reading, 0, 0, 0);
 }
 
+/// What a debugger reads under `/proc` besides memory, by a thread's path too.
+fn what_a_debugger_reads() {
+    let own = unsafe { getpid() };
+    let auxv = std::fs::read(format!("/proc/{own}/task/{own}/auxv")).unwrap_or_default();
+    let word = |at: &[u8]| u64::from_le_bytes(at.try_into().unwrap_or_default());
+    let entries: Vec<u64> = auxv.chunks_exact(16).map(|pair| word(&pair[..8])).collect();
+    let startup = std::fs::read("/proc/self/auxv").unwrap_or_default();
+    let ids = startup.chunks_exact(16).filter(|pair| (11..=14).contains(&word(&pair[..8]))).count();
+    say("auxv of a program", entries.contains(&9) && entries.contains(&3) && ids == 4);
+    let status = std::fs::read_to_string(format!("/proc/{own}/task/{own}/status")).unwrap_or_default();
+    let listed = std::path::Path::new(&format!("/proc/{own}/task/{own}")).is_dir();
+    say("/proc/pid/task lists the threads", listed && status.contains("TracerPid:\t0"));
+}
+
 pub fn run() {
+    what_a_debugger_reads();
     of_a_child();
     of_a_stranger();
     stop_and_go();

@@ -263,6 +263,8 @@ impl Process {
         words.push(0);
         words.extend_from_slice(&variables);
         words.extend_from_slice(&[0, 6, PAGE, 25, top, 23, 0]); // AT_PAGESZ, AT_RANDOM, AT_SECURE
+        // AT_UID, AT_EUID, AT_GID, AT_EGID: root. Without them musl takes the program for a set-uid one.
+        words.extend_from_slice(&[11, 0, 12, 0, 13, 0, 14, 0]);
         // AT_HWCAP, AT_HWCAP2, AT_PLATFORM, AT_MINSIGSTKSZ
         let room = super::archstate::signal_frame_size(crate::cpu::xsave_mask());
         words.extend_from_slice(&[16, flags::hwcap().into(), 26, flags::hwcap2().into(), 15, platform, 51, room]);

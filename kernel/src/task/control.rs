@@ -44,7 +44,12 @@ static THREADS: Lock<Vec<(usize, u32, u64, Weak<Control>)>> = Lock::new(Vec::new
 
 pub(super) fn register(process: usize, tid: u32, object: u64, control: &Arc<Control>) {
     let mut threads = THREADS.lock();
-    threads.retain(|t| t.3.strong_count() != 0 && t.1 != tid && (object == 0 || (t.0, t.2) != (process, object)));
+    // an object is used again only after its thread has ended. Threads of a Linux program may all name one word
+    // (musl's `set_tid_address`): the ones that run stay.
+    let ended = |t: &(usize, u32, u64, Weak<Control>)| t.3.upgrade().is_none_or(|c| c.gone.load(Ordering::Acquire));
+    threads.retain(|t| {
+        t.3.strong_count() != 0 && t.1 != tid && (object == 0 || (t.0, t.2) != (process, object) || !ended(t))
+    });
     threads.push((process, tid, object, Arc::downgrade(control)));
 }
 

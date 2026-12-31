@@ -150,6 +150,9 @@ impl Process {
                 self.put(b, &[0u64.to_le_bytes(), (1_000_000_000 / cpu::TIMER_HZ).to_le_bytes()].concat())
             }
             229 => EINVAL,
+            // personality: nothing is loaded at random addresses, so ADDR_NO_RANDOMIZE (debuggers ask for it) holds
+            // whatever is set; the execution domain is Linux's (0)
+            135 => 0x4_0000,
             157 => self.prctl(a, b),
             // process groups and sessions: one group and one session per process
             109 => {

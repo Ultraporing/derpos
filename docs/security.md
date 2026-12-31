@@ -109,7 +109,8 @@ Out of scope for now: physical attacks, side channels between processes on one C
 - **One program and another** (Linux programs): `ptrace` reaches only the programs of the same `run`, and there
   only a descendant or a program that asked to be traced (Linux's `ptrace_scope` 1), never a Windows program or one
   that is not dumpable; a tracee's memory is reached through its own page tables inside its window, device memory is
-  never written, and registers a tracer sets are filtered. Events of a whole CPU (`perf_event_open`) need the setting
+  never written, and registers a tracer sets are filtered. `/proc/<pid>/mem` and `process_vm_readv`/`writev` ask for
+  the same permission, `maps` for a dumpable program; `fork` keeps a program that is not dumpable so. Events of a whole CPU (`perf_event_open`) need the setting
   `security.perf_event_paranoid` lowered, which takes the Config right. Samples are taken of user mode only.
 - **One door to program memory** (`usercopy.rs`): with SMAP the kernel faults on any access to a user page unless
   EFLAGS.AC is set, and only `usercopy` sets it, for one copy or one atomic instruction. Every kernel entry clears it

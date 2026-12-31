@@ -32,13 +32,14 @@ const CALLS: &[(u32, u64, u8)] = &[
     (380, 329, 1), // pkey_mprotect, pkey_alloc, pkey_free
     (381, 330, 0),
     (382, 331, 0),
-    (145, 19, 2), // readv (32 bit vectors, see `vectored`)
-    (146, 20, 2), // writev
-    (118, 74, 0), // fsync
-    (133, 81, 0), // fchdir
-    (12, 80, 1),  // chdir
-    (37, 62, 0),  // kill
-    (27, 37, 0),  // alarm
+    (145, 19, 2),  // readv (32 bit vectors, see `vectored`)
+    (146, 20, 2),  // writev
+    (118, 74, 0),  // fsync
+    (133, 81, 0),  // fchdir
+    (136, 135, 0), // personality
+    (12, 80, 1),   // chdir
+    (37, 62, 0),   // kill
+    (27, 37, 0),   // alarm
     // the ids and capabilities of root (extra.rs)
     (203, 113, 0),
     (204, 114, 0),

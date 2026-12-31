@@ -75,6 +75,10 @@ fn following_threads() {
     say("clone event", who == child && event(status) == 3 && thread > 0);
     let (who, status) = wait(thread);
     say("new thread is traced and stopped", who == thread && stopped(status) == SIGSTOP);
+    let mut regs = Regs::default();
+    let into = &mut regs as *mut Regs as u64;
+    let first = ptrace(GETREGS, child, 0, into) == 0 && regs.rip != 0;
+    say("registers of both threads", first && ptrace(GETREGS, thread, 0, into) == 0 && regs.rip != 0);
     ptrace(CONT, thread, 0, 0);
     ptrace(CONT, child, 0, 0);
     let (events, codes) = drain(child);

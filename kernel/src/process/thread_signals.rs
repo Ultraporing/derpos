@@ -31,6 +31,11 @@ impl Targets {
         self.any.store(list.iter().fold(0, |bits, t| bits | t.pending), Ordering::Release);
     }
 
+    /// The threads that run.
+    pub fn threads(&self) -> Vec<u32> {
+        self.list.lock().iter().filter(|t| !t.handle.finished()).map(|t| t.tid).collect()
+    }
+
     /// Takes `signal` from the thread `tid`.
     pub fn drop_signal(&self, tid: u32, signal: u64) {
         let mut list = self.list.lock();

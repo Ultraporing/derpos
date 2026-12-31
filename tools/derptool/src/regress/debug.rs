@@ -29,7 +29,7 @@ pub fn g_debug(r: &mut R) {
     );
     let libc = ["process_vm", "short sleep", "syscall entry", "memory", "syscall exit", "single step", "end"];
     let results = [
-        ("ptrace: a 64 bit program debugs and traces others", all_true(&o[1], "trace:", 81)),
+        ("ptrace: a 64 bit program debugs and traces others", all_true(&o[1], "trace:", 84)),
         (
             "ptrace: a 32 bit program traces its child",
             libc.iter().all(|line| o[2].contains(&format!("libc: ptrace {line} ok"))),

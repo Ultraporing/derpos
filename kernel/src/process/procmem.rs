@@ -191,7 +191,8 @@ impl Process {
 
     /// Opens `/proc/<pid>/mem` or `maps`; None for every other path.
     pub(super) fn open_memory(&mut self, path: &str, flags: u64, free: usize) -> Option<i64> {
-        let (process, name) = path.strip_prefix("/proc/")?.split_once('/')?;
+        let named = self.of_thread(path);
+        let (process, name) = named.strip_prefix("/proc/")?.split_once('/')?;
         if !matches!(name, "mem" | "maps") {
             return None;
         }
