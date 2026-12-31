@@ -3,7 +3,7 @@
 //! (lx/gpu/kms.c) that gives DerpOS a framebuffer. Loaded on request (`display linux`), never twice.
 
 use super::disk;
-use super::load::Module;
+use super::load::{Module, Symbols};
 use super::threads::Layer;
 use crate::println;
 use crate::sync::Mutex;
@@ -71,7 +71,8 @@ enum State {
 
 static STATE: Mutex<State> = Mutex::new(State::Unloaded);
 
-fn load() -> Result<Kms, String> {
+/// The set, relocated but with nothing run yet: a failure up to here leaves the device alone and may be tried again.
+fn prepare() -> Result<(Layer, Symbols, Vec<(&'static str, Module)>), String> {
     let mut found = disk::verified_named(&MODULES);
     let mut files = Vec::new();
     for name in MODULES {
@@ -84,8 +85,18 @@ fn load() -> Result<Kms, String> {
     }
     let (layer, mut symbols) = super::emulation::get()?;
     let _code = layer.code();
+    let mut modules = Vec::new();
     for (name, file) in &files {
-        let module = Module::load(file, &mut symbols).map_err(|e| alloc::format!("{name}: {e}"))?;
+        modules.push((*name, Module::load(file, &mut symbols).map_err(|e| alloc::format!("{name}: {e}"))?));
+    }
+    drop(_code);
+    Ok((layer, symbols, modules))
+}
+
+/// Runs the modules' start functions; from the first one on the device is Linux's.
+fn run(layer: Layer, symbols: Symbols, modules: Vec<(&'static str, Module)>) -> Result<Kms, String> {
+    let _code = layer.code();
+    for (name, module) in modules {
         // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
         // `init_module` takes nothing
         let result = if module.has("init_module") { unsafe { module.run("init_module") } } else { Ok(0) };
@@ -123,21 +134,26 @@ fn kms() -> Option<Kms> {
     }
 }
 
-/// Loads the drivers (once); afterwards `show` gives a framebuffer.
-pub fn start() -> Result<(), String> {
+/// Loads the drivers; afterwards `show` gives a framebuffer. `release` is called once the whole set is in memory, to
+/// give up the device before the first module starts. The drivers take the device once per start of the system: after
+/// the screen was taken from them it was reset under their feet, and they know nothing of that.
+pub fn start(release: impl FnOnce()) -> Result<(), String> {
     let mut state = STATE.lock();
     match *state {
-        State::Loaded(_) => Ok(()),
+        State::Loaded(_) => {
+            Err(String::from("the device was reset since; Linux's driver takes it again after a restart"))
+        }
         State::Failed => Err(String::from("the drivers failed before; they are not loaded twice")),
-        State::Unloaded => match load() {
+        State::Unloaded => match prepare().and_then(|(layer, symbols, modules)| {
+            release();
+            *state = State::Failed; // unless every module starts
+            run(layer, symbols, modules)
+        }) {
             Ok(kms) => {
                 *state = State::Loaded(kms);
                 Ok(())
             }
-            Err(e) => {
-                *state = State::Failed;
-                Err(e)
-            }
+            Err(e) => Err(e),
         },
     }
 }
@@ -153,7 +169,8 @@ pub fn show(width: u32, height: u32) -> Option<Picture> {
         return None;
     }
     let row = picture.width.checked_mul(4)?;
-    (picture.pixels != 0 && picture.pitch >= row && picture.pitch % 4 == 0).then_some(picture)
+    let size = crate::virtio::gpu::usable(picture.width, picture.height);
+    (size && picture.pixels != 0 && picture.pitch >= row && picture.pitch % 4 == 0).then_some(picture)
 }
 
 /// Sends a rectangle of the picture to the screens.

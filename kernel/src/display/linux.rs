@@ -11,6 +11,7 @@ mod with {
     use crate::display::{ACTIVE, DEVICE, Driver, virtio_gpu};
     use crate::lx::gpu;
     pub use crate::lx::gpu::Picture;
+    use crate::sync::Mutex;
     use crate::virtio::gpu as native;
     use crate::{console, println, screen};
     use alloc::string::String;
@@ -18,6 +19,8 @@ mod with {
     use core::sync::atomic::{AtomicBool, Ordering};
 
     static SHOWN: AtomicBool = AtomicBool::new(false);
+    /// One `display linux` at a time.
+    static SWITCHING: Mutex<()> = Mutex::new(());
 
     pub fn active() -> bool {
         SHOWN.load(Ordering::Relaxed)
@@ -41,26 +44,21 @@ mod with {
         screen::resized();
     }
 
-    /// Hands the virtio-gpu to Linux's driver and shows the screen through it. The native driver comes back if that
-    /// does not work.
+    /// Hands the virtio-gpu to Linux's driver and shows the screen through it. The native driver stays where the
+    /// drivers cannot be loaded and comes back if they do not work.
     pub fn switch() -> Result<(), String> {
+        let _one = SWITCHING.lock();
         if active() {
             return Ok(());
         }
         let device = virtio_gpu().ok_or("there is no virtio-gpu in this machine")?;
         let size = console::framebuffer().map(|f| (f.1 as u32, f.2 as u32)).unwrap_or((0, 0));
-        {
-            let mut current = DEVICE.lock();
-            ACTIVE.store(false, Ordering::Release);
-            if let Some(Driver::Native(d)) = current.take() {
-                d.gpu.stop();
-                core::mem::forget(d); // a render thread may still write to the picture
-                console::use_firmware_framebuffer();
-                screen::resized();
-            }
-        }
-        let shown = gpu::start()
-            .and_then(|()| gpu::show(size.0, size.1).ok_or_else(|| String::from("no picture could be shown")));
+        let mut released = false;
+        let shown = gpu::start(|| {
+            released = true;
+            stop_native();
+        })
+        .and_then(|()| gpu::show(size.0, size.1).ok_or_else(|| String::from("no picture could be shown")));
         match shown {
             Ok(picture) => {
                 *DEVICE.lock() = Some(Driver::Linux(picture));
@@ -73,11 +71,24 @@ mod with {
                 Ok(())
             }
             Err(e) => {
-                // whatever the drivers started must not go on using the device
-                native::reset(device);
-                crate::display::init();
+                if released {
+                    // whatever the drivers started must not go on using the device
+                    native::reset(device);
+                    crate::display::init();
+                }
                 Err(e)
             }
+        }
+    }
+
+    fn stop_native() {
+        let mut current = DEVICE.lock();
+        ACTIVE.store(false, Ordering::Release);
+        if let Some(Driver::Native(d)) = current.take() {
+            d.gpu.stop();
+            core::mem::forget(d); // a render thread may still write to the picture
+            console::use_firmware_framebuffer();
+            screen::resized();
         }
     }
 

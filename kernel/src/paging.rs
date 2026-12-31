@@ -146,8 +146,7 @@ pub fn unmap_page(address: u64) {
 }
 
 /// Maps what is not yet mapped of a device's memory, uncached, while the system runs: a BAR whose size a driver asked
-/// for. What is mapped keeps its caching (the framebuffer's).
-#[cfg(feature = "linux-drivers")]
+/// for, or an MSI-X table. What is mapped keeps its caching (the framebuffer's).
 pub fn map_device(start: u64, size: u64) {
     let _tables = TABLES.lock();
     let end = start.saturating_add(size.min(BAR_LIMIT)).min(LIMIT);

@@ -200,7 +200,9 @@ static void report(const char *what, const char *wrong)
 
 void lx_kms_selftest(void)
 {
+	mutex_lock(&lx_kms_lock);
 	report("fences", fence_test());
 	report("reservations", resv_test());
 	report("page flips", lx_kms.ready ? flip_test() : "no display device");
+	mutex_unlock(&lx_kms_lock);
 }

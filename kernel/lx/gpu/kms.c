@@ -23,6 +23,8 @@ struct retired {
 };
 static LIST_HEAD(retired);
 
+DEFINE_MUTEX(lx_kms_lock);
+
 static const struct drm_client_funcs funcs = { .owner = THIS_MODULE };
 
 void drm_client_setup(struct drm_device *dev, const struct drm_format_info *format)
@@ -114,7 +116,16 @@ static bool preferred(unsigned int *width, unsigned int *height)
 	return found;
 }
 
-int lx_kms_show(unsigned int width, unsigned int height, struct lx_kms_mode *out)
+// after a failed change: the modesets point to the picture on the screens again, not to one that is deleted
+static void restore(void)
+{
+	struct drm_framebuffer *fb = lx_kms.shown ? lx_kms.shown->fb : NULL;
+
+	if (!drm_client_modeset_probe(&lx_kms.client, 0, 0) && fb)
+		set_modes(fb->width, fb->height, fb);
+}
+
+static int show(unsigned int width, unsigned int height, struct lx_kms_mode *out)
 {
 	struct drm_client_buffer *buffer;
 	struct iosys_map map;
@@ -124,12 +135,16 @@ int lx_kms_show(unsigned int width, unsigned int height, struct lx_kms_mode *out
 		return -ENODEV;
 	error = drm_client_modeset_probe(&lx_kms.client, 0, 0);
 	if (error)
-		return error;
-	if ((!width || !height) && !preferred(&width, &height))
+		return error; // the probe leaves no modeset with a picture
+	if ((!width || !height) && !preferred(&width, &height)) {
+		restore();
 		return -ENODEV;
+	}
 	buffer = drm_client_framebuffer_create(&lx_kms.client, width, height, DRM_FORMAT_XRGB8888);
-	if (IS_ERR(buffer))
+	if (IS_ERR(buffer)) {
+		restore();
 		return PTR_ERR(buffer);
+	}
 	error = drm_client_buffer_vmap(buffer, &map);
 	if (error)
 		goto fail;
@@ -147,11 +162,22 @@ int lx_kms_show(unsigned int width, unsigned int height, struct lx_kms_mode *out
 	out->pitch = buffer->fb->pitches[0];
 	return 0;
 fail:
+	restore();
 	drm_client_buffer_delete(buffer);
 	return error;
 }
 
-int lx_kms_flush(unsigned int x, unsigned int y, unsigned int width, unsigned int height)
+int lx_kms_show(unsigned int width, unsigned int height, struct lx_kms_mode *out)
+{
+	int error;
+
+	mutex_lock(&lx_kms_lock);
+	error = show(width, height, out);
+	mutex_unlock(&lx_kms_lock);
+	return error;
+}
+
+static int flush(unsigned int x, unsigned int y, unsigned int width, unsigned int height)
 {
 	struct drm_framebuffer *fb;
 	struct drm_rect rect;
@@ -166,6 +192,16 @@ int lx_kms_flush(unsigned int x, unsigned int y, unsigned int width, unsigned in
 	if (rect.x1 == rect.x2 || rect.y1 == rect.y2)
 		return 0;
 	return drm_client_framebuffer_flush(lx_kms.shown, &rect);
+}
+
+int lx_kms_flush(unsigned int x, unsigned int y, unsigned int width, unsigned int height)
+{
+	int error;
+
+	mutex_lock(&lx_kms_lock);
+	error = flush(x, y, width, height);
+	mutex_unlock(&lx_kms_lock);
+	return error;
 }
 
 int lx_kms_modes(unsigned int *pairs, int capacity)

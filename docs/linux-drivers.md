@@ -264,7 +264,8 @@ host-to-host cables (they build, but every driver in the image is code with all 
 
 A kernel with the Linux drivers can hand the virtio-gpu to Linux's driver: the shell command `display linux` (in
 `/autorun.txt` for every start). DerpOS's own driver (`virtio/gpu.rs`) is the default; if Linux's does not come up,
-it takes the screen back. Once switched there is no way back until the restart. Modes (`display mode`, Settings),
+it takes the screen back. Once switched there is no way back until the restart; if the device fails, it is
+reset, the firmware's framebuffer stays and `display linux` refuses until then. Modes (`display mode`, Settings),
 the desktop and text mode work on Linux's driver as before. `display selftest` checks a fence signalled from another
 thread, a reservation object, and four page flips of the running screen, each waiting for its fence.
 
