@@ -197,7 +197,6 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         }
     };
     let words: Vec<&str> = interpreted.iter().map(String::as_str).chain(words).collect();
-    let path = words[0];
     start(None, Options { run_as, listen, words }, files);
 }
 
