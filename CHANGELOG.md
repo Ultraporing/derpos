@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Device firmware on request (#323): `firmware` lists what the hardware wants, `firmware get <name>` shows the
+  licence and, after a typed "yes", loads the files from linux-firmware (pinned release, HTTPS, each file checked
+  against the SHA-256 built into the kernel) or from an installed Linux's folder; `firmware remove` takes them away.
+  Linux drivers get them through `request_firmware`. DerpOS ships no firmware.
 - Tests: a CI boot with virtio-gpu-pci once stayed in the UEFI firmware, before it loaded DerpOS. `derptool
   drive` now writes such a machine's state to `boot-failure.txt` (kept by CI) and starts it once more; a machine whose
   boot image was started is not tried again.

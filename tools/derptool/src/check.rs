@@ -2,7 +2,7 @@
 mod ntfs;
 mod rsa;
 mod sbtest;
-mod sha256;
+pub mod sha256;
 mod sign;
 mod varstore;
 

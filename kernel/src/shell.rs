@@ -13,6 +13,14 @@ pub mod deskterm;
 mod help;
 mod limits;
 mod line;
+
+/// Asks `question`; only the person at the machine can answer (`line::read_answer`).
+pub(crate) fn ask(question: &str) -> Option<alloc::string::String> {
+    // before the question is on the screen: what is there now was typed without having seen it
+    crate::input::flush(crate::input::console_target());
+    crate::print!("{question}");
+    line::read_answer()
+}
 mod linux;
 mod linuxjobs;
 mod mux;
@@ -361,6 +369,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
         "cpuinfo" => crate::shellcmd::cpuinfo(),
+        "firmware" => crate::shellcmd::firmware(args, files),
         "virt" => crate::shellcmd::virt(),
         "display" => crate::shellcmd::display(args),
         "vmtest" => crate::vm::vmtest(),

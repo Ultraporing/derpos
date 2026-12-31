@@ -24,6 +24,7 @@ mod elf32;
 mod fixtures;
 mod fmt;
 mod fuzz;
+mod fwmanifest;
 mod guestroot;
 #[cfg(test)]
 mod kerneltests;
@@ -62,6 +63,7 @@ fn main() {
             )
         }
         Some("fmt") => fmt::run(&args[1..]),
+        Some("firmware-manifest") => fwmanifest::run(&args[1..]),
         Some("layout") => layout::run(&args[1..]),
         Some("mapgen") => mapgen::run(&args[1..]),
         Some("debug") => debug::run(&args[1..]),
@@ -81,7 +83,7 @@ fn main() {
         Some("pescan") => pescan::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|bochs|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|layout|fuzz|linuxvm|lxbuild|mesa|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers|pescan|debug> [args]"
+                "usage: derptool <drive|bochs|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|firmware-manifest|layout|fuzz|linuxvm|lxbuild|mesa|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers|pescan|debug> [args]"
             );
             2
         }

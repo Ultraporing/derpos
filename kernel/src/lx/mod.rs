@@ -6,6 +6,7 @@ mod disk;
 pub mod dri;
 mod emulation;
 mod exports;
+mod firmware;
 pub mod gpu;
 mod load;
 pub mod net;
@@ -13,7 +14,7 @@ mod pages;
 mod threads;
 mod usbdk;
 
-pub use disk::update as update_drivers;
+pub use disk::{devices, update as update_drivers};
 pub use threads::released;
 
 /// `selftest`: the matching of device names.

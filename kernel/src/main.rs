@@ -32,6 +32,7 @@ mod ext4;
 mod fat16;
 mod fat32;
 mod files;
+mod firmware;
 mod fs;
 mod gui;
 mod hda;

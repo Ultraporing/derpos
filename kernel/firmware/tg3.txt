@@ -1,0 +1,11 @@
+group tg3
+title Broadcom gigabit network cards (tg3)
+release 20261224
+device pci:v000014E4d000016??sv*sd*bc02*
+licence LICENSES/LICENCE.tigon 257 a255d4a90c457bbc840a839d009fe57765ed85223965a2e4e5ecb83b348e5ec8
+note Licence: Redistributable. See LICENCE.tigon for details
+note Found in hex form in kernel source.
+file tigon/tg3.bin 2668 8c2d7ba213e319b88d047fbaa218c9e5d974c8ec1931865580aa120aa59541fa
+file tigon/tg357766.bin 144 7b99e2110443767f0dd7d18b7db28370f7b3c46ed0701eeceec70a9e72db117b
+file tigon/tg3_tso.bin 7004 519197f0b5431733845b9542c5d94972639c6b9475a3091e06aabb0491c8a8ea
+file tigon/tg3_tso5.bin 3884 bbe0b8b8e5d53dae4f56675aacbb88f01b473ed7978bcc8b192ecdf39b60ba03

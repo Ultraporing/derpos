@@ -54,6 +54,11 @@ unsigned long dk_time_us(void);
 unsigned long dk_vmap(const unsigned long *pages, unsigned long count);
 void dk_vunmap(unsigned long address, unsigned long count);
 
+// Device firmware the user installed (src/firmware): the size of the installed file `name` (0: not there), and its
+// bytes into a buffer of that size (0, or -1 if it is gone or changed). Both may wait. `quiet`: say nothing.
+unsigned long dk_firmware_size(const char *name, unsigned long length, unsigned int quiet);
+int dk_firmware_read(const char *name, unsigned long length, void *buffer, unsigned long size, unsigned int quiet);
+
 // Programs that use a driver (src/process/dri_calls.rs): the calling thread's program. A thread without one gets
 // failures. The first five may give up the processor while they wait for the program.
 unsigned long dk_copy_in(void *to, unsigned long from, unsigned long length);   // bytes not copied

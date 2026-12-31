@@ -12,6 +12,7 @@
 use super::{gpu, load};
 use crate::crypto::hash::Hash;
 use crate::crypto::rsa;
+use crate::firmware::glob;
 use crate::println;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -44,29 +45,9 @@ fn valid_name(name: &str) -> bool {
     })
 }
 
-/// The modules of a manifest, each read through `read` and checked: (name, bytes).
-/// Does `text` fit `pattern`, in which `*` is any run of characters and `?` any one?
-pub fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    let (mut p, mut t, mut star, mut mark) = (0, 0, usize::MAX, 0);
-    while t < text.len() {
-        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == text[t]) {
-            (p, t) = (p + 1, t + 1);
-        } else if p < pattern.len() && pattern[p] == b'*' {
-            (star, mark) = (p, t);
-            p += 1;
-        } else if star != usize::MAX {
-            mark += 1;
-            (p, t) = (star + 1, mark);
-        } else {
-            return false;
-        }
-    }
-    pattern[p..].iter().all(|&c| c == b'*')
-}
-
 /// The names of the devices in the machine: PCI, and the USB devices that no DerpOS driver has (none before the
 /// USB controllers are up).
-fn devices() -> Vec<String> {
+pub fn devices() -> Vec<String> {
     let mut names = Vec::new();
     crate::pci::for_each(|f| names.push(f.modalias()));
     for (descriptor, config) in crate::usb::lx::left() {
@@ -137,6 +118,7 @@ fn serial_of(manifest: &[u8]) -> Option<u64> {
     text.lines().take(2).find_map(|l| l.strip_prefix("serial ").and_then(|s| s.trim().parse().ok()))
 }
 
+/// The modules of a manifest, each read through `read` and checked: (name, bytes).
 fn modules(
     manifest: &[u8],
     signature: &[u8],

@@ -92,6 +92,7 @@ fn main() {
         Some("epoll") => epoll::run(),
         Some("mm") => mm::run(),
         Some("hostile") => hostile::run(),
+        Some("firmware") => hostile::firmware_folder(),
         Some("dri") => dri::run(args.get(2).map(String::as_str)),
         Some("isa") => isa::run(),
         Some("memfd") => memfd::run(),

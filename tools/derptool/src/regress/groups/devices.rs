@@ -388,3 +388,28 @@ pub const DISPLAY_VIRTIO: Group = Group {
     ],
     run: g_display_virtio,
 };
+
+pub const FIRMWARE: Group = Group {
+    name: "firmware",
+    needs: PROGS,
+    heavy: false,
+    weight: 20,
+    checks: &[
+        "firmware: the device that wants some is listed, nothing else, nothing installed",
+        "firmware: all groups are listed with their size",
+        "firmware: an untrusted server and an unknown name give nothing",
+        "firmware: the licence is shown first; no, or a pipe, loads nothing",
+        "firmware: after yes the files and the acceptance are on the boot volume",
+        "firmware: another file of the same size, a longer one and another licence are refused",
+        "firmware: a changed file on the disk is loaded again",
+        "firmware: the licence can be read again, remove takes everything away",
+        "firmware: from a folder of another disk, after the same question",
+        "firmware: without the server nothing happens but a message",
+        "firmware: an answer typed before the question does not count",
+        "firmware: a set the boot volume cannot hold is refused before the question",
+        "firmware: Ctrl+C stops a download",
+        "firmware: a program cannot make, move or forge the firmware folder",
+        "firmware: manifest self test",
+    ],
+    run: crate::regress::firmware::g_firmware,
+};

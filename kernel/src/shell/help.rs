@@ -64,6 +64,7 @@ set [NAME=value], unset NAME  shell variables, used as $NAME or ${NAME}
 source <file> [args]  run the lines of a file as commands (# comments)
 cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
+firmware [list | get <name> [folder] | licence <name> | remove <name>]  device firmware, downloaded on request
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
 sound     the sound card and its codec; beep [hz] [ms], streamtone [hz[,hz]] [ms], play <file.wav>
 volume [0-100|mute|unmute|system|dos|programs 0-100]  the mixer's volumes; record <file.wav> [seconds]  from the microphone

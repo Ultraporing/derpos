@@ -1,0 +1,8 @@
+group derptest
+title Test files for QEMU's teaching device
+release test
+device pci:v00001234d000011E8*
+licence LICENSES/LICENCE.derptest 76 63fd90a2ebae04b8632fee1e9aaf7680c492d8178d489eb18e7dcf46e6edf299
+note Licence: test only. See LICENCE.derptest for details.
+file derptest/hello.bin 1040 373b638519262e19035fb66544948ddc8d46fbfed771e6f03ce2edad9ab325b6
+link derptest/alias.bin derptest/hello.bin
