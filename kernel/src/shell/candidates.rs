@@ -162,7 +162,7 @@ pub fn sub_commands(command: &str) -> &'static [&'static str] {
         "kbd" => &["disable", "enable", "list", "next", "set", "shortcut"],
         "settings" => &["get", "list", "load", "path", "reset", "save", "set"],
         "ntp" => &["auto", "off", "on", "server", "status", "sync"],
-        "display" => &["mode", "modes"],
+        "display" => &["linux", "mode", "modes", "selftest"],
         "duress" => &["off", "set"],
         "user" => &["add", "del", "list"],
         "locale" => &["format", "hours", "language", "list", "set", "show"],

@@ -20,6 +20,51 @@ static void *allocate(size_t size)
 	return dk_alloc(size, align);
 }
 
+// Object caches: each object is a plain allocation of its size and alignment.
+struct kmem_cache {
+	unsigned int size, align;
+	void (*ctor)(void *);
+};
+
+struct kmem_cache *__kmem_cache_create_args(const char *name, unsigned int size, struct kmem_cache_args *args,
+					    slab_flags_t flags)
+{
+	struct kmem_cache *cache = dk_alloc(sizeof(*cache), 16);
+	unsigned int align = args && args->align ? args->align : 16;
+
+	if (!cache)
+		return NULL;
+	cache->size = size;
+	cache->align = flags & SLAB_HWCACHE_ALIGN ? max(align, 64U) : align;
+	cache->ctor = args ? args->ctor : NULL;
+	return cache;
+}
+
+void *kmem_cache_alloc_noprof(struct kmem_cache *cache, gfp_t flags)
+{
+	void *object = dk_alloc(cache->size, cache->align);
+
+	if (object && cache->ctor)
+		cache->ctor(object);
+	return object;
+}
+
+void *kmem_cache_alloc_lru_noprof(struct kmem_cache *cache, struct list_lru *lru, gfp_t flags)
+{
+	return kmem_cache_alloc_noprof(cache, flags);
+}
+
+void kmem_cache_free(struct kmem_cache *cache, void *object)
+{
+	dk_free(object);
+}
+
+// objects still in use keep their memory
+void kmem_cache_destroy(struct kmem_cache *cache)
+{
+	dk_free(cache);
+}
+
 void *__kmalloc_noprof(size_t size, gfp_t flags)
 {
 	return allocate(size);

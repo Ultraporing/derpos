@@ -29,6 +29,12 @@ const BAR_LIMIT: u64 = 1 << 40;
 /// they allocate are backed.
 #[cfg(feature = "linux-drivers")]
 pub const VMEMMAP: u64 = phys::BASE + phys::SPAN;
+/// The window `dk_vmap` maps scattered pages into one piece in: the upper half of the slot of `VMEMMAP`, which every
+/// root shares.
+#[cfg(feature = "linux-drivers")]
+pub const VMAP: u64 = VMEMMAP + (256 << 30);
+#[cfg(feature = "linux-drivers")]
+const VMAP_END: u64 = VMEMMAP + (512 << 30);
 const VMEMMAP_SLOT: usize = ((phys::BASE + phys::SPAN) >> 39 & 511) as usize;
 /// PML4 slots of the lower half: the identity map's, and the programs'.
 const LOWER_HALF: usize = 256;
@@ -140,8 +146,7 @@ pub fn unmap_page(address: u64) {
 }
 
 /// Maps what is not yet mapped of a device's memory, uncached, while the system runs: a BAR whose size a driver asked
-/// for. What is mapped keeps its caching (the framebuffer's).
-#[cfg(feature = "linux-drivers")]
+/// for, or an MSI-X table. What is mapped keeps its caching (the framebuffer's).
 pub fn map_device(start: u64, size: u64) {
     let _tables = TABLES.lock();
     let end = start.saturating_add(size.min(BAR_LIMIT)).min(LIMIT);
@@ -207,6 +212,45 @@ pub fn back_vmemmap(from: u64, to: u64) -> bool {
         }
     }
     true
+}
+
+/// Maps the pages at the physical addresses `pages` one behind another in the `VMAP` window and returns where, with an
+/// unmapped page behind them. The window's addresses are not used twice, so that no CPU can reach a page through an
+/// entry it still has in its TLB from an earlier mapping.
+#[cfg(feature = "linux-drivers")]
+pub fn map_window(pages: &[u64]) -> Option<u64> {
+    static NEXT: AtomicU64 = AtomicU64::new(VMAP);
+    let _tables = TABLES.lock();
+    let length = (pages.len() as u64).checked_add(1)?.checked_mul(4096)?;
+    let start = NEXT.load(Ordering::Relaxed);
+    let end = start.checked_add(length).filter(|&end| end <= VMAP_END)?;
+    // the tables on the way must not fail: one page per 2 MiB and two above them
+    if crate::mem::spare() < (length >> 21) as usize * 4096 + 4 * 4096 {
+        return None;
+    }
+    NEXT.store(end, Ordering::Relaxed);
+    let root = phys::ptr::<u64>(KERNEL.load(Ordering::Relaxed));
+    for (n, &page) in pages.iter().enumerate() {
+        // SAFETY: the kernel's tables are only changed under TABLES; the slot is in every root
+        unsafe { *leaf(root, start + n as u64 * 4096) = (page & ADDRESS) | PRESENT_WRITE | NO_EXECUTE };
+    }
+    Some(start)
+}
+
+/// Takes `count` pages at `start` out of the `VMAP` window again. Other CPUs may keep their entries for a while; the
+/// addresses are not handed out again.
+#[cfg(feature = "linux-drivers")]
+pub fn unmap_window(start: u64, count: u64) {
+    let _tables = TABLES.lock();
+    let root = phys::ptr::<u64>(KERNEL.load(Ordering::Relaxed));
+    for n in 0..count.min((VMAP_END - VMAP) / 4096) {
+        let Some(at) = start.checked_add(n * 4096).filter(|at| (VMAP..VMAP_END).contains(at)) else { return };
+        // SAFETY: as in `map_window`
+        unsafe {
+            *leaf(root, at) = 0;
+            asm!("invlpg [{}]", in(reg) at);
+        }
+    }
 }
 
 /// Is the page of the physical address `at` in the physical map? For `limits`.

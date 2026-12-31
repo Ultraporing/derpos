@@ -13,6 +13,7 @@
 void rcu_scheduler_starting(void);
 void srcu_init(void);
 void wait_bit_init(void);
+void radix_tree_init(void);
 
 #define MSI_NUMBERS 1024
 #define POLL_US 10000UL // handlers of lines DerpOS does not route, and USB transfers, are asked this often
@@ -34,11 +35,21 @@ struct action {
 static LIST_HEAD(actions);
 static DECLARE_WAIT_QUEUE_HEAD(irq_idle);
 static DECLARE_BITMAP(msi, MSI_NUMBERS);
+static DECLARE_BITMAP(msix, MSI_NUMBERS);
 
 void lx_irq_msi(unsigned int irq)
 {
 	if (irq < MSI_NUMBERS)
 		__set_bit(irq, msi);
+}
+
+// A vector of MSI-X: its handler is only asked when a message came.
+void lx_irq_msix(unsigned int irq)
+{
+	if (irq < MSI_NUMBERS) {
+		__set_bit(irq, msi);
+		__set_bit(irq, msix);
+	}
 }
 
 static bool sends_msi(unsigned int irq)
@@ -206,6 +217,8 @@ static void run_handlers(void)
 		if (a->disabled || (a->flags & IRQF_ONESHOT && (a->wanted || a->running)))
 			continue;
 		if (a->handler == wake_thread && !due(a))
+			continue;
+		if (a->irq < MSI_NUMBERS && test_bit(a->irq, msix) && arrivals(a->irq) == a->seen)
 			continue;
 		if (sends_msi(a->irq))
 			a->seen = arrivals(a->irq);
@@ -412,6 +425,7 @@ void __ref lx_softirq_start(void) // calls __init functions; all of the module s
 		return;
 	started = true;
 	// SRCU waits and uses its work queue from now on
+	radix_tree_init();
 	wait_bit_init();
 	rcu_scheduler_starting();
 	srcu_init();

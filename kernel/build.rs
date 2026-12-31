@@ -6,6 +6,23 @@
 
 use std::path::PathBuf;
 
+/// The GPU drivers (#321), loaded on request only (`src/lx/gpu.rs` has their order).
+const GPU_DRIVERS: &[&str] = &[
+    "lxgpu",
+    "virtio_ring",
+    "virtio",
+    "virtio_pci_modern_dev",
+    "virtio_pci_legacy_dev",
+    "virtio_pci",
+    "virtio_dma_buf",
+    "drm_panel_orientation_quirks",
+    "drm",
+    "drm_shmem_helper",
+    "drm_kms_helper",
+    "derpkms",
+    "virtio-gpu",
+];
+
 const DRIVERS: &[&str] = &[
     "e1000",
     "e1000e",
@@ -121,7 +138,7 @@ fn main() {
     }
     let from = std::env::var("DERP_LX_MODULES").unwrap_or_else(|_| String::from("../.scratch/lxbuild/out"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    let builtin = std::env::var("DERP_LX_BUILTIN").unwrap_or_else(|_| DRIVERS.join(","));
+    let builtin = std::env::var("DERP_LX_BUILTIN").unwrap_or_else(|_| [DRIVERS, GPU_DRIVERS].concat().join(","));
     let mut wanted: Vec<String> = vec![String::from("emul.ko"), String::from("probe.ko")];
     wanted.extend(builtin.split(',').filter(|n| !n.is_empty()).map(|n| format!("{n}.ko")));
     for name in &wanted {

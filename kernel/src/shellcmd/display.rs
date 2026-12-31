@@ -1,5 +1,7 @@
 //! `display`: what drives the screen, its size, the cost of the desktop's last frame; `display modes` and
 //! `display mode <width>x<height>` with a display device (virtio-gpu, standard VGA), which changes the size at once.
+//! `display linux` hands the virtio-gpu to Linux's driver (kernels with Linux drivers), `display selftest` checks its
+//! fences and page flips.
 
 use crate::{console, display, println, script};
 
@@ -37,6 +39,16 @@ pub fn display(args: &str) {
                 println!(
                     "desktop frames: {frames}, on average {pixels} pixels changed, written in {copy} us, sent in {send} us"
                 );
+            }
+        }
+        ["linux"] => {
+            if let Err(e) = display::linux::switch() {
+                println!("display: {e}");
+            }
+        }
+        ["selftest"] => {
+            if !display::linux::selftest() {
+                println!("display: the selftest is of Linux's driver (`display linux` first)");
             }
         }
         ["modes"] => {

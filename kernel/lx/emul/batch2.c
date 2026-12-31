@@ -81,24 +81,6 @@ void *derp___kvmalloc_node_noprof(size_t size, gfp_t flags, int node)
 	return kzalloc(size, flags);
 }
 
-// ---- ids: the smallest free number, kept in a bitmap that grows
-int ida_alloc_range(struct ida *ida, unsigned int min, unsigned int max, gfp_t flags)
-{
-	static unsigned long used[16];
-	unsigned int n;
-
-	for (n = min; n <= max && n < sizeof(used) * 8; n++)
-		if (!(used[n / BITS_PER_LONG] >> (n % BITS_PER_LONG) & 1)) {
-			used[n / BITS_PER_LONG] |= 1UL << (n % BITS_PER_LONG);
-			return n;
-		}
-	return -ENOSPC;
-}
-
-void ida_free(struct ida *ida, unsigned int id)
-{
-}
-
 // ---- single thread: nothing to lock, nothing to wait for
 void derp_netif_tx_lock(struct net_device *dev) __asm__("netif_tx_lock");
 void derp_netif_tx_lock(struct net_device *dev)

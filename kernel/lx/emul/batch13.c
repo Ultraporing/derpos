@@ -47,14 +47,6 @@ LX(int, pldmfw_flash_image, (void *context, const void *fw, void *extack)) { ret
 LX(bool, pldmfw_op_pci_match_record, (void *context, void *record)) { return false; }
 
 // ---- radix trees are xarrays with another name
-LX(void *, radix_tree_lookup, (const struct xarray *root, unsigned long index)) { return xa_load((struct xarray *)root, index); }
-LX(int, radix_tree_insert, (struct xarray *root, unsigned long index, void *item))
-{
-	if (xa_load(root, index))
-		return -EEXIST;
-	return xa_err(xa_store(root, index, item, GFP_ATOMIC));
-}
-LX(void *, radix_tree_delete, (struct xarray *root, unsigned long index)) { return xa_erase(root, index); }
 
 // ---- devlink messages and parameters
 LX(int, devlink_fmsg_pair_nest_start, (void *fmsg, const char *name)) { return 0; }

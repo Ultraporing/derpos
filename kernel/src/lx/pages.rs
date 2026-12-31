@@ -12,6 +12,21 @@ use alloc::collections::BTreeMap;
 const MAX_ORDER: u32 = 10;
 const PAGE: u64 = 4096;
 
+/// `vmap`: the `count` pages whose physical addresses the layer lists, one behind another for the kernel; 0 if
+/// there is no memory for that.
+pub(super) extern "sysv64" fn dk_vmap(pages: *const u64, count: usize) -> u64 {
+    if pages.is_null() || count == 0 || count > mem::spare() / 8 {
+        return 0;
+    }
+    // SAFETY: the layer's list of `count` addresses
+    let pages = unsafe { core::slice::from_raw_parts(pages, count) };
+    paging::map_window(pages).unwrap_or(0)
+}
+
+pub(super) extern "sysv64" fn dk_vunmap(address: u64, count: usize) {
+    paging::unmap_window(address, count as u64);
+}
+
 /// The live blocks: their physical address and order.
 static BLOCKS: Lock<BTreeMap<u64, u32>> = Lock::new(BTreeMap::new());
 

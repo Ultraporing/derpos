@@ -56,11 +56,9 @@ fn entry() -> Result<Entry, &'static str> {
         add_signed(loaded.entry.layer, &loaded.symbols, &mut loaded.signed);
         return Ok(loaded.entry);
     }
-    let mut symbols = Symbols::new();
-    let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
     // the drivers of the image, then those of the boot volume that the owner's key signed; of both only those for
     // hardware that is here (`disk`)
-    let layer = Layer::of(&symbols)?;
+    let (layer, symbols) = super::emulation::get()?;
     {
         let _code = layer.code();
         for (name, file) in super::disk::builtin() {
@@ -69,7 +67,6 @@ fn entry() -> Result<Entry, &'static str> {
     }
     let mut signed = Vec::new();
     add_signed(layer, &symbols, &mut signed);
-    core::mem::forget(emulation);
     let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the emulation layer is incomplete");
     // SAFETY: lx/derp.h declares these functions with these signatures
     let entry = unsafe {

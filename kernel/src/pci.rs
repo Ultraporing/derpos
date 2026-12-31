@@ -177,42 +177,37 @@ impl Function {
         let destination = crate::cpu::message_destination()?;
         let address = 0xFEE0_0000 | destination << 12;
         let msix = self.capability(0x11).filter(|_| allow_msix);
-        let msi = self.capability(0x05);
+        let msi = self.capability(0x05).filter(|_| index == 0);
         let table_has = |cap: u32| (self.read(cap) >> 16 & 0x7FF) >= index;
         if index > 0 && !msix.is_some_and(table_has) {
             return None;
         }
+        // the table's entry, if it lies in a memory BAR that can be written
+        let msix = msix.and_then(|cap| Some((cap, self.msix_entry(cap, index)?)));
         if msix.is_none() && msi.is_none() {
             return None;
         }
         let vector = crate::irq::register(name, handler, data)?;
-        if let Some(cap) = msix {
-            // the table lies in a memory BAR
-            let table = self.read(cap + 4);
-            let bar = 0x10 + (table & 7) * 4;
-            let low = self.read(bar);
-            if low & 1 == 0 && table & 7 < 6 {
-                let high = if low >> 1 & 3 == 2 { self.read(bar + 4) as u64 } else { 0 };
-                let base = (high << 32 | (low & !0xF) as u64) + (table & !7) as u64;
-                let entry = crate::phys::ptr::<u32>(base + u64::from(index) * 16);
-                let control = self.read(cap);
-                unsafe {
-                    // mask the function while the table is written
-                    self.write(cap, control | 1 << 30);
-                    entry.add(3).write_volatile(1); // vector masked
-                    entry.write_volatile(address);
-                    entry.add(1).write_volatile(0);
-                    entry.add(2).write_volatile(vector);
-                    entry.add(3).write_volatile(0);
-                }
-                // enable (bit 31 of the dword at the capability), unmask the function (bit 30)
-                self.write(cap, (self.read(cap) & !(1 << 30)) | 1 << 31);
-                self.write(4, self.read(4) & 0xFFFF | 1 << 10); // no pin interrupts
-                crate::irq::set_mask(vector, mask_msix_entry, entry as u64);
-                return Some(vector);
+        if let Some((cap, entry)) = msix {
+            let entry = crate::phys::ptr::<u32>(entry);
+            let control = self.read(cap);
+            // SAFETY: `msix_entry` found the 16 bytes inside a memory BAR, which is mapped
+            unsafe {
+                // mask the function while the table is written
+                self.write(cap, control | 1 << 30);
+                entry.add(3).write_volatile(1); // vector masked
+                entry.write_volatile(address);
+                entry.add(1).write_volatile(0);
+                entry.add(2).write_volatile(vector);
+                entry.add(3).write_volatile(0);
             }
+            // enable (bit 31 of the dword at the capability), unmask the function (bit 30)
+            self.write(cap, (self.read(cap) & !(1 << 30)) | 1 << 31);
+            self.write(4, self.read(4) & 0xFFFF | 1 << 10); // no pin interrupts
+            crate::irq::set_mask(vector, mask_msix_entry, entry as u64);
+            return Some(vector);
         }
-        let cap = msi.filter(|_| index == 0)?;
+        let cap = msi?;
         let control = self.read(cap) >> 16;
         let wide = control & 0x80 != 0;
         self.write(cap + 4, address);
@@ -231,6 +226,29 @@ impl Function {
             crate::irq::set_mask(vector, mask_msi, u64::from(self.0) << 8 | u64::from(mask_bits));
         }
         Some(vector)
+    }
+}
+
+impl Function {
+    /// Where entry `index` of the MSI-X table lies. The device names the BAR and the offset, so both are checked;
+    /// None if the entry is not inside a memory BAR.
+    fn msix_entry(self, cap: u32, index: u32) -> Option<u64> {
+        let table = self.read(cap + 4);
+        let (bar, offset) = (table & 7, u64::from(table & !7) + u64::from(index) * 16);
+        let location = self.location();
+        let sized = BARS.lock().0.iter().find(|b| b.location == location && b.index == bar && b.size != 0).copied();
+        let (start, size) = match sized {
+            Some(b) => (b.start, b.size),
+            // display cards are not sized at boot
+            None => self.probe_bar(bar).filter(|b| !b.2).map(|b| (b.0, b.1))?,
+        };
+        if start == 0 || offset + 16 > size {
+            return None;
+        }
+        if start >= 4 << 30 {
+            crate::paging::map_device(start, size);
+        }
+        start.checked_add(offset)
     }
 }
 

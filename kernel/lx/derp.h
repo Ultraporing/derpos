@@ -31,6 +31,9 @@ unsigned long dk_pci_bar(unsigned int index, unsigned int bar, // size in bytes,
 unsigned int dk_pci_read(unsigned int index, unsigned int offset); // 32 bits of configuration space
 void dk_pci_write(unsigned int index, unsigned int offset, unsigned int value);
 int dk_pci_msi(unsigned int index);                            // 0: the device sends MSI, DerpOS wakes the poller
+// routes entry `entry` of the MSI-X table: the number dk_msi_count counts its messages under, or -1
+int dk_pci_msix(unsigned int index, unsigned int entry);
+int dk_pci_taken(unsigned int index); // does a driver of DerpOS use the device?
 #define DK_NET_DEVICES 8 // network devices that can be run, each known by its place in the list
 void dk_net_frame(int place, const void *frame, unsigned long length);
 
@@ -46,6 +49,11 @@ void dk_irq_raise(void);
 unsigned long dk_msi_count(unsigned int index); // MSIs of the device so far
 unsigned long dk_time_us(void);
 
+// Memory in one piece for the kernel: the `count` pages at the physical addresses one behind another in a window that
+// every address space of DerpOS shows (vmap). 0: no memory for the page tables.
+unsigned long dk_vmap(const unsigned long *pages, unsigned long count);
+void dk_vunmap(unsigned long address, unsigned long count);
+
 // The other direction: what DerpOS calls.
 void lx_run(void);                          // interrupts, due work and received packets
 void *lx_enter(void);                       // the calling thread is inside: it gets a task of its own
@@ -55,6 +63,21 @@ unsigned int lx_net_serial(int place);      // which device holds the place (a n
 int lx_net_open(int place, unsigned char *mac); // brings that network device up; 0 or an error
 int lx_net_xmit(int place, const void *frame, unsigned long length); // 1 if the driver took it
 int lx_net_carrier(int place);
+
+// The display of a DRM driver (gpu/kms.c, DerpOS's in-kernel DRM client). Called like the rest of this direction.
+struct lx_kms_mode {
+	unsigned long pixels; // where the picture is (XRGB8888), in DerpOS's window
+	unsigned int width, height, pitch;
+};
+int lx_kms_ready(void); // has a DRM driver registered a device?
+// shows a picture of this size (0, 0: the size the display prefers) on every connected screen; 0 or an error
+int lx_kms_show(unsigned int width, unsigned int height, struct lx_kms_mode *mode);
+int lx_kms_flush(unsigned int x, unsigned int y, unsigned int width, unsigned int height);
+// the sizes the screens offer, as pairs; how many there are
+int lx_kms_modes(unsigned int *pairs, int capacity);
+// the screens as triples (width, height, 1: on); how many there are
+int lx_kms_screens(unsigned int *triples, int capacity);
+void lx_kms_selftest(void); // fences, reservations and page flips, reported on the console
 
 // Between the files of the emulation layer.
 void lx_netdev_poll(void);

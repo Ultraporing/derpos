@@ -102,6 +102,14 @@ pub fn usable(width: u32, height: u32) -> bool {
     (MIN.0..=MAX.0).contains(&width) && (MIN.1..=MAX.1).contains(&height)
 }
 
+/// Resets the device: whoever drove it loses it, and a virtio-vga shows the firmware's framebuffer again.
+#[cfg(feature = "linux-drivers")]
+pub fn reset(f: pci::Function) {
+    if let Some(transport) = Transport::find(f) {
+        transport.reset();
+    }
+}
+
 impl Gpu {
     pub fn matches(f: pci::Function) -> bool {
         f.read(0) == 0x1050_1AF4

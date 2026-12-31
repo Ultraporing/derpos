@@ -9,7 +9,7 @@
 //! patterns fits a device that is in the machine: code for hardware that is not there does not run. The modules built
 //! into the image carry their names in `.modinfo`; `builtin` applies the same rule to those that serve PCI only.
 
-use super::load;
+use super::{gpu, load};
 use crate::crypto::hash::Hash;
 use crate::crypto::rsa;
 use crate::println;
@@ -17,6 +17,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 include!(concat!(env!("OUT_DIR"), "/lx_builtin.rs"));
+
+/// The built-in module of this name (without `.ko`), if the image has it.
+pub fn image(name: &str) -> Option<&'static [u8]> {
+    BUILTIN.iter().find(|(n, _)| n.strip_suffix(".ko") == Some(name)).map(|m| m.1)
+}
 
 const MAX_MANIFEST: usize = 256 * 1024;
 const MAX_ALIASES: usize = 2000;
@@ -108,14 +113,16 @@ fn absent(aliases: &[&[u8]], devices: &[String]) -> bool {
         && !aliases.iter().any(|a| devices.iter().any(|d| glob(a, d.as_bytes())))
 }
 
-/// The built-in modules without those for hardware that is not here: (name, bytes).
+/// The built-in network modules without those for hardware that is not here: (name, bytes).
 pub fn builtin() -> Vec<(&'static str, &'static [u8])> {
     let devices = devices();
     let mut found = BUILTIN.to_vec();
+    found.retain(|(name, _)| !gpu::owns(name));
+    let all = found.len();
     found.retain(|(_, file)| !load::aliases(file).is_some_and(|a| absent(&a, &devices)));
-    let left = BUILTIN.len() - found.len();
+    let left = all - found.len();
     if left > 0 {
-        println!("drivers: {left} of {} built-in Linux drivers have no device here, not loaded", BUILTIN.len());
+        println!("drivers: {left} of {all} built-in Linux drivers have no device here, not loaded");
     }
     found
 }
@@ -135,7 +142,7 @@ fn modules(
     signature: &[u8],
     key: &[u8],
     devices: &[String],
-    loaded: &[String],
+    wanted: &dyn Fn(&str, bool) -> bool,
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 ) -> Vec<(String, Vec<u8>)> {
     if !signed(manifest, signature, key) {
@@ -177,11 +184,11 @@ fn modules(
             println!("drivers: {name}: refused in the manifest");
             continue;
         }
-        let wanted = aliases
+        let fits = aliases
             .iter()
             .any(|(module, pattern)| *module == name && devices.iter().any(|d| glob(pattern.as_bytes(), d.as_bytes())));
-        if !wanted || loaded.iter().any(|l| l == name) {
-            continue; // no device in this machine that the module serves, or it runs already
+        if !wanted(name, fits) {
+            continue;
         }
         match read(name) {
             Some(file) if file.len() == size && hex(&Hash::Sha256.digest(&file)) == sha => {
@@ -193,7 +200,8 @@ fn modules(
     found
 }
 
-/// The verified modules of `/drivers/` on the boot volume that are not among those `loaded` already.
+/// The verified modules of `/drivers/` on the boot volume that are not among those `loaded` already and serve a device
+/// here (the GPU drivers are loaded on their own, `verified_named`).
 pub fn verified(loaded: &[String]) -> Vec<(String, Vec<u8>)> {
     let read = crate::settings::read_boot_file;
     let (Some(manifest), Some(signature)) = (read("drivers/manifest.txt"), read("drivers/manifest.sig")) else {
@@ -202,7 +210,22 @@ pub fn verified(loaded: &[String]) -> Vec<(String, Vec<u8>)> {
     if manifest.len() > MAX_MANIFEST || signature.len() > 1024 {
         return Vec::new();
     }
-    modules(&manifest, &signature, DRIVER_KEY, &devices(), loaded, &mut |name| read(&alloc::format!("drivers/{name}")))
+    let new = |name: &str, fits: bool| fits && !gpu::owns(name) && !loaded.iter().any(|l| l == name);
+    modules(&manifest, &signature, DRIVER_KEY, &devices(), &new, &mut |name| read(&alloc::format!("drivers/{name}")))
+}
+
+/// The verified modules of `/drivers/` that have one of `names`: a set that is loaded as a whole (`gpu`), whose
+/// members do not all name a device.
+pub fn verified_named(names: &[&str]) -> Vec<(String, Vec<u8>)> {
+    let read = crate::settings::read_boot_file;
+    let (Some(manifest), Some(signature)) = (read("drivers/manifest.txt"), read("drivers/manifest.sig")) else {
+        return Vec::new();
+    };
+    if manifest.len() > MAX_MANIFEST || signature.len() > 1024 {
+        return Vec::new();
+    }
+    let named = |name: &str, _: bool| name.strip_suffix(".ko").is_some_and(|n| names.contains(&n));
+    modules(&manifest, &signature, DRIVER_KEY, &devices(), &named, &mut |name| read(&alloc::format!("drivers/{name}")))
 }
 
 /// `drivers update <https-address>`: fetches `manifest.txt` and `manifest.sig` from the folder at the address,
@@ -234,7 +257,11 @@ pub fn update(base: &str) -> Result<String, String> {
         return Ok(alloc::format!("up to date (serial {installed})"));
     }
     let mut failed = false;
-    let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices(), &[], &mut |name| {
+    let devices = devices();
+    // the GPU drivers come as one set, for a machine that has a GPU they drive
+    let has_gpu = devices.iter().any(|d| d.starts_with(gpu::DEVICE));
+    let fits = |name: &str, fits: bool| if gpu::owns(name) { has_gpu } else { fits };
+    let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices, &fits, &mut |name| {
         let file = get(name, MAX_MODULE).ok();
         failed |= file.is_none();
         file

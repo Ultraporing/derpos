@@ -54,9 +54,13 @@ jobs:
           "$DT" drivers keygen "$RUNNER_TEMP/dkey"
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" DERP_LX_BUILTIN=e1000 DERP_DRIVER_KEY="$RUNNER_TEMP/dkey/driver-key.bin" \
             cargo build --release --features linux-drivers --target-dir target/lxdisk
-          # a few of the drivers are enough for the signed set (and the test stick holds 14 files)
+          # a few of the drivers are enough for the signed set, with the GPU drivers
           mkdir "$RUNNER_TEMP/lxsigned"
-          for m in e1000 e1000e igb igc r8169; do cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"; done
+          for m in e1000 e1000e igb igc r8169 lxgpu virtio_ring virtio virtio_pci_modern_dev virtio_pci_legacy_dev \
+            virtio_pci virtio_dma_buf drm_panel_orientation_quirks drm drm_shmem_helper drm_kms_helper derpkms \
+            virtio-gpu; do
+            cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"
+          done
           "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxsigned" "$GITHUB_WORKSPACE/stage-drivers" 1
       - name: The native SDK and its template build
         working-directory: userland/derpos/template
@@ -195,12 +199,27 @@ jobs:
               "$RUNNER_TEMP/lx-plug.log" || { echo '::error::#209 interrupt storm of the USB controller'; status=1; }
           fi
           exit $status
+      - name: Linux's DRM drivers drive the virtio-gpu (dumb buffer, fences, page flips, another size)
+        run: |
+          EFI="$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi"
+          # virtio-vga takes over from the native driver; virtio-gpu-pci has no firmware framebuffer behind it
+          for gpu in virtio-vga virtio-gpu-pci; do
+            "$DT" drive --efi "$EFI" --work "$RUNNER_TEMP/lx-$gpu" --gpu "$gpu" \
+              'cmd:display linux' 'expect:display: virtio-gpu (Linux) 1280x800' 'cmd:display selftest' \
+              'expect:gpu: fences ok' 'expect:gpu: reservations ok' 'expect:gpu: page flips ok' \
+              'type:gui' 'wait:4' 'screen:desktop:1280x800:2A5A7A' 'type:display mode 1024x768' 'wait:3' \
+              'screen:smaller:1024x768:2A5A7A' 'key:ctrl-alt-q' 'wait:2' 'screen:text:1024x768:000000' \
+              'cmd:display' 'expect:virtio-gpu (Linux) 1024x768' 'cmd:irq' 'expect:linux driver: '
+          done
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
           efi="$GITHUB_WORKSPACE/kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi"
           "$DT" bootstick "$RUNNER_TEMP/signed.img" "$efi" - - drivers="$GITHUB_WORKSPACE/stage-drivers"
           "$DT" drive --work "$RUNNER_TEMP/signed" --disk "$RUNNER_TEMP/signed.img" --boot-disk --net --nic e1000e \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
+          # the GPU drivers, which the image of this kernel does not have, from the same signed set
+          "$DT" drive --work "$RUNNER_TEMP/signed-gpu" --disk "$RUNNER_TEMP/signed.img" --boot-disk --gpu virtio-vga \
+            'cmd:display linux' 'expect:display: virtio-gpu (Linux)' 'cmd:display selftest' 'expect:gpu: page flips ok'
           # a card the set has no driver for: none of its modules is loaded, DerpOS's own driver takes it
           "$DT" drive --work "$RUNNER_TEMP/unmatched" --disk "$RUNNER_TEMP/signed.img" --boot-disk --net --nic virtio-net \
             'cmd:net' 'expect:virtio-net' 'expect:(DHCP)'

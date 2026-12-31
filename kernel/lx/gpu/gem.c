@@ -1,0 +1,256 @@
+// Memory of GPU buffers: shmem objects as GEM uses them (pages on demand, all of them resident), vmap into DerpOS's
+// window, and the allocation helpers DRM uses beyond kmalloc.
+#include <linux/file.h>
+#include <linux/fs.h>
+#include <linux/mm.h>
+#include <linux/pagemap.h>
+#include <linux/pagevec.h>
+#include <linux/shmem_fs.h>
+#include <linux/slab.h>
+#include <linux/swap.h>
+#include <linux/vmalloc.h>
+#include "derp.h"
+#include "gpu.h"
+
+struct shmem {
+	struct file file;
+	struct inode inode;
+};
+
+static const struct file_operations shmem_fops;
+
+struct file *shmem_file_setup(const char *name, loff_t size, unsigned long flags)
+{
+	struct shmem *own = kzalloc(sizeof(*own), GFP_KERNEL);
+
+	if (!own)
+		return ERR_PTR(-ENOMEM);
+	own->inode.i_size = size;
+	own->inode.i_mapping = &own->inode.i_data;
+	own->inode.i_data.host = &own->inode;
+	xa_init(&own->inode.i_data.i_pages);
+	own->inode.i_data.gfp_mask = GFP_HIGHUSER;
+	own->file.f_inode = &own->inode;
+	own->file.f_mapping = &own->inode.i_data;
+	own->file.f_op = &shmem_fops;
+	file_ref_init(&own->file.f_ref, 1);
+	return &own->file;
+}
+
+struct file *shmem_file_setup_with_mnt(struct vfsmount *mnt, const char *name, loff_t size, unsigned long flags)
+{
+	return shmem_file_setup(name, size, flags);
+}
+
+// drops the pages `first` to `last` of a mapping
+static void drop(struct address_space *mapping, pgoff_t first, pgoff_t last)
+{
+	struct page *page;
+	unsigned long index;
+
+	xa_for_each_range(&mapping->i_pages, index, page, first, last) {
+		xa_erase(&mapping->i_pages, index);
+		put_page(page);
+	}
+}
+
+void shmem_truncate_range(struct inode *inode, loff_t start, loff_t end)
+{
+	drop(inode->i_mapping, start >> PAGE_SHIFT, end < 0 ? ULONG_MAX : end >> PAGE_SHIFT);
+}
+
+// the last reference to a file is gone
+bool lx_shmem_release(struct file *file)
+{
+	if (file->f_op != &shmem_fops)
+		return false;
+	drop(file->f_mapping, 0, ULONG_MAX);
+	xa_destroy(&file->f_mapping->i_pages);
+	kfree(container_of(file, struct shmem, file));
+	return true;
+}
+
+// the page `index` of the object, zeroed when new, with a reference for the caller
+struct folio *shmem_read_folio_gfp(struct address_space *mapping, pgoff_t index, gfp_t gfp)
+{
+	struct page *page = xa_load(&mapping->i_pages, index);
+
+	if (!page) {
+		page = alloc_page(gfp | __GFP_ZERO);
+		if (!page)
+			return ERR_PTR(-ENOMEM);
+		if (xa_err(xa_store(&mapping->i_pages, index, page, GFP_KERNEL))) {
+			__free_page(page);
+			return ERR_PTR(-ENOMEM);
+		}
+	}
+	get_page(page);
+	return page_folio(page);
+}
+
+void __folio_batch_release(struct folio_batch *batch)
+{
+	unsigned int i;
+
+	for (i = 0; i < batch->nr; i++)
+		folio_put(batch->folios[i]);
+	batch->nr = 0;
+}
+
+// nothing is written back, swapped or reclaimed
+bool folio_mark_dirty(struct folio *folio)
+{
+	return false;
+}
+
+void folio_mark_accessed(struct folio *folio)
+{
+}
+
+void check_move_unevictable_folios(struct folio_batch *batch)
+{
+}
+
+unsigned long invalidate_mapping_pages(struct address_space *mapping, pgoff_t start, pgoff_t end)
+{
+	return 0;
+}
+
+// ---- vmap: the pages one behind another in DerpOS's window (dk_vmap), visible to all of the kernel
+struct mapped {
+	struct list_head list;
+	unsigned long at;
+	unsigned int count;
+	struct page **pages;
+};
+
+static LIST_HEAD(mappings);
+
+void *vmap(struct page **pages, unsigned int count, unsigned long flags, pgprot_t prot)
+{
+	struct mapped *m = kzalloc(sizeof(*m), GFP_KERNEL);
+	unsigned long *addresses = kvmalloc_array(count, sizeof(*addresses), GFP_KERNEL);
+	unsigned int i;
+
+	if (!m || !addresses)
+		goto fail;
+	m->pages = kvmalloc_array(count, sizeof(*pages), GFP_KERNEL);
+	if (!m->pages)
+		goto fail;
+	for (i = 0; i < count; i++) {
+		addresses[i] = page_to_phys(pages[i]);
+		m->pages[i] = pages[i];
+	}
+	m->count = count;
+	m->at = dk_vmap(addresses, count);
+	kvfree(addresses);
+	if (!m->at) {
+		kvfree(m->pages);
+		kfree(m);
+		return NULL;
+	}
+	list_add(&m->list, &mappings);
+	return (void *)m->at;
+fail:
+	kvfree(addresses);
+	kfree(m);
+	return NULL;
+}
+
+void vunmap(const void *address)
+{
+	struct mapped *m;
+
+	list_for_each_entry(m, &mappings, list)
+		if (m->at == (unsigned long)address) {
+			dk_vunmap(m->at, m->count);
+			list_del(&m->list);
+			kvfree(m->pages);
+			kfree(m);
+			return;
+		}
+}
+
+struct page *vmalloc_to_page(const void *address)
+{
+	struct mapped *m;
+	unsigned long at = (unsigned long)address;
+
+	list_for_each_entry(m, &mappings, list)
+		if (at >= m->at && (at - m->at) >> PAGE_SHIFT < m->count)
+			return m->pages[(at - m->at) >> PAGE_SHIFT];
+	return virt_to_page(address);
+}
+
+// ---- allocation helpers
+void *alloc_pages_exact_noprof(size_t size, gfp_t flags)
+{
+	return dk_alloc(size, PAGE_SIZE);
+}
+
+void free_pages_exact(void *memory, size_t size)
+{
+	dk_free(memory);
+}
+
+void *__kmalloc_node_track_caller_noprof(DECL_BUCKET_PARAMS(size, b), gfp_t flags, int node,
+					  unsigned long caller)
+{
+	return __kmalloc_noprof(size, flags);
+}
+
+void *krealloc_node_align_noprof(const void *old, size_t size, unsigned long align, gfp_t flags, int node)
+{
+	size_t before = ksize(old);
+	void *memory;
+
+	if (!size) {
+		kfree(old);
+		return ZERO_SIZE_PTR;
+	}
+	if (ZERO_OR_NULL_PTR(old))
+		before = 0;
+	memory = dk_alloc(size, max(align, 16UL)); // zeroed, so __GFP_ZERO holds too
+	if (memory && before) {
+		memcpy(memory, old, min(before, size));
+		kfree(old);
+	}
+	return memory;
+}
+
+const char *kstrdup_const(const char *text, gfp_t flags)
+{
+	return kstrdup(text, flags);
+}
+
+void kfree_const(const void *memory)
+{
+	kfree(memory);
+}
+
+// no programs hand pointers in yet (no /dev/dri)
+void *memdup_user(const void __user *from, size_t length)
+{
+	return ERR_PTR(-EFAULT);
+}
+
+void *vmemdup_user(const void __user *from, size_t length)
+{
+	return ERR_PTR(-EFAULT);
+}
+
+// ---- mappings into programs: none yet
+int remap_pfn_range(struct vm_area_struct *vma, unsigned long address, unsigned long pfn, unsigned long size,
+		    pgprot_t prot)
+{
+	return -EINVAL;
+}
+
+vm_fault_t vmf_insert_pfn(struct vm_area_struct *vma, unsigned long address, unsigned long pfn)
+{
+	return VM_FAULT_SIGBUS;
+}
+
+void unmap_mapping_range(struct address_space *mapping, loff_t const start, loff_t const length, int even_cows)
+{
+}
