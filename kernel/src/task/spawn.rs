@@ -2,7 +2,7 @@
 //! next `spawn`. A new thread goes to an idle CPU if there is one, else into the queue of the spawning CPU.
 
 use super::rq::{HINTS, IDLE, RQ, count, this_cpu, with_local};
-use super::thread::{Link, State, Thread, User, first_frame, new_stack};
+use super::thread::{Link, State, Thread, User, first_frame, new_stack, try_stack};
 use super::vector::VectorState;
 use super::{Job, kernel_root, load_root, yield_now};
 use crate::cpu::{self, Frame, features};
@@ -31,27 +31,56 @@ pub(super) fn release(t: *mut Thread) {
     free.0 = t;
 }
 
-/// A slot of an ended thread whose stack is free, or a new one.
-fn slot() -> *mut Thread {
-    {
-        let mut free = FREE.lock();
-        let mut link: *mut *mut Thread = &mut free.0;
-        while let Some(t) = unsafe { (*link).as_mut() } {
-            if t.on_cpu.load(Ordering::Acquire) == 0 {
-                let found = unsafe { *link };
-                unsafe { *link = t.next };
-                return found;
-            }
-            link = &mut t.next;
-        }
+/// A thread slot with its stack, claimed for a thread of a program before anything is done that could not be taken
+/// back. Dropped unused, it waits for the next thread.
+pub struct Slot(*mut Thread);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        release(self.0);
     }
+}
+
+/// A slot for a program's thread; None where there is no memory for one. Stacks are kept once made, so their number is
+/// bounded for all programs together as for one (`limits::threads`).
+pub fn reserve() -> Option<Slot> {
+    if let Some(t) = free_slot() {
+        return Some(Slot(t));
+    }
+    if ALL.lock().len() >= crate::limits::threads() as usize || (crate::mem::spare() as u64) < 8 << 20 {
+        return None;
+    }
+    new_slot(try_stack()?).map(Slot)
+}
+
+/// A slot of an ended thread whose stack is free.
+fn free_slot() -> Option<*mut Thread> {
+    let mut free = FREE.lock();
+    let mut link: *mut *mut Thread = &mut free.0;
+    while let Some(t) = unsafe { (*link).as_mut() } {
+        if t.on_cpu.load(Ordering::Acquire) == 0 {
+            let found = unsafe { *link };
+            unsafe { *link = t.next };
+            return Some(found);
+        }
+        link = &mut t.next;
+    }
+    None
+}
+
+fn new_slot(stack: usize) -> Option<*mut Thread> {
     let t = Box::leak(Box::new(Thread::new(State::Done, false, None, false)));
-    t.stack = new_stack();
+    t.stack = stack;
     let mut all = ALL.lock();
     t.id = all.len();
     let t: *mut Thread = t;
     all.push(Ptr(t));
-    t
+    Some(t)
+}
+
+/// A slot for one of the kernel's own threads.
+fn slot() -> *mut Thread {
+    free_slot().or_else(|| new_slot(new_stack())).expect("out of memory for a thread")
 }
 
 /// Where a new thread starts: an idle CPU, claimed, or the calling one.
@@ -124,8 +153,9 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
 }
 
 /// A thread that starts in user mode with the page tables `root`.
-pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> (Handle, u32) {
+pub fn spawn_user(slot: Slot, entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> (Handle, u32) {
     start_user(
+        slot,
         Frame::user(entry, user_stack),
         root,
         0,
@@ -142,14 +172,22 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_bas
 }
 
 /// The first thread of a 32 bit program: `root` is the kernel's view of its memory, `compat_root` its own.
-pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> (Handle, u32) {
+pub fn spawn_user32(
+    slot: Slot,
+    entry: u64,
+    user_stack: u64,
+    root: u64,
+    compat_root: u64,
+    process: usize,
+) -> (Handle, u32) {
     let frame = Frame::user32(entry, user_stack);
-    start_user(frame, root, compat_root, process, 0, 0, 0, (0, [0; 2]), None, reserve_tid(), false, false)
+    start_user(slot, frame, root, compat_root, process, 0, 0, 0, (0, [0; 2]), None, reserve_tid(), false, false)
 }
 
 /// A thread of a 32 bit Windows program: FS names the slot that holds `tls` (its environment block, which
 /// the kernel reaches at `teb`). `clear_tid` is the thread's handle, 0 for the first one.
 pub fn spawn_win32(
+    slot: Slot,
     frame: Frame,
     root: u64,
     compat_root: u64,
@@ -160,11 +198,12 @@ pub fn spawn_win32(
     tid: u32,
 ) -> (Handle, u32) {
     let fs = cpu::TLS_ENTRY as u16 * 8 + 3;
-    start_user(frame, root, compat_root, process, 0, clear_tid, teb, (tls, [fs, 0]), None, tid, false, false)
+    start_user(slot, frame, root, compat_root, process, 0, clear_tid, teb, (tls, [fs, 0]), None, tid, false, false)
 }
 
 /// The thread of a 16 bit Windows program: `ldt` holds its segments, `data` what DS and ES start with.
 pub fn spawn_user16(
+    slot: Slot,
     frame: Frame,
     root: u64,
     compat_root: u64,
@@ -173,24 +212,46 @@ pub fn spawn_user16(
     data: [u16; 2],
 ) -> (Handle, u32) {
     let segments = (0, [0; 2]);
-    start_user(frame, root, compat_root, process, 0, 0, 0, segments, Some((ldt, data)), reserve_tid(), false, false)
+    start_user(
+        slot,
+        frame,
+        root,
+        compat_root,
+        process,
+        0,
+        0,
+        0,
+        segments,
+        Some((ldt, data)),
+        reserve_tid(),
+        false,
+        false,
+    )
 }
 
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
-pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
+pub fn spawn_thread(
+    slot: Slot,
+    frame: Frame,
+    root: u64,
+    process: usize,
+    fs_base: u64,
+    clear_tid: u64,
+) -> (Handle, u32) {
     let gs = cpu::gs_base_now();
-    start_user(frame, root, 0, process, fs_base, clear_tid, gs, (0, [0; 2]), None, reserve_tid(), true, false)
+    start_user(slot, frame, root, 0, process, fs_base, clear_tid, gs, (0, [0; 2]), None, reserve_tid(), true, false)
 }
 
 /// A thread of a 64 bit Windows program, starting with `frame`; GS names its environment block.
-pub fn spawn_win64(frame: Frame, root: u64, process: usize, clear_tid: u64, gs_base: u64) -> (Handle, u32) {
+pub fn spawn_win64(slot: Slot, frame: Frame, root: u64, process: usize, clear_tid: u64, gs_base: u64) -> (Handle, u32) {
     let none = (0, [0; 2]);
-    start_user(frame, root, 0, process, 0, clear_tid, gs_base, none, None, reserve_tid(), false, true)
+    start_user(slot, frame, root, 0, process, 0, clear_tid, gs_base, none, None, reserve_tid(), false, true)
 }
 
 /// Another thread of a 32 bit program (fork, clone). `segments` is its thread storage descriptor and the FS and GS
 /// selectors it starts with.
 pub fn spawn_thread32(
+    slot: Slot,
     frame: Frame,
     root: u64,
     compat_root: u64,
@@ -198,7 +259,7 @@ pub fn spawn_thread32(
     clear_tid: u64,
     segments: (u64, [u16; 2]),
 ) -> (Handle, u32) {
-    start_user(frame, root, compat_root, process, 0, clear_tid, 0, segments, None, reserve_tid(), true, false)
+    start_user(slot, frame, root, compat_root, process, 0, clear_tid, 0, segments, None, reserve_tid(), true, false)
 }
 
 /// A thread id of its own, for a thread whose memory names it before it starts.
@@ -208,6 +269,7 @@ pub fn reserve_tid() -> u32 {
 }
 
 fn start_user(
+    slot: Slot,
     first: Frame,
     root: u64,
     compat_root: u64,
@@ -254,7 +316,8 @@ fn start_user(
         clear_tid,
         blocked: super::blocked_signals(), // a new thread (clone, fork) has the mask of the one that makes it
     });
-    let t = slot();
+    let t = slot.0;
+    core::mem::forget(slot); // taken
     start_thread(t, |th| {
         let frame = (th.stack - 256) as *mut Frame;
         unsafe { frame.write(first) }

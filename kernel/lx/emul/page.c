@@ -27,7 +27,8 @@ struct page *__alloc_pages_noprof(gfp_t flags, unsigned int order, int node, nod
 	struct page *page;
 	unsigned int i;
 
-	address = dk_pages(order, sizeof(struct page));
+	address = dk_pages(order, sizeof(struct page),
+			   flags & __GFP_DMA ? 1UL << 24 : flags & __GFP_DMA32 ? 1UL << 32 : ~0UL);
 	if (!address)
 		return NULL;
 	page = page_at(address);

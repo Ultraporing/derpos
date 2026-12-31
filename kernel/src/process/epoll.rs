@@ -46,6 +46,13 @@ pub(super) struct Epoll {
     entries: Lock<Vec<Entry>>,
 }
 
+impl Epoll {
+    /// The bytes its list of watched files takes.
+    pub(super) fn bytes(&self) -> usize {
+        self.entries.lock().len() * size_of::<Entry>()
+    }
+}
+
 impl Process {
     pub(super) fn epoll_create(&mut self, argument: u64, flags: bool) -> i64 {
         // epoll_create has a size that only has to be positive; epoll_create1 has flags
@@ -119,6 +126,10 @@ impl Process {
             (u32::from_le_bytes(raw[..4].try_into().unwrap()), u64::from_le_bytes(raw[4..].try_into().unwrap()))
         };
         let new = Entry { fd, file: Arc::downgrade(&file), events, data, off: false, seen: (0, 0) };
+        // before the list is locked: counting what is held locks each of them
+        if op == EPOLL_CTL_ADD && !self.may_hold(size_of::<Entry>()) {
+            return ENOMEM;
+        }
         let mut entries = epoll.entries.lock();
         // a closed descriptor's entry is gone
         entries.retain(|e| e.file.strong_count() > 0);
@@ -127,6 +138,9 @@ impl Process {
             (EPOLL_CTL_ADD, Some(_)) => EEXIST,
             (EPOLL_CTL_ADD, None) if entries.len() >= crate::limits::open_files() => ENOSPC,
             (EPOLL_CTL_ADD, None) => {
+                if entries.try_reserve(1).is_err() {
+                    return ENOMEM;
+                }
                 entries.push(new);
                 0
             }

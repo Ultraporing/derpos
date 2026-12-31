@@ -92,7 +92,7 @@ impl Ext4 {
         if inode.size > limit {
             return Err("file too large");
         }
-        let mut r = Reader { data: alloc::vec![0; inode.size as usize], blocks_left: 100_000 };
+        let mut r = Reader { data: crate::mem::file_buffer(inode.size as usize)?, blocks_left: 100_000 };
         if inode.flags & EXTENTS != 0 {
             self.walk_extents(&mut r, &inode.map, 5)?;
         } else {

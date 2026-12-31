@@ -4,10 +4,11 @@ use super::*;
 
 pub const LIMITS: Group = Group {
     name: "limits",
-    needs: 0,
+    needs: COPY,
     heavy: false,
     weight: 45,
     checks: &[
+        "limits: a program that asks for too much gets errors: brk, mappings, threads and open files",
         "limits: 512 MiB of RAM: a program may have what it could before, /tmp half of the RAM",
         "limits: 512 MiB of RAM: memory of a program, contiguous memory, /tmp and the BARs pass",
         "limits: more memory per program can be granted and taken back",

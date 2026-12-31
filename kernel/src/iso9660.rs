@@ -79,7 +79,7 @@ impl Iso {
         if start + sectors as u64 * RATIO > self.volume.sectors {
             return Err("file extends beyond the disc");
         }
-        let mut data = alloc::vec![0u8; sectors * 2048];
+        let mut data = crate::mem::file_buffer(sectors * 2048)?;
         self.volume.read(start, &mut data)?;
         data.truncate(size as usize);
         Ok(data)

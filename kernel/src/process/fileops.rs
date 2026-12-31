@@ -229,7 +229,7 @@ impl Process {
             return 0;
         }
         // a copy: if storing fails, the descriptor keeps the data, and `close` does not cut the file short
-        let (path, contents) = (file.path.clone(), file.data.clone());
+        let (path, contents) = (file.path.clone(), file.data.to_vec());
         let size = contents.len() as u64;
         if let Err(e) = self.ask(Request::Store(path, contents)) {
             return Self::errno(e);

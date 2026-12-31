@@ -198,9 +198,7 @@ impl FileSystem for Apfs {
         if size > crate::mem::file_limit() {
             return Err("file too big for DerpOS");
         }
-        let mut out = Vec::new();
-        out.try_reserve_exact(size as usize).map_err(|_| "file too big for DerpOS")?;
-        out.resize(size as usize, 0);
+        let mut out = crate::mem::file_buffer(size as usize)?;
         self.fill(volume, stream, 0, &mut out)?;
         Ok(out)
     }

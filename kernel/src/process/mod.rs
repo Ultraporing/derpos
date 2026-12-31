@@ -21,9 +21,11 @@ mod events;
 mod extra;
 mod family;
 mod fds;
+mod filemap;
 mod fileops;
 mod files;
 mod fsave;
+mod held;
 mod i386;
 mod i386_calls;
 mod i386_proc;
@@ -157,7 +159,8 @@ struct OpenFile {
     pipe: Option<PipeEnd>,
     device: Option<evdev::Device>, // an event device (evdev.rs)
     path: String,
-    data: Vec<u8>,
+    /// Shared by copies of the descriptor until one of them changes it (`Process::buffer`).
+    data: Arc<Vec<u8>>,
     at: Arc<AtomicUsize>, // the position: copies of a handle (dup, fork, a child's) share it
     writing: bool,
     dir: bool,                      // `data` is a listing, read with getdents
@@ -168,7 +171,7 @@ struct OpenFile {
 impl OpenFile {
     /// Stands in `stdio` for a standard handle a Windows program was started without: neither a file nor the terminal.
     fn no_handle() -> OpenFile {
-        let (path, data, at) = (NO_HANDLE_PATH.into(), Vec::new(), Arc::default());
+        let (path, data, at) = (NO_HANDLE_PATH.into(), Arc::default(), Arc::default());
         let (pipe, device, ranged, special) = (None, None, None, None);
         OpenFile { pipe, device, path, data, at, writing: false, dir: false, ranged, special }
     }
@@ -189,7 +192,7 @@ impl OpenFile {
     /// From here on the file is read and written on the volume.
     fn set_ranged(&mut self, size: u64) {
         self.ranged = Some(Arc::new(AtomicU64::new(size)));
-        self.data = Vec::new();
+        self.data = Arc::default();
     }
 
     fn len(&self) -> u64 {

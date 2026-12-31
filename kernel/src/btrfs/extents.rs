@@ -156,7 +156,7 @@ impl Btrfs {
     pub(super) fn content(&mut self, node: Node, max: u64) -> Result<Vec<u8>> {
         let size = self.inode(node)?.size.min(max);
         let mut file = self.layout(node, size, 0, size)?;
-        let mut out = alloc::vec![0u8; size as usize];
+        let mut out = crate::mem::file_buffer(size as usize)?;
         self.fill(&mut file, 0, &mut out)?;
         Ok(out)
     }

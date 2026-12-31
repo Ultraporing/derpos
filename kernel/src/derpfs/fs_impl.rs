@@ -53,7 +53,7 @@ impl FileSystem for DerpFs {
         }
         let size = o.size as usize;
         let alloc = size.div_ceil(BS) * BS;
-        let mut data: Vec<u8> = zeroed(alloc)?;
+        let mut data = crate::mem::file_buffer(alloc)?;
         let mut done = 0;
         let mut k = mkkey(o.oid, I_INLINE, 0);
         for _ in 0..1u32 << 20 {

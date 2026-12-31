@@ -5,6 +5,7 @@
 mod distro;
 mod epoll;
 mod faults;
+mod hostile;
 mod isa;
 mod local;
 mod mm;
@@ -88,6 +89,7 @@ fn main() {
         Some("poll") => poll::run(),
         Some("epoll") => epoll::run(),
         Some("mm") => mm::run(),
+        Some("hostile") => hostile::run(),
         Some("isa") => isa::run(),
         Some("avx") => {
             #[target_feature(enable = "avx")]

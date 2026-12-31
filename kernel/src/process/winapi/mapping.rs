@@ -135,14 +135,16 @@ impl Process {
             }
             let bytes: Vec<u8> = usercopy::vec(address + done, n as usize);
             let at = (offset + done) as usize;
-            for file in self.files.iter_mut().flatten().filter(|f| f.path == path && !f.dir && f.ranged.is_none()) {
-                if file.writing && file.data.len() < at + bytes.len() {
-                    file.data.resize(at + bytes.len(), 0);
+            for descriptor in 3..3 + self.files.len() as u64 {
+                let copy = self.file(descriptor).filter(|f| f.path == path && !f.dir && f.ranged.is_none());
+                let Some((writing, have)) = copy.map(|f| (f.writing, f.data.len())) else { continue };
+                let length = if writing { have.max(at + bytes.len()) } else { have };
+                let end = length.min(at + bytes.len());
+                if at >= end {
+                    continue;
                 }
-                let end = file.data.len().min(at + bytes.len());
-                if at < end {
-                    file.data[at..end].copy_from_slice(&bytes[..end - at]);
-                }
+                let Ok(data) = self.buffer(descriptor, length) else { return false };
+                data[at..end].copy_from_slice(&bytes[..end - at]);
             }
             done += n;
         }

@@ -35,7 +35,7 @@ impl Process {
             pipe: Some(end),
             device: None,
             path: String::new(),
-            data: Vec::new(),
+            data: Arc::default(),
             at: Arc::default(),
             writing: false,
             dir: false,

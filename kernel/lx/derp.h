@@ -18,7 +18,8 @@ void dk_free(void *memory);
 void *dk_alloc_dma(unsigned long size, unsigned long align, unsigned long long mask);
 // the page allocator: struct pages lie at dk_vmemmap() + frame number; blocks are given by their physical address
 unsigned long dk_vmemmap(void);
-unsigned long dk_pages(unsigned int order, unsigned long struct_size);  // 0: none
+// a block below the physical address `limit`; 0: none
+unsigned long dk_pages(unsigned int order, unsigned long struct_size, unsigned long limit);
 unsigned long dk_pages_head(unsigned long address);                     // start of the block address is in, or 0
 void dk_pages_free(unsigned long address);
 unsigned long dk_time_ms(void);

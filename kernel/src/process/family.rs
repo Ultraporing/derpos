@@ -10,6 +10,7 @@ impl Process {
         if self.shared.family.lock().iter().filter(|c| !c.reaped).count() >= 16 {
             return EAGAIN;
         }
+        let Some(slot) = task::reserve() else { return EAGAIN };
         let Ok(mut child) = Process::new() else { return ENOMEM };
         if self.compat_root != 0 && child.prepare_compat().is_err() {
             return ENOMEM; // the child's own view of its 4 GiB, before its pages are copied
@@ -44,8 +45,8 @@ impl Process {
         let first = frame.thread_copy(if stack != 0 { stack } else { frame.rsp });
         own.lock(); // until the thread is known as a target of signals
         let (handle, tid) = match child.compat_root {
-            0 => task::spawn_thread(first, child.root, pointer, task::fs_base(), 0),
-            view => task::spawn_thread32(first, child.root, view, pointer, 0, task::segments32()),
+            0 => task::spawn_thread(slot, first, child.root, pointer, task::fs_base(), 0),
+            view => task::spawn_thread32(slot, first, child.root, view, pointer, 0, task::segments32()),
         };
         own.targets.add(tid, handle.clone());
         own.unlock();

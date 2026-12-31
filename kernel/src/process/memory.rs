@@ -277,9 +277,12 @@ impl Process {
     /// brk: the heap grows in pages and never shrinks.
     pub(super) fn set_brk(&mut self, address: u64) -> i64 {
         if address > self.brk && address <= self.brk_limit {
-            let mut page = self.brk.div_ceil(PAGE) * PAGE;
+            let first = self.brk.div_ceil(PAGE) * PAGE;
+            let mut page = first;
             while page < address {
                 if self.map(page, true, false).is_err() {
+                    // all or nothing: what this call added goes back
+                    self.unmap_brk(first, (page - first) / PAGE);
                     return self.brk as i64;
                 }
                 page += PAGE;
@@ -287,5 +290,21 @@ impl Process {
             self.brk = address;
         }
         self.brk as i64
+    }
+
+    /// Gives back the pages of a `brk` that failed half way.
+    fn unmap_brk(&mut self, start: u64, pages: u64) {
+        for i in 0..pages {
+            let Ok(Some(entry)) = self.entry(start + i * PAGE, false) else { continue };
+            // SAFETY: the entry of a page of this process, which only this call mapped: brk never passed it
+            unsafe {
+                let frame = *entry & ADDRESS;
+                *entry = 0;
+                if self.flush_pages(start + i * PAGE, 1) && self.pages.remove(&frame) {
+                    mem::free_frame(frame);
+                }
+            }
+        }
+        self.own.pages.store(self.pages.len(), Ordering::Relaxed);
     }
 }

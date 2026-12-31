@@ -34,6 +34,19 @@ pub fn g_limits(r: &mut R) {
         "limits: more memory per program can be granted and taken back",
         value(&small[2], "may now have ") == 100 && value(&small[3], "may now have ") == memory,
     );
+    let steps = steps!["mount d0p1", "limits program 64", "run musl.elf hostile", "limits program default"];
+    let hostile = r.boot(r.u(), steps);
+    r.check(
+        "limits: a program that asks for too much gets errors: brk, mappings, threads and open files",
+        [
+            "brk gave back what did not fit",
+            "mapping stops at the file's end",
+            "threads are refused",
+            "open files are refused",
+        ]
+        .iter()
+        .all(|line| hostile[2].contains(&format!("hostile: {line}"))),
+    );
     let device = sv!["-m", "8G", "-device", "pci-testdev,membar=1G"];
     let large = r.boot(device, steps!["limits", "limits check"]);
     let memory = value(&large[0], "memory of one program: ");

@@ -218,6 +218,9 @@ unsafe fn insert(heap: &mut Heap, block: *mut Block) {
     }
 }
 
+/// There is memory above 4 GiB.
+static HIGH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 const BOOT_SERVICES_CODE: u32 = 3;
 const BOOT_SERVICES_DATA: u32 = 4;
 
@@ -301,6 +304,9 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
             let len = end - start;
             let start = phys::phys_to_virt(start as u64) as usize;
             record_region(start, start + len);
+            if d.physical_start + d.pages * 4096 > DMA32 {
+                HIGH.store(true, core::sync::atomic::Ordering::Relaxed);
+            }
             let block = start as *mut Block;
             unsafe {
                 block.write(Block { size: len, next: null_mut() });
@@ -333,9 +339,34 @@ const FRAME: usize = 4096;
 
 /// A zeroed 4 KiB frame for page tables and programs, as its physical address (`phys::ptr` to reach it). Frames have
 /// no header: a header in front of each would take a second page for every page. A frame is cut from the end of the
-/// first free block that holds one.
+/// first free block above 4 GiB that holds one, else of the first one at all: what lies below stays for the devices
+/// that reach no further.
 pub fn alloc_frame() -> Option<u64> {
     let mut heap = HEAP.lock();
+    if HIGH.load(core::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: the heap is locked
+        if let Some(page) = unsafe { take_frame(&mut heap, DMA32) } {
+            drop(heap);
+            return Some(zeroed_frame(page));
+        }
+    }
+    // SAFETY: the heap is locked
+    let page = unsafe { take_frame(&mut heap, 0) }?;
+    drop(heap);
+    Some(zeroed_frame(page))
+}
+
+fn zeroed_frame(page: usize) -> u64 {
+    // SAFETY: a frame just taken from the heap
+    unsafe { (page as *mut u8).write_bytes(0, FRAME) };
+    phys::of(page as *const u8)
+}
+
+/// Takes a frame at or above the physical address `from` out of the free list.
+///
+/// # Safety
+/// The heap is locked.
+unsafe fn take_frame(heap: &mut Heap, from: u64) -> Option<usize> {
     let mut link: *mut *mut Block = &mut heap.free;
     // SAFETY: the links and blocks of the free list, under the heap lock
     unsafe {
@@ -343,7 +374,7 @@ pub fn alloc_frame() -> Option<u64> {
             let block = *link;
             let (start, end) = (block as usize, block as usize + (*block).size);
             let page = end.saturating_sub(FRAME) & !(FRAME - 1);
-            if page >= start && page + FRAME <= end {
+            if page >= start && page + FRAME <= end && (from == 0 || phys::of(page as *const u8) >= from) {
                 if end > page + FRAME {
                     let tail = (page + FRAME) as *mut Block;
                     tail.write(Block { size: end - page - FRAME, next: (*block).next });
@@ -355,9 +386,7 @@ pub fn alloc_frame() -> Option<u64> {
                     (*block).size = page - start;
                 }
                 heap.available -= FRAME;
-                drop(heap);
-                (page as *mut u8).write_bytes(0, FRAME);
-                return Some(phys::of(page as *const u8));
+                return Some(page);
             }
             link = &mut (*block).next;
         }
@@ -387,6 +416,25 @@ pub fn file_limit() -> u64 {
 pub fn spare() -> usize {
     let (free, total) = stats();
     free.saturating_sub(crate::limits::reserve_of(total))
+}
+
+/// A zeroed buffer of a size that a program or a file names: an error, not a panic, when it would eat into the
+/// kernel's reserve or no block of that size is free.
+pub fn file_buffer(length: usize) -> Result<Vec<u8>, &'static str> {
+    const FULL: &str = "out of memory";
+    let mut buffer = Vec::new();
+    if length > spare() || buffer.try_reserve_exact(length).is_err() {
+        return Err(FULL);
+    }
+    buffer.resize(length, 0);
+    Ok(buffer)
+}
+
+/// `bytes` copied into such a buffer.
+pub fn copy(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let mut buffer = file_buffer(bytes.len())?;
+    buffer.copy_from_slice(bytes);
+    Ok(buffer)
 }
 
 /// (free bytes, total bytes)

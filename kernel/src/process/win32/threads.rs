@@ -103,6 +103,7 @@ impl Process {
         flags: u64,
         id_address: u64,
     ) -> Option<u64> {
+        let slot = task::reserve()?;
         let stack = stack_reserve(size, flags);
         let tls_room = start::tls_room(templates).next_multiple_of(PAGE);
         // block, thread local storage, a page that stays closed, stack
@@ -133,7 +134,7 @@ impl Process {
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
         self.win32.as_mut()?.threads.push(Thread { teb, length });
-        let (thread, _) = task::spawn_win32(frame, self.root, self.compat_root, pointer, tls, teb, handle, tid);
+        let (thread, _) = task::spawn_win32(slot, frame, self.root, self.compat_root, pointer, tls, teb, handle, tid);
         self.own.targets.add(tid, thread.clone());
         self.own.threads.lock().push(thread);
         Some(handle)

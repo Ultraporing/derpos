@@ -141,9 +141,8 @@ impl Process {
         if !(BASE..END).contains(&stack) {
             return EINVAL;
         }
-        if !crate::limits::thread_room(self.own.live.load(Ordering::Acquire)) {
-            return EAGAIN;
-        }
+        let room = crate::limits::thread_room(self.own.live.load(Ordering::Acquire));
+        let Some(slot) = room.then(task::reserve).flatten() else { return EAGAIN };
         let tls = if flags & 0x80000 != 0 { tls } else { task::fs_base() };
         if tls >= END {
             return EINVAL; // it goes into a CPU register that faults on such a value
@@ -152,7 +151,7 @@ impl Process {
         let pointer = self as *mut Process as usize;
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
-        let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);
+        let (handle, tid) = task::spawn_thread(slot, frame.thread_copy(stack), self.root, pointer, tls, clear);
         self.own.targets.add(tid, handle.clone());
         self.own.threads.lock().push(handle);
         for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {

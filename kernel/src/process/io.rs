@@ -138,6 +138,10 @@ impl Process {
 
     /// Bytes into a pipe: all of them (waiting for room), or as many as fit with O_NONBLOCK.
     pub(super) fn put_pipe(&mut self, target: &Arc<Pipe>, data: Vec<u8>, nonblock: bool, signal: bool) -> i64 {
+        // what waits in pipes lies in the kernel's heap: its reserve stays
+        if crate::mem::spare() < PIPE_SIZE {
+            return ENOMEM;
+        }
         let length = data.len();
         let message = target.is_message();
         if message && data.len() > PIPE_SIZE {
@@ -159,6 +163,9 @@ impl Process {
             } else {
                 let mut bytes = target.bytes.lock();
                 let room = PIPE_SIZE.saturating_sub(bytes.len()).min(data.len() - done);
+                if bytes.try_reserve(room).is_err() {
+                    return if done > 0 { done as i64 } else { ENOMEM };
+                }
                 bytes.extend(&data[done..done + room]);
                 if room > 0 {
                     target.added.fetch_add(1, Ordering::AcqRel);
@@ -217,7 +224,7 @@ impl Process {
             pipe: Some(end),
             device: None,
             path: String::new(),
-            data: Vec::new(),
+            data: Arc::default(),
             at: Arc::default(),
             writing: false,
             dir: false,
@@ -350,7 +357,7 @@ impl Process {
             let end = start + data.len();
             if file.ranged.is_none() && end > FILE_LIMIT {
                 // grew past what is held in memory: stored as it is, from here on written through
-                let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+                let (path, contents) = (file.path.clone(), Arc::unwrap_or_clone(core::mem::take(&mut file.data)));
                 let size = contents.len() as u64;
                 if let Err(e) = self.ask(Request::Store(path, contents)) {
                     return Self::errno(e);
@@ -375,11 +382,14 @@ impl Process {
             if end > FILE_LIMIT {
                 return EFBIG;
             }
-            if end > file.data.len() {
-                file.data.resize(end, 0);
+            let length = file.data.len().max(end);
+            match self.buffer(descriptor, length) {
+                Ok(contents) => contents[start..end].copy_from_slice(&data),
+                Err(error) => return error,
             }
-            file.data[start..end].copy_from_slice(&data);
-            file.set_at(end);
+            if let Some(file) = self.file(descriptor) {
+                file.set_at(end);
+            }
         }
         length as i64
     }

@@ -351,7 +351,7 @@ impl Process {
     }
 
     /// The bytes go into the pages whatever their rights are (the frames are written).
-    fn poke(&mut self, start: u64, data: &[u8]) {
+    pub(super) fn poke(&mut self, start: u64, data: &[u8]) {
         for (i, chunk) in data.chunks(PAGE as usize).enumerate() {
             if let Some(entry) = self.mapped(start + i as u64 * PAGE) {
                 // SAFETY: a frame of this process, and a chunk is at most a page
@@ -380,19 +380,15 @@ impl Process {
         if fixed && self.page_range(address, length).is_none() {
             return EINVAL;
         }
-        // a file is read into the kernel first: that copy has to fit too
-        if !anonymous && pages > self.page_budget() {
-            return ENOMEM;
-        }
-        let content = if anonymous {
-            Vec::new()
+        let source = if anonymous {
+            None
         } else {
             // writes to a shared mapping would be lost without a word
             if flags & 3 == 1 && protection & 2 != 0 {
                 return ENODEV;
             }
-            match self.mapped_content(descriptor, offset, length) {
-                Ok(content) => content,
+            match self.mapped_source(descriptor) {
+                Ok(source) => Some(source),
                 Err(error) => return error,
             }
         };
@@ -414,23 +410,13 @@ impl Process {
                 None => return ENOMEM,
             }
         };
-        self.poke(start, &content);
-        start as i64
-    }
-
-    fn mapped_content(&mut self, descriptor: u64, offset: u64, length: u64) -> Result<Vec<u8>, i64> {
-        let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return Err(EBADF) };
-        if file.ranged.is_some() {
-            let path = file.path.clone();
-            let length = length.min(crate::limits::program_pages() as u64 * PAGE) as usize;
-            return self.ask(Request::ReadAt(path, offset, length)).map_err(|_| EIO);
+        if let Some(source) = source
+            && let Err(error) = self.copy_file_in(start, source, offset, length)
+        {
+            self.unmap(start, pages);
+            return error;
         }
-        let from = offset.min(file.data.len() as u64) as usize;
-        let part = &file.data[from..file.data.len().min(from.saturating_add(length as usize))];
-        let mut content = Vec::new();
-        content.try_reserve_exact(part.len()).map_err(|_| ENOMEM)?;
-        content.extend_from_slice(part);
-        Ok(content)
+        start as i64
     }
 
     /// mremap: shrinking gives the tail back; growing moves the pages to a new range (`MREMAP_MAYMOVE`).

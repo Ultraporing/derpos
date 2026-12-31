@@ -113,7 +113,7 @@ impl Tmp {
     pub(super) fn answer(&mut self, request: Request) -> Response {
         let done = |()| Vec::new();
         match request {
-            Request::Load(p) | Request::Exec(p) => self.file(&p).cloned(),
+            Request::Load(p) | Request::Exec(p) => crate::mem::copy(self.file(&p)?),
             Request::Store(p, data) => {
                 let target = self.resize(&p, |_| data.len())?;
                 target.copy_from_slice(&data);
@@ -146,9 +146,9 @@ impl Tmp {
             }
             Request::Stat(p) if self.folder(&p) => Ok(0u64.to_le_bytes().to_vec()),
             Request::Stat(p) => self.file(&p).map(|d| (d.len() as u64).to_le_bytes().to_vec()),
-            Request::ReadAt(p, offset, length) => self.file(&p).map(|d| {
+            Request::ReadAt(p, offset, length) => self.file(&p).and_then(|d| {
                 let from = d.len().min(usize::try_from(offset).unwrap_or(usize::MAX));
-                d[from..d.len().min(from.saturating_add(length))].to_vec()
+                crate::mem::copy(&d[from..d.len().min(from.saturating_add(length))])
             }),
             Request::WriteAt(p, offset, data) => {
                 let end = usize::try_from(offset).ok().and_then(|o| o.checked_add(data.len())).ok_or(FULL)?;
@@ -176,7 +176,7 @@ impl Tmp {
             Request::Rename(from, to) => self.rename(&from, &to).map(done),
             Request::Same(a, b) => Ok(alloc::vec![if a == b { 2 } else { 0 }]),
             Request::Copy(from, to) => {
-                let data = self.file(&from)?.clone();
+                let data = crate::mem::copy(self.file(&from)?)?;
                 if self.nodes.contains_key(&to) {
                     return Err(EXISTS);
                 }

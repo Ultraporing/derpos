@@ -88,9 +88,8 @@ impl Process {
         if stack < 4 || !self.accessible(BASE + stack - 4, 4, true) {
             return EINVAL;
         }
-        if !crate::limits::thread_room(self.own.live.load(Ordering::Acquire)) {
-            return EAGAIN;
-        }
+        let room = crate::limits::thread_room(self.own.live.load(Ordering::Acquire));
+        let Some(slot) = room.then(task::reserve).flatten() else { return EAGAIN };
         let (mut descriptor, selectors) = task::segments32();
         if flags & CLONE_SETTLS != 0 {
             let Some([entry, base, limit, bits]) = self.take::<16>(BASE + tls).map(words) else { return EFAULT };
@@ -113,7 +112,7 @@ impl Process {
         self.own.live.fetch_add(1, Ordering::AcqRel);
         let first = frame.thread_copy(stack);
         let (handle, tid) =
-            task::spawn_thread32(first, self.root, self.compat_root, pointer, clear, (descriptor, selectors));
+            task::spawn_thread32(slot, first, self.root, self.compat_root, pointer, clear, (descriptor, selectors));
         self.own.targets.add(tid, handle.clone());
         self.own.threads.lock().push(handle);
         for (flag, address) in [(CLONE_PARENT_SETTID, parent_tid), (CLONE_CHILD_SETTID, child_tid)] {

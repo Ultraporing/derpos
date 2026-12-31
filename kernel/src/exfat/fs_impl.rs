@@ -51,7 +51,10 @@ impl FileSystem for ExFat {
         }
         // Everything past the valid data length reads as zero.
         let valid = s.valid as usize;
-        let mut data = alloc::vec![0u8; valid.div_ceil(512) * 512];
+        // room for the zeros behind the valid data too
+        let room = (s.length as usize).div_ceil(512) * 512;
+        let mut data = crate::mem::file_buffer(room)?;
+        data.truncate(valid.div_ceil(512) * 512);
         if valid != 0 {
             let clusters = self.extent(s.first, s.valid.div_ceil(self.cluster_bytes() as u64), s.contiguous)?;
             self.read_clusters(&clusters, &mut data)?;

@@ -5,7 +5,7 @@
 
 use crate::sync::Lock;
 use crate::{mem, paging, phys};
-use alloc::alloc::{Layout, alloc_zeroed, dealloc};
+use alloc::alloc::{Layout, dealloc};
 use alloc::collections::BTreeMap;
 
 /// `MAX_PAGE_ORDER` of Linux on x86.
@@ -24,14 +24,15 @@ pub(super) extern "sysv64" fn dk_vmemmap() -> u64 {
     paging::VMEMMAP
 }
 
-/// A zeroed block of `2^order` pages whose `struct page`s (of `struct_size` bytes) are backed, or 0.
-pub(super) extern "sysv64" fn dk_pages(order: u32, struct_size: usize) -> u64 {
+/// A zeroed block of `2^order` pages below the physical address `limit` (`GFP_DMA32`) whose `struct page`s (of
+/// `struct_size` bytes) are backed, or 0. It is the lowest free one, so also without a limit it lies where a device
+/// with 32 bit addresses reaches while such memory is free.
+pub(super) extern "sysv64" fn dk_pages(order: u32, struct_size: usize, limit: u64) -> u64 {
     if order > MAX_ORDER || struct_size > 256 {
         return 0;
     }
     let Some(layout) = layout(order).filter(|l| l.size() <= mem::spare()) else { return 0 };
-    // SAFETY: the layout has a non-zero size
-    let memory = unsafe { alloc_zeroed(layout) };
+    let memory = mem::alloc_below(layout, limit);
     if memory.is_null() {
         return 0;
     }
