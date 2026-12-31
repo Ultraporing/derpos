@@ -58,6 +58,12 @@ pub(super) fn exit_code_of(vector: u64, error: u64) -> i32 {
 }
 
 impl Process {
+    /// Is `number` a call that receives from `descriptor`, and has that socket SO_RCVTIMEO set? It does not start
+    /// again then.
+    pub(super) fn has_receive_timeout(&mut self, number: u64, descriptor: u64) -> bool {
+        matches!(number, 0 | 19 | 43 | 45 | 47 | 288) && self.receive_timeout(descriptor) != 0
+    }
+
     /// Sends a faulting thread into its handler. False: there is none, or the signal is blocked or ignored (then it
     /// ends the program, as on Linux, since the instruction would fault again).
     pub(super) fn fault_signal(&mut self, frame: &mut Frame, address: u64) -> bool {
@@ -123,9 +129,10 @@ pub(super) fn ignored_by_default(signal: u64) -> bool {
 }
 
 /// The 64 bit calls that start again after a handler with `SA_RESTART`: read, write, ioctl, readv, writev, wait4,
-/// waitid and a futex wait without a timeout. Calls with a timeout or a mask of their own never do.
+/// waitid, accept, recvfrom, recvmsg and a futex wait without a timeout. Calls with a timeout or a mask of their own
+/// never do (for a socket with SO_RCVTIMEO: `has_receive_timeout`).
 pub(super) fn restartable(number: u64, timeout: u64) -> bool {
-    matches!(number, 0 | 1 | 16 | 19 | 20 | 61 | 247) || number == 202 && timeout == 0
+    matches!(number, 0 | 1 | 16 | 19 | 20 | 43 | 45 | 47 | 61 | 247 | 288) || number == 202 && timeout == 0
 }
 
 /// The same by i386 numbers.

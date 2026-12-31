@@ -121,6 +121,7 @@ impl Process {
             return match &*sock {
                 Sock::Inet(s) => self.inet_send(s, &data, to, flags),
                 Sock::Unix(_) => ENOTCONN,
+                Sock::Ping(s) => self.ping_send(s, &data, to),
                 Sock::Netlink(s) => {
                     s.send(&data);
                     task::wake(key(&*self.shared.events));
@@ -147,6 +148,15 @@ impl Process {
         if let Some(sock) = self.sock_of(descriptor) {
             if let Sock::Netlink(s) = &*sock {
                 return self.receive_netlink(s, vectors, flags);
+            }
+            if let Sock::Ping(s) = &*sock {
+                if !self.writable(vectors) {
+                    return Err(EFAULT);
+                }
+                let (data, from, whole) = self.ping_receive(s, Self::room(vectors), flags)?;
+                self.scatter(vectors, &data)?;
+                let n = if flags & MSG_TRUNC != 0 { whole } else { data.len() };
+                return Ok((n as i64, Some(from.raw(s.v6)), whole > data.len()));
             }
             let Sock::Inet(s) = &*sock else { return Err(ENOTCONN) };
             // checked first, so that a datagram is not lost to a bad buffer

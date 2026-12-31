@@ -9,6 +9,7 @@ mod inet_io;
 mod loopback;
 mod msg;
 mod netlink;
+mod ping;
 mod rights;
 mod stream;
 mod unix;
@@ -71,6 +72,7 @@ pub(super) enum Sock {
     Inet(inet::Inet),
     Unix(unix::Unix),
     Netlink(netlink::Netlink),
+    Ping(ping::Ping),
 }
 
 impl Sock {
@@ -79,6 +81,7 @@ impl Sock {
             Sock::Inet(s) => &s.nonblock,
             Sock::Unix(s) => &s.nonblock,
             Sock::Netlink(s) => &s.nonblock,
+            Sock::Ping(s) => &s.nonblock,
         }
     }
 
@@ -87,6 +90,7 @@ impl Sock {
             Sock::Inet(s) => s.ready(events),
             Sock::Unix(s) => s.ready(events),
             Sock::Netlink(s) => s.ready(events),
+            Sock::Ping(s) => s.ready(events),
         }
     }
 
@@ -95,6 +99,7 @@ impl Sock {
             Sock::Inet(s) => s.activity(),
             Sock::Unix(s) => s.activity(),
             Sock::Netlink(s) => s.activity(),
+            Sock::Ping(s) => s.activity(),
         }
     }
 }
@@ -104,6 +109,20 @@ impl Process {
         match self.special_of(descriptor) {
             Some(fds::Special::Socket(s)) => Some(s),
             _ => None,
+        }
+    }
+
+    /// SO_RCVTIMEO of a socket in ticks; 0: none, or no socket.
+    pub(in super::super) fn receive_timeout(&mut self, descriptor: u64) -> u64 {
+        match self.sock_of(descriptor) {
+            Some(sock) => match &*sock {
+                Sock::Inet(s) => s.state.lock().timeout,
+                Sock::Ping(s) => s.timeout(),
+                Sock::Unix(_) | Sock::Netlink(_) => 0,
+            },
+            None => {
+                self.file(descriptor).and_then(|f| f.pipe.as_ref()).map_or(0, |e| e.timeout.load(Ordering::Acquire))
+            }
         }
     }
 
@@ -147,13 +166,22 @@ impl Process {
             // a datagram socket to a system logger that is not there
             AF_UNIX => return EPROTONOSUPPORT,
             AF_INET | AF_INET6 => match (what, protocol) {
+                // ping: echo requests only (ping.rs)
+                (SOCK_DGRAM | SOCK_RAW, ping::IPPROTO_ICMP | ping::IPPROTO_ICMPV6)
+                    if (protocol == ping::IPPROTO_ICMPV6) == (domain == AF_INET6) =>
+                {
+                    match ping::Ping::new(what == SOCK_RAW, domain == AF_INET6, nonblock, &self.shared.inet) {
+                        Ok(s) => Sock::Ping(s),
+                        Err(e) => return e,
+                    }
+                }
                 (SOCK_STREAM, 0 | 6) | (SOCK_DGRAM, 0 | 17) => {
                     match inet::Inet::new(what == SOCK_DGRAM, domain == AF_INET6, nonblock, &self.shared.inet) {
                         Ok(s) => Sock::Inet(s),
                         Err(e) => return e,
                     }
                 }
-                _ => return EPROTONOSUPPORT, // raw sockets (ping) and others
+                _ => return EPROTONOSUPPORT, // other raw sockets
             },
             netlink::AF_NETLINK if protocol == 0 && matches!(what, SOCK_RAW | SOCK_DGRAM) => {
                 Sock::Netlink(netlink::Netlink::new(nonblock, self.id as u32))
@@ -197,6 +225,7 @@ impl Process {
             Some(Sock::Inet(s)) => self.inet_connect(descriptor, s, &raw),
             Some(Sock::Unix(s)) => self.unix_connect(descriptor, s, &raw),
             Some(Sock::Netlink(_)) => netlink_address(&raw),
+            Some(Sock::Ping(s)) => s.connect(&raw),
             None => EISCONN,
         }
     }
@@ -212,6 +241,7 @@ impl Process {
                 Sock::Inet(s) => s.bind(&raw, &self.shared.loopback),
                 Sock::Unix(_) => self.unix_bind(&sock, &raw),
                 Sock::Netlink(_) => netlink_address(&raw),
+                Sock::Ping(s) => s.bind(&raw),
             },
             None => EINVAL,
         }
@@ -221,7 +251,7 @@ impl Process {
         match self.sock_of(descriptor).as_deref() {
             Some(Sock::Unix(s)) => s.listen(backlog),
             Some(Sock::Inet(s)) => self.inet_listen(s, backlog),
-            Some(Sock::Netlink(_)) => EOPNOTSUPP,
+            Some(Sock::Netlink(_) | Sock::Ping(_)) => EOPNOTSUPP,
             None => EINVAL,
         }
     }
@@ -255,7 +285,7 @@ impl Process {
                 }
                 self.close_on_exec(descriptor, flags & SOCK_CLOEXEC != 0)
             }
-            Some(Sock::Netlink(_)) => EOPNOTSUPP,
+            Some(Sock::Netlink(_) | Sock::Ping(_)) => EOPNOTSUPP,
             None => EINVAL,
         }
     }
@@ -268,7 +298,7 @@ impl Process {
             return match &*sock {
                 Sock::Inet(s) => s.shutdown(how),
                 Sock::Unix(_) => ENOTCONN,
-                Sock::Netlink(_) => EOPNOTSUPP,
+                Sock::Netlink(_) | Sock::Ping(_) => EOPNOTSUPP,
             };
         }
         // a connected pair: this descriptor stops writing, the peer sees the end once no copy writes
@@ -304,6 +334,7 @@ impl Process {
                 Sock::Inet(s) => s.waiting(),
                 Sock::Unix(_) => 0,
                 Sock::Netlink(s) => s.waiting(),
+                Sock::Ping(s) => s.waiting(),
             },
             None => self.file(descriptor)?.pipe.as_ref()?.pipe.bytes.lock().len(),
         };
@@ -319,6 +350,8 @@ pub(super) fn sock_name(sock: &Sock, peer: bool) -> Option<Vec<u8>> {
         Sock::Unix(_) if peer => None,
         Sock::Unix(s) => Some(unix::address_of(s.name().as_deref())),
         Sock::Netlink(s) => Some(netlink::address(if peer { 0 } else { s.pid })),
+        Sock::Ping(s) if peer => s.peer().map(|a| a.raw(s.v6)),
+        Sock::Ping(s) => Some(s.name().raw(s.v6)),
     }
 }
 
@@ -334,6 +367,7 @@ pub(super) fn sock_kind(sock: &Sock) -> (u64, u64) {
         Sock::Inet(s) => (if s.udp { SOCK_DGRAM } else { SOCK_STREAM }, family(s.v6)),
         Sock::Unix(s) => (if s.is_message() { SOCK_SEQPACKET } else { SOCK_STREAM }, AF_UNIX),
         Sock::Netlink(_) => (SOCK_RAW, netlink::AF_NETLINK),
+        Sock::Ping(s) => (if s.raw { SOCK_RAW } else { SOCK_DGRAM }, family(s.v6)),
     }
 }
 
@@ -359,7 +393,9 @@ fn netlink_address(raw: &[u8]) -> i64 {
 }
 
 pub(super) fn set_timeout(sock: Option<&Sock>, ticks: u64) {
-    if let Some(Sock::Inet(s)) = sock {
-        s.set_timeout(ticks);
+    match sock {
+        Some(Sock::Inet(s)) => s.set_timeout(ticks),
+        Some(Sock::Ping(s)) => s.set_timeout(ticks),
+        _ => {}
     }
 }

@@ -36,6 +36,10 @@ login, and `logout` ends the programs in the background.
   `linux curl http://127.0.0.1:8000/`. UDP stays within its run.
 - IPv6 sockets work: `::1`, IPv4 as `::ffff:a.b.c.d`, and a server on `::` takes IPv4 (with `IPV6_V6ONLY` it is one of
   loopback only). There is no IPv6 on the network: other addresses say "network unreachable".
+- `ping` works (ICMP ping sockets, datagram as iputils uses them and raw as busybox does): echo requests to one
+  machine at a time, and `127.0.0.1`, `::1` and the own address answer by themselves. The kernel chooses the
+  identifier on the wire, and nothing but echo requests leaves the machine. Errors on the way (unreachable, TTL
+  exceeded) are not told to the program, IPv6 beyond `::1` is unreachable, and `-t` (TTL) has no effect.
 - `ip addr`, `ip link`, `ip route` and `getifaddrs` (route netlink) show `lo` and the network card with its IPv4
   address, its default route and the route to its network; nothing can be changed.
 - A run holds at most 16 internet sockets, 4 of them open TCP connections (the kernel has 8 in all).
@@ -56,6 +60,9 @@ login, and `logout` ends the programs in the background.
 
 - `mmap` follows an address hint if nothing is there and it lies above the first 64 KiB of the program's window, below
   the stack and outside the room of the heap; else the kernel chooses (`MAP_FIXED_NOREPLACE`: it fails instead).
+- Everything runs as root: `setuid` and the like accept only that, `capget` reports all capabilities.
+- `alarm` and `setitimer`/`getitimer` with `ITIMER_REAL` send `SIGALRM` (to the accuracy of a timer tick, 10 ms);
+  the virtual and profiling timers and `timer_create` are not there.
 - `/proc` has a folder per process of the run (`ps`); other programs and the kernel's threads are not listed.
 - `statfs` and `/proc/mounts` (`df`) tell the volumes of the system. The free space is known for ext4, FAT32, XFS,
   btrfs and writable exFAT volumes; others show no size.
@@ -64,6 +71,6 @@ login, and `logout` ends the programs in the background.
 
 ## Not yet
 
-- IPv6 on the network, raw sockets (`ping`), `ip route get`, changing interfaces and routes.
-- `statfs` for 32-bit programs and an environment for them. Their sockets work, passing descriptors included
+- IPv6 on the network, raw sockets other than ping's (`traceroute`), `ip route get`, changing interfaces and routes.
+- `statfs` for 32-bit programs. Their sockets work, passing descriptors included
   (`socketcall` and the direct i386 numbers).

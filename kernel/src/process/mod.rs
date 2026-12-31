@@ -10,6 +10,7 @@
 //! linked at fixed addresses (ELF type EXEC, most older Linux binaries) run if they
 //! fit in `LOW_START..LOW_END`.
 
+mod alarm;
 mod devfs;
 mod elf32;
 mod environ;
@@ -263,9 +264,11 @@ struct Own {
     threads: Lock<Vec<task::Handle>>, // all but the first
     parent: Weak<Own>,    // who gets SIGCHLD when this process ends (fork)
     child_gone: AtomicU64, // the last child that ended: its id << 32 | exit code
+    alarm: AtomicU64,     // the tick at which SIGALRM is due, 0: none (alarm.rs)
+    alarm_interval: AtomicU64,
     image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
-    pages: AtomicUsize,   // pages of memory it holds (its `pages`), for the task manager
-    address: AtomicUsize, // where its `Process` lies: the `process` of its threads in `task::threads`
+    pages: AtomicUsize,         // pages of memory it holds (its `pages`), for the task manager
+    address: AtomicUsize,       // where its `Process` lies: the `process` of its threads in `task::threads`
     about: Lock<procdir::About>, // for /proc (procdir.rs)
 }
 

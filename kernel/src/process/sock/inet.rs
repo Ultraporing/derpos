@@ -63,7 +63,7 @@ pub(in super::super) struct Inet {
 
 impl Drop for Inet {
     fn drop(&mut self) {
-        self.count.sockets.fetch_sub(1, Ordering::AcqRel);
+        self.count.close();
         let state = self.state.lock().clone();
         if let Some(tcp) = state.tcp {
             net::tcp_abandon(tcp);
@@ -75,6 +75,21 @@ impl Drop for Inet {
         if self.udp && state.port != 0 {
             net::udp_release(state.port);
         }
+    }
+}
+
+impl Count {
+    /// Takes one of the run's places for an internet socket; false if none is free.
+    pub(super) fn open(&self) -> bool {
+        let free = self.sockets.fetch_add(1, Ordering::AcqRel) < PER_RUN;
+        if !free {
+            self.close();
+        }
+        free
+    }
+
+    pub(super) fn close(&self) {
+        self.sockets.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -91,8 +106,7 @@ fn network_port(port: u16) -> Result<(), i64> {
 
 impl Inet {
     pub(super) fn new(udp: bool, v6: bool, nonblock: bool, count: &Arc<Count>) -> Result<Inet, i64> {
-        if count.sockets.fetch_add(1, Ordering::AcqRel) >= PER_RUN {
-            count.sockets.fetch_sub(1, Ordering::AcqRel);
+        if !count.open() {
             return Err(EMFILE);
         }
         Ok(Inet {
