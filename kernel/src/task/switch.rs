@@ -5,7 +5,7 @@ use super::thread::{Link, State, Thread};
 use super::{control, kernel_root, load_root, mlfq, perf, spawn, stats};
 use crate::cpu::{self, Frame, features};
 use crate::paging;
-use core::ptr::null_mut;
+use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::Ordering;
 
 /// Called by the interrupt handler: returns the frame to resume.
@@ -30,15 +30,11 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     }
     // a suspended thread that would go back to user mode is parked, and the next one is looked for
     let next = loop {
-        let mut next = rq.pop(current, false);
-        if next.is_null() {
-            next = steal(cpu, cpus);
-        }
-        if next.is_null() {
-            break rq.idle;
-        }
+        let found = NonNull::new(rq.pop(current, false)).or_else(|| NonNull::new(steal(cpu, cpus)));
+        let Some(found) = found else { break rq.idle };
+        let next = found.as_ptr();
         // SAFETY: a thread that was just taken from a queue; its saved frame is current
-        let saved = if next == current { frame } else { unsafe { (*next).frame as *mut Frame } };
+        let saved = if next == current { frame } else { unsafe { found.as_ref() }.frame as *mut Frame };
         if !control::parks(&mut rq, next, saved) {
             break next;
         }
