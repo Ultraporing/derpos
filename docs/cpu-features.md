@@ -17,6 +17,8 @@ programs (they see the processor's own answer).
 | RDTSC, RDTSCP, RDPID, RDPRU | CR4.TSD off, TSC_AUX = processor number | none | CPUID |
 | UMONITOR, UMWAIT, TPAUSE | IA32_UMWAIT_CONTROL = 100000 (as Linux) | none | CPUID |
 | MCOMMIT | EFER.MCOMMIT | none | CPUID |
+| Alignment check (EFLAGS.AC) | CR0.AM | flags | `SIGBUS`, `STATUS_DATATYPE_MISALIGNMENT` |
+| Hardware breakpoints (Windows programs) | `SetThreadContext`, `CONTEXT_DEBUG_REGISTERS` | DR0 to DR3, DR6, DR7 | `EXCEPTION_SINGLE_STEP` |
 | BMI1, BMI2, ADX, POPCNT, LZCNT, MOVBE, CMPXCHG16B, RDRAND, RDSEED, CLFLUSH(OPT), CLWB, CLZERO, CLDEMOTE, PREFETCHW, MOVDIRI, MOVDIR64B, SERIALIZE, MONITORX, MWAITX | nothing needed | none | CPUID |
 
 Kernel safety: the kernel never relies on the program's GS base (only `syscall` entry and the way back to a 32 bit
@@ -26,7 +28,8 @@ with `EFAULT` because the program denied itself a key.
 
 AMX works as on Linux and Windows: a program asks first (without that the first tile instruction is `SIGILL` or
 `STATUS_ILLEGAL_INSTRUCTION`), the thread gets its large area at the first use, a signal frame grows only while tiles
-are in use (the frame records its size as Linux does), a new thread and a forked child start without tile data, and
+are permitted (the frame records size and features as Linux does), a new thread and a forked child start without tiles
+(data and configuration), and
 `execve` takes the permission back. The kernel's own vector code leaves tiles and PKRU alone.
 
 ## Not switched on
@@ -38,23 +41,41 @@ are in use (the frame records its size as Linux does), a new thread and a forked
 | CET shadow stacks, LAM | opt-in features of the system; not implemented |
 | MPX, LWP | withdrawn by the vendors |
 
+## Signals, exceptions and debug registers
+
+- A Linux signal handler starts with initial x87, vector, tile and protection key registers; its frame holds the
+  interrupted state for all components the process may use. A 32 bit frame has the FSAVE header in front of the
+  image, and what a handler changes there counts.
+- A Windows exception's CONTEXT has a CONTEXT_EX with the extended state (`GetXStateFeaturesMask`,
+  `SetXStateFeaturesMask`, `LocateXStateFeature`); continuing loads it. New 64 bit threads have DS and ES `0x2B`.
+- Debug registers: up to four breakpoints or watchpoints in the program's own addresses (no I/O breakpoints, no
+  general detect). Another thread gets them from its next task switch on, a suspended one before it starts. The kernel
+  ignores hits of its own accesses. `#DB` has a stack of its own, so a breakpoint held back by `mov ss` cannot run the
+  kernel on the program's stack.
+
 ## Differences from Linux and Windows
 
-- Windows exception handlers get x87 and SSE state in the CONTEXT, not the upper vector registers or tiles
-  (no `CONTEXT_XSTATE`, `InitializeContext`, `SetXStateFeaturesMask`).
-- The `fpstate` of a 32 bit Linux program's signal frame is the XSAVE image without the old FSAVE header in front.
+- `GetThreadContext` and `SetThreadContext` know the debug registers only; a request for other parts fails with
+  `ERROR_NOT_SUPPORTED`, as a running thread cannot be stopped (`SuspendThread`). `InitializeContext` and
+  `CopyContext` are missing.
+- RDPMC faults. Linux allows it to a process that maps a hardware performance event; DerpOS has no `perf_event_open`
+  and no performance counter driver.
+- Linux programs have no hardware breakpoints (no `ptrace`, no `perf_event_open`).
 - `ARCH_REQ_XCOMP_GUEST_PERM` and shadow stack calls of `arch_prctl` are not there.
 
 ## Guests
 
-Virtual machines see an allow list ([guest.md](guest.md)): x87 to AVX2 and the instructions without state of their
-own. AVX-512, AMX, protection keys and WAITPKG are not offered to guests yet. DOS programs are told of FPU, TSC, CX8,
-CMOV and MMX.
+Virtual machines see an allow list ([guest.md](guest.md)): x87 to AVX2, AVX-512, protection keys, the instructions
+without state of their own, and WAITPKG under VT-x. AMX is not offered to guests: it needs XFD and its MSRs
+virtualised and the tile state loaded around each entry, and none of that could run anywhere here. DOS programs are
+told of FPU, TSC, CX8, CMOV and MMX.
 
 ## Tests
 
 `derptool regress --only cpu-isa` runs `hello-std isa` and `hello-winstd isa`: each instruction that CPUID names in a
 child of its own, then the state tests, on QEMU `max` (two processors) and `core2duo`, and on Bochs' Sapphire Rapids
-when `BOCHS_DIR` is set. QEMU's software emulation has no AVX-512, WAITPKG, APX or AMX. Bochs 3.1 reports neither
+when `BOCHS_DIR` is set. The 32 bit signal frame and CONTEXT are checked by the `stick` group (`XLIBC.ELF`,
+`Z32C.EXE`), guest protection keys by `vmtest` (AMD-V). Guest AVX-512 and WAITPKG have not run (no emulator here
+offers them to a guest), and QEMU does not check alignment (Bochs does). QEMU's software emulation has no AVX-512, WAITPKG, APX or AMX. Bochs 3.1 reports neither
 AMX nor protection keys and refuses the tile bits in XCR0, so **none of the AMX code (XFD, `#NM`, permission, large
 areas, signal frames with tiles) has ever run**: it waits for a real Intel processor (hardware test list).
