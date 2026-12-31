@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A disk that takes longer than 10 s is no longer given up: AHCI and NVMe wait 30 s, a cache flush on AHCI 60 s.
 - Debuggers and profilers (#94): Linux programs have `ptrace` (64 and 32 bit: attach, system call stops, registers
   with XSAVE state and debug registers, single steps, breakpoints, memory, forks and threads), the `perf_event_open`
   ring buffer with sampling, events of a whole CPU behind the new setting `security.perf_event_paranoid`, and the
