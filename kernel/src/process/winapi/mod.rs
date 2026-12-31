@@ -77,7 +77,7 @@ pub(super) struct State {
     cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
     pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
     priority_class: u32,                // SetPriorityClass: 0 is the normal class (sysinfo.rs)
-    sockets: u32,                       // WSAStartup calls not yet matched by WSACleanup (winsock.rs)
+    wsa: winsock::Wsa,                  // Winsock (winsock/)
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
     cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
     key_mods: u8,                       // Shift, Ctrl and Alt of the last key message the program took
@@ -91,6 +91,11 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Was the socket closed that the calling thread waits for?
+    pub(in crate::process) fn wait_closed(&self) -> bool {
+        self.wsa.cancelled(crate::task::current_tid())
+    }
+
     /// The program ends: its sound devices close.
     pub(in crate::process) fn end_sound(&mut self) {
         self.waves = Default::default();
@@ -156,7 +161,7 @@ mod multimedia;
 mod namedpipes;
 mod notifycalls;
 mod ntpipes;
-mod ordinals;
+pub(super) mod ordinals;
 mod overlapped;
 mod pathinfo;
 pub(super) mod paths;

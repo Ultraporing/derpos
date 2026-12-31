@@ -116,7 +116,7 @@ impl Process {
     }
 
     /// Bytes to the socket `descriptor`, to `to` if given.
-    fn send_data(&mut self, descriptor: u64, data: Vec<u8>, to: Option<&[u8]>, flags: u64) -> i64 {
+    pub(super) fn send_data(&mut self, descriptor: u64, data: Vec<u8>, to: Option<&[u8]>, flags: u64) -> i64 {
         if let Some(sock) = self.sock_of(descriptor) {
             return match &*sock {
                 Sock::Inet(s) => self.inet_send(s, &data, to, flags),
@@ -139,7 +139,7 @@ impl Process {
     }
 
     /// Receives into the vectors: the bytes stored, the sender's address and whether a datagram was cut.
-    fn receive_into(
+    pub(super) fn receive_into(
         &mut self,
         descriptor: u64,
         vectors: &[(u64, u64)],

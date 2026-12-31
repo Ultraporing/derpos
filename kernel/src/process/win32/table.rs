@@ -1,10 +1,12 @@
 //! The functions a 32 bit program and its DLLs can import: how many 32 bit arguments each takes (it removes them
 //! itself) and which of them are addresses (bit n: argument n). Here KERNEL32's; USER32's and GDI32's are in
 //! `table_gui.rs`, with COMCTL32's, and
-//! WINMM's in `table_winmm.rs`. A function's number is its place in the five lists, one after the other.
+//! WINMM's in `table_winmm.rs`, WS2_32's in `table_ws2.rs`. A function's number is its place in the six lists, one after the other.
 
 use super::table_gui::{COMCTL32, GDI32, USER32};
 use super::table_winmm::WINMM;
+use super::table_ws2::WS2;
+use crate::process::winapi::ordinals;
 
 pub(super) struct Function {
     pub name: &'static str,
@@ -19,7 +21,7 @@ pub(super) const fn f(name: &'static str, arguments: u8, pointers: u16) -> Funct
 }
 
 pub(super) fn functions() -> impl Iterator<Item = &'static Function> {
-    KERNEL32.iter().chain(USER32).chain(GDI32).chain(COMCTL32).chain(WINMM)
+    KERNEL32.iter().chain(USER32).chain(GDI32).chain(COMCTL32).chain(WINMM).chain(WS2)
 }
 
 pub(super) fn get(number: u32) -> Option<&'static Function> {
@@ -39,7 +41,13 @@ pub(super) fn find(dll: &str, name: &str) -> Option<usize> {
         "gdi32" => (KERNEL32.len() + USER32.len(), GDI32),
         "comctl32" => (KERNEL32.len() + USER32.len() + GDI32.len(), COMCTL32),
         "winmm" => (KERNEL32.len() + USER32.len() + GDI32.len() + COMCTL32.len(), WINMM),
+        "ws2_32" | "wsock32" => (KERNEL32.len() + USER32.len() + GDI32.len() + COMCTL32.len() + WINMM.len(), WS2),
         _ => return None,
+    };
+    // the two Winsock DLLs are imported by number, too
+    let name = match name.strip_prefix('#') {
+        Some(number) => ordinals::known(dll, number.parse().ok()?)?,
+        None => name,
     };
     Some(before + list.iter().position(|f| f.name == name)?)
 }

@@ -23,6 +23,7 @@ mod memtime;
 mod menus;
 mod msgbox;
 mod names;
+mod net;
 mod once;
 mod overlapped;
 mod pipecalls;
@@ -92,6 +93,8 @@ fn main() {
         Some("crt") => crt::run(),
         Some("sysext") => sysext::run(),
         Some("wsock") => wsock::run(),
+        Some("net") => net::run(&args[2], &args[3]),
+        Some("netserve") => net::serve(&args[2]),
         Some("sysui") => sysui::run(),
         Some("menus") => menus::run(),
         Some("keys") => keys::run(),

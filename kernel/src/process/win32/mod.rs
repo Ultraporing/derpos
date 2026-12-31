@@ -20,6 +20,7 @@ mod stubs;
 mod table;
 mod table_gui;
 mod table_winmm;
+mod table_ws2;
 mod threads;
 
 pub(super) use image::is_pe32;

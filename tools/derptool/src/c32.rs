@@ -39,7 +39,7 @@ pub fn available() -> bool {
 }
 
 /// The programs: their source and what their file is called.
-pub const PROGRAMS: [(&str, &str); 2] = [("c32.c", "Z32C.EXE"), ("c32eh.cpp", "Z32EH.EXE")];
+pub const PROGRAMS: [(&str, &str); 3] = [("c32.c", "Z32C.EXE"), ("c32eh.cpp", "Z32EH.EXE"), ("c32net.c", "Z32NET.EXE")];
 
 /// Writes the program of `source` to `work`. None if there is no compiler; an error if there is one and it fails.
 pub fn build(root: &Path, work: &Path, source: &str, name: &str) -> Option<Result<PathBuf, String>> {
