@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Native DerpOS SDK 0.1 (#315, part): "DerpOS Native ABI 1" (static ELF with a DerpOS mark), the Rust library libderp and a template test program (target `x86_64-unknown-none`), `native <program>`, and `testreport`, which runs native tests and writes a report without private data for the new test report issue form ([docs/sdk.md](docs/sdk.md)). A program marked with a newer ABI is refused.
+- `derptool lxbuild gpu`: builds Linux's DRM core, `virtio-gpu` and the virtio core and lists what the driver layer
+  still lacks for them (#321, docs/linux-drivers.md). No GPU driver runs yet.
 - Windows programs (#240, part), 64 and 32 bit: scroll bars (`WS_HSCROLL`, `WS_VSCROLL`, `SCROLLBAR` controls, `SetScrollInfo` and friends), tab controls, list views (report), editable combo boxes, focus messages (`WM_SETFOCUS`, `WM_ACTIVATE`, `EN_SETFOCUS` and the like), `WM_GETMINMAXINFO`, and `ShowWindow` hides and shows controls.
 - Desktop follow-ups (#69): in German the explorer's right-click menus, status line, message boxes (Properties, refused mounts, read-only), passphrase and alias boxes, type column and places are translated too (messages of drivers stay English). Over the terminal's and the editor's text the pointer is a text cursor, and the rat theme's arrow has a curled tail.
 - XFS writing (#271): volumes as `mkfs.xfs` 7 makes them by default, with parent pointers and the metadata directory, are written. Names are kept in the parent pointers of each file; a file whose names or attributes no longer fit into its inode (many hard links, large attributes) cannot be renamed or lose one of several names. Checked with `xfs_repair -n` and Linux mounts, also after sampled power cuts.
