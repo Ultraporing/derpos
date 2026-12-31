@@ -45,11 +45,17 @@ fn translate(call: &Call, id: u32, event: native::Event) -> Option<Message> {
 
 /// The next message; with `wait` it sleeps until there is one.
 pub(super) fn next(call: &mut Call, only: u16, wait: bool) -> Option<Option<Message>> {
+    fetch(call, only, wait, native::next_message)
+}
+
+type Source = fn(u32, Option<u32>, u64) -> Option<(u32, native::Event)>;
+
+fn fetch(call: &mut Call, only: u16, wait: bool, source: Source) -> Option<Option<Message>> {
     let owner = call.process.id;
     let filter = call.process.win16.as_ref()?.windows.window(only).map(|w| w.0);
     let quit = |code| Message { hwnd: 0, message: WM_QUIT as u16, wparam: code, lparam: 0, mods: 0 };
     loop {
-        if let Some((id, event)) = native::next_message(owner, filter, cpu::ticks()) {
+        if let Some((id, event)) = source(owner, filter, cpu::ticks()) {
             return Some(Some(translate(call, id, event)?));
         }
         if let Some(code) = call.process.win16.as_ref()?.windows.quit {
@@ -88,9 +94,11 @@ fn get_message(call: &mut Call) -> Option<u32> {
     Some((message.message as u32 != WM_QUIT) as u32)
 }
 
+/// PeekMessage(message, window, first, last, flags): without PM_REMOVE the message stays in the queue.
 fn peek_message(call: &mut Call) -> Option<u32> {
-    let (only, at) = (call.word(6)?, call.far(8)?);
-    let Some(message) = next(call, only, false)? else { return Some(0) };
+    let (flags, only, at) = (call.word(0)?, call.word(6)?, call.far(8)?);
+    let source: Source = if flags & 1 != 0 { native::next_message } else { native::first_message };
+    let Some(message) = fetch(call, only, false, source)? else { return Some(0) };
     put_message(call, at, &message)?;
     Some(1)
 }
@@ -126,11 +134,20 @@ fn dispatch_message(call: &mut Call) -> Option<u32> {
 }
 
 fn send_message(call: &mut Call) -> Option<u32> {
+    if dialog::returned(call)? {
+        return Some(call.registers.bx as u32);
+    }
     let (lparam, wparam, message, handle) = (call.long(0)?, call.word(4)?, call.word(6)?, call.word(8)?);
     if controls::native_of(call, handle).is_some() {
         return controls::message(call, handle, message, wparam, lparam);
     }
-    if let Some((_, procedure)) = call.process.win16.as_ref()?.windows.window(handle) {
+    let windows = &call.process.win16.as_ref()?.windows;
+    let Some((id, procedure)) = windows.window(handle) else { return Some(0) };
+    // as with DispatchMessage: a modeless dialog that leaves WM_CLOSE alone is cancelled
+    if message as u32 == WM_CLOSE && windows.is_modeless(handle) {
+        dialog::watch(call, id);
+        call.enter(Enter::again(procedure, (handle, message, wparam, lparam)));
+    } else {
         call.enter(Enter::new(procedure, (handle, message, wparam, lparam), None));
     }
     Some(0)

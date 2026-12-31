@@ -276,7 +276,8 @@ goes on at the procedure on the program's own stack, which returns into the call
 - Modal dialogs: `DialogBox`, `DialogBoxParam` and `EndDialog` from a dialog template, with Tab, the arrows, Enter,
   Escape and mnemonics. A dialog unit is 2 by 2 pixels.
 - Modeless dialogs: `CreateDialog`, `CreateDialogParam` and `IsDialogMessage`; `WM_CLOSE` that the dialog does not
-  handle cancels it.
+  handle cancels it. Destroying a window destroys its modeless dialogs. A dialog is shown even if its template lacks
+  `WS_VISIBLE` (`ShowWindow` does nothing yet).
 - Accelerators: `LoadAccelerators`, `TranslateAccelerator` and `GetKeyState` (Shift, Ctrl, Alt, as they were with the
   last message).
 - Resources: `FindResource`, `LoadResource`, `LockResource`, `SizeofResource` and `FreeResource`, by number or name;

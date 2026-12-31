@@ -4,6 +4,7 @@
 use super::api::{Call, Enter, Function, function};
 use super::resources::{self, Name};
 use crate::gui::native::{self, WM_CHAR, WM_COMMAND, WM_KEYDOWN, WM_SYSCHAR, WM_SYSKEYDOWN};
+use crate::gui::native_menu::{self as menus, MF_DISABLED, MF_GRAYED};
 use crate::input::Mods;
 
 pub(super) const API: &[Function] = &[
@@ -53,6 +54,12 @@ fn command(table: &[u8], message: u32, key: u16, mods: u8) -> Option<u16> {
     None
 }
 
+fn grayed(call: &Call, window: u32, command: u16) -> bool {
+    let menu = native::peek(window, |w| w.menu).unwrap_or(0);
+    let found = menus::find(call.process.id as u32, menu, command as u64, 0);
+    found.is_some_and(|(menu, at)| menus::items(menu).get(at).is_some_and(|i| i.flags & (MF_GRAYED | MF_DISABLED) != 0))
+}
+
 /// TranslateAccelerator(window, table, message): 1 if the message was a command of the table.
 fn translate(call: &mut Call) -> Option<u32> {
     let (at, table, handle) = (call.far(0)?, call.word(4)?, call.word(6)?);
@@ -64,8 +71,8 @@ fn translate(call: &mut Call) -> Option<u32> {
     let mods = windows.mods;
     let found = resources::by_handle(call, table).and_then(|r| command(r.data(), message, key, mods));
     let Some(found) = found else { return Some(0) };
-    // a window behind a modal dialog gets no commands
-    if native::peek(id, |w| w.disabled) == Some(false) {
+    // a window behind a modal dialog gets no commands, nor does a grayed or disabled item of the window's menu
+    if native::peek(id, |w| w.disabled) == Some(false) && !grayed(call, id, found) {
         call.enter(Enter::new(procedure, (handle, WM_COMMAND as u16, found, 1 << 16), Some(1)));
     }
     Some(1)

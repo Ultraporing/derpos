@@ -8,9 +8,9 @@ use Push::{Arg, Far, Mem, Text, Word};
 
 const KERNEL: u16 = 1;
 
-/// Ctrl+O is command 101, F5 command 102.
+/// Ctrl+O is command 101, F6 command 103, F5 command 102.
 fn accelerators() -> Vec<u8> {
-    vec![0x09, b'O', 0, 101, 0, 0x81, 0x74, 0, 102, 0]
+    vec![0x09, b'O', 0, 101, 0, 0x01, 0x75, 0, 103, 0, 0x81, 0x74, 0, 102, 0]
 }
 
 impl Program {
@@ -147,7 +147,8 @@ pub fn loaded() -> Vec<u8> {
 
 /// `ZNEMDL.EXE`: a window with a modeless dialog, served by `IsDialogMessage`, and accelerators. The dialog is sent
 /// `WM_CLOSE`, which it does not handle: it gets `IDCANCEL`. OK destroys it. Then Ctrl+O makes it again, this time
-/// served by `DispatchMessage`; F5 moves the window and ends the program with exit code 9.
+/// served by `SendMessage` and `DispatchMessage`. F6 is the accelerator of a grayed menu item and does nothing. F5 moves
+/// the window; its `WM_SIZE` makes a third dialog and destroys the window, which takes the dialog along; exit code 9.
 pub fn modeless() -> Vec<u8> {
     let mut p = Program { data: vec![0; 16], ..Program::default() };
     let (tab, button) = (0x5001_0000u32, 0x80u8);
@@ -164,6 +165,8 @@ pub fn modeless() -> Vec<u8> {
     let (buffer, name) = (p.room_for(80), p.room_for(32));
     let (main, dialog, first) = (p.room_for(2), p.room_for(2), p.room_for(2));
     let (table, second) = (p.room_for(2), p.room_for(2));
+    let (menu, item) = (p.room_for(2), p.text("grayed"));
+    let (moved, sized) = (p.text("win16: moved\n"), p.text("win16: sized\n"));
 
     p.put(&[0x31, 0xED, 0x55]); // xor bp, bp; push bp
     p.call(Target::Import(KERNEL, 91)); // InitTask
@@ -185,6 +188,21 @@ pub fn modeless() -> Vec<u8> {
     p.store_ax(main);
     p.api(177, &[Word(1), Word(0), Word(9)]);
     p.store_ax(table);
+    // a menu whose item 103 is grayed
+    p.api(151, &[]);
+    p.store_ax(menu);
+    p.api(411, &[Mem(menu), Word(1), Word(103), Text(item)]);
+    p.api(158, &[Mem(main), Mem(menu)]);
+    // PM_NOREMOVE leaves the message in the queue
+    p.api(110, &[Mem(main), Word(0x0400), Word(7), Word(0), Word(0)]);
+    for remove in [0, 1] {
+        p.word(&[0xC7, 0x06], message + 2);
+        p.put(&[0, 0]);
+        p.api(109, &[Text(message), Mem(main), Word(0), Word(0), Word(remove)]);
+        p.expect(1);
+        p.word(&[0xA1], message + 2);
+        p.expect(0x0400);
+    }
     // CreateDialogParam(1, MAKEINTRESOURCE(5), main, procedure, 1)
     let create = |p: &mut Program, parameter: u16| -> usize {
         p.put(&[0x6A, 0x01, 0x6A, 0x00, 0x6A, 0x05]);
@@ -235,16 +253,34 @@ pub fn modeless() -> Vec<u8> {
     // the handle of the destroyed dialog is used again
     p.word(&[0x3B, 0x06], first); // cmp ax, [first]
     p.jne_fail();
-    p.api(110, &[Mem(first), Word(0x0010), Word(0), Word(0), Word(0)]); // PostMessage(WM_CLOSE)
+    p.api(111, &[Mem(first), Word(0x0010), Word(0), Word(0), Word(0)]); // SendMessage(WM_CLOSE)
     answer(&mut p, 0);
     p.land(not_open);
     let not_move = command(&mut p, 102);
     p.api(56, &[Arg(14), Word(30), Word(40), Word(300), Word(160), Word(1)]); // MoveWindow
     p.expect(1);
     p.debug("win16: accelerator f5\n");
-    p.api(6, &[Word(9)]);
     answer(&mut p, 0);
     p.land(not_move);
+    let not_grayed = command(&mut p, 103);
+    p.api(6, &[Word(1)]); // PostQuitMessage: a grayed item gives no command
+    p.land(not_grayed);
+    answer(&mut p, 0);
+    p.land(next);
+    let next = is(&mut p, 0x0003); // WM_MOVE
+    p.say(moved);
+    answer(&mut p, 0);
+    p.land(next);
+    let next = is(&mut p, 0x0005); // WM_SIZE
+    p.say(sized);
+    let third_at = create(&mut p, 3);
+    p.api(53, &[Arg(14)]); // DestroyWindow
+    p.expect(1);
+    answer(&mut p, 0);
+    p.land(next);
+    let next = is(&mut p, 0x0002); // WM_DESTROY
+    p.debug("win16: main destroyed\n");
+    p.api(6, &[Word(9)]);
     answer(&mut p, 0);
     p.land(next);
     for at in [14, 12, 10, 8, 6] {
@@ -254,7 +290,7 @@ pub fn modeless() -> Vec<u8> {
     p.put(&[0x5E, 0x5D, 0xCA, 10, 0]);
 
     let procedure = p.code.len() as u16;
-    for at in [procedure_at, second_at] {
+    for at in [procedure_at, second_at, third_at] {
         p.code[at..at + 2].copy_from_slice(&procedure.to_le_bytes());
     }
     p.put(&[0x55, 0x89, 0xE5, 0x56]);
@@ -273,6 +309,14 @@ pub fn modeless() -> Vec<u8> {
     p.word(&[0x83, 0x3E], second); // cmp word [second], 0
     p.put(&[0]);
     let stays = p.jump(0x84);
+    // the second dialog: cancelled by SendMessage, then by a posted WM_CLOSE, then destroyed
+    p.word(&[0xFF, 0x06], second);
+    p.word(&[0x83, 0x3E], second);
+    p.put(&[2]);
+    let posted = p.jump(0x85);
+    p.api(110, &[Arg(14), Word(0x0010), Word(0), Word(0), Word(0)]);
+    answer(&mut p, 1);
+    p.land(posted);
     p.api(53, &[Arg(14)]);
     p.debug("win16: second closed\n");
     p.land(stays);
@@ -288,6 +332,10 @@ pub fn modeless() -> Vec<u8> {
     p.debug("win16: modeless destroyed\n");
     answer(&mut p, 1);
     p.land(not_ok);
+    answer(&mut p, 0);
+    p.land(next);
+    let next = is(&mut p, 0x0002); // WM_DESTROY
+    p.debug("win16: dialog destroyed\n");
     answer(&mut p, 0);
     p.land(next);
     answer(&mut p, 0);

@@ -24,6 +24,7 @@ pub mod native_keys;
 pub mod native_menu;
 pub mod native_mouse;
 pub mod native_place;
+mod native_queue;
 mod native_widgets;
 mod pointer;
 mod present;

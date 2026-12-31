@@ -25,7 +25,7 @@ pub(super) const API: &[Function] = &[
 
 /// The functions that are called again after their procedure has run.
 pub(super) fn loops(ordinal: u16) -> bool {
-    matches!(ordinal, 87 | 90 | 114 | 239)
+    matches!(ordinal, 53 | 87 | 90 | 107 | 111 | 114 | 239)
 }
 
 /// Dialogs one program may have open at once, one inside the other.
@@ -52,8 +52,9 @@ pub(super) struct Modal {
     /// The window disabled for it, 0 for none.
     owner: u32,
     ended: Option<u16>,
-    /// What the procedure was given last.
+    /// What the procedure was given last, and the window of the dialog it was for.
     last: u32,
+    target: u32,
 }
 
 impl Modal {
@@ -197,7 +198,8 @@ fn start(call: &mut Call, name: Far, parent: u16, procedure: Far, param: u32) ->
     native::with(window, |w| w.owner_window = parent);
     let stack = (call.ss, call.sp);
     let owner = if was_enabled { parent } else { 0 };
-    let modal = Modal { stack, handle, window, owner, ended: None, last: WM_INITDIALOG as u32 };
+    let (last, target) = (WM_INITDIALOG as u32, window);
+    let modal = Modal { stack, handle, window, owner, ended: None, last, target };
     call.process.win16.as_mut()?.windows.modals.push(modal);
     call.enter(Enter::again(procedure, (handle, WM_INITDIALOG, first, param)));
     Some(0)
@@ -219,7 +221,7 @@ fn close(call: &mut Call, at: usize, result: u16) -> Option<u32> {
 /// What Windows does with a message the procedure did not handle, as far as a dialog needs it.
 fn after(call: &mut Call, at: usize) -> Option<()> {
     let modal = &call.process.win16.as_ref()?.windows.modals[at];
-    let (window, last, handled) = (modal.window, modal.last, call.registers.bx != 0);
+    let (window, last, target, handled) = (modal.window, modal.last, modal.target, call.registers.bx != 0);
     match last {
         m if m == WM_INITDIALOG as u32 && handled => {
             native::with(window, |w| {
@@ -227,7 +229,7 @@ fn after(call: &mut Call, at: usize) -> Option<()> {
                 w.cues = true;
             });
         }
-        WM_CLOSE if !handled => native::post(window, WM_COMMAND, IDCANCEL, 0),
+        WM_CLOSE if !handled => native::post(target, WM_COMMAND, IDCANCEL, 0),
         _ => {}
     }
     Some(())
@@ -266,9 +268,12 @@ fn step(call: &mut Call, at: usize) -> Option<u32> {
             procedure = Far::from(lparam);
             lparam = 0;
         }
-        // only the dialog's own messages count for what happens after its procedure
+        // only the dialog's own messages count for what happens after its procedure, and the close box of a modeless
+        // one, which works while this one is open
+        let cancel = message_number == WM_CLOSE && windows.is_modeless(hwnd);
         let modal = &mut call.process.win16.as_mut()?.windows.modals[at];
-        modal.last = if hwnd == modal.handle { message_number } else { 0 };
+        modal.last = if hwnd == modal.handle || cancel { message_number } else { 0 };
+        modal.target = id;
         call.enter(Enter::again(procedure, (hwnd, message, wparam, lparam)));
         return Some(0);
     }
