@@ -56,8 +56,10 @@ int main(int argc, char **argv) {
     glClear(GL_COLOR_BUFFER_BIT);
 
     GLuint program = glCreateProgram();
-    glAttachShader(program, shader(GL_VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }"));
-    glAttachShader(program, shader(GL_FRAGMENT_SHADER, "void main() { gl_FragColor = vec4(0., 1., 0., 1.); }"));
+    const char *vertex = "attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }";
+    const char *fragment = "void main() { gl_FragColor = vec4(0., 1., 0., 1.); }";
+    glAttachShader(program, shader(GL_VERTEX_SHADER, vertex));
+    glAttachShader(program, shader(GL_FRAGMENT_SHADER, fragment));
     glBindAttribLocation(program, 0, "p");
     glLinkProgram(program);
     glUseProgram(program);

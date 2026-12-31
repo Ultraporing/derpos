@@ -484,7 +484,7 @@ impl Process {
             2 => size.unwrap_or_else(|| file.len()) as usize,
             _ => return EINVAL,
         };
-        let limit = if file.ranged.is_some() { i64::MAX } else { FILE_LIMIT as i64 };
+        let limit = if file.ranged.is_some() || size.is_some() { i64::MAX } else { FILE_LIMIT as i64 };
         match (base as i64).checked_add(offset as i64) {
             Some(at) if (0..=limit).contains(&at) => {
                 file.set_at(at as usize);

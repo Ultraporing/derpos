@@ -1,6 +1,6 @@
-//! `hello-std dri [sysfs|card|show|hostile|security|budget|hold]`: the DRM device nodes (/dev/dri) with Linux's ABI: render node, dumb buffers,
-//! mmap, modesetting and page flips, fences (syncobj, sync_file), dma-buf. The same calls work on Linux (from a text
-//! console). Needs a driver: on DerpOS `display linux`.
+//! `hello-std dri [sysfs|card|show|hostile|security|budget|hold]`: the DRM device nodes (/dev/dri) with Linux's
+//! ABI: render node, dumb buffers, mmap, modesetting and page flips, fences (syncobj, sync_file), dma-buf. The same
+//! calls work on Linux (from a text console). Needs a driver: on DerpOS `display linux`.
 
 mod abi;
 mod card;
