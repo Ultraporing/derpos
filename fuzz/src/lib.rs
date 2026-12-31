@@ -22,4 +22,10 @@ pub mod cpu {
     }
     pub fn cli() {}
     pub fn sti() {}
+    pub mod features {
+        pub const KERNEL_VECTORS: u64 = 0xE7;
+        pub fn size_of_mask(_mask: u64) -> usize {
+            0
+        }
+    }
 }

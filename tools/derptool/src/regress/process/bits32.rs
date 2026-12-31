@@ -136,6 +136,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     );
     let signals = [
         "libc: frames ok",
+        "libc: handler registers ok",
         "libc: sigreturn sanitised ok",
         "libc: sigmask ok",
         "libc: sigaltstack ok",
@@ -222,6 +223,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "c32: gone 1",
         "c32: atexit ran",
         "c32: threads ok",
+        "c32: registers ok",
         "exit code 7",
     ];
     r.check(

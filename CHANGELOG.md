@@ -3,6 +3,13 @@
 ## Unreleased
 
 - No small fixed limits (#330, [docs/limits.md](docs/limits.md)): memory of a program, threads, open files, `/tmp`, image and segment sizes, driver pages and contiguous DMA memory come from the installed RAM; device BARs are mapped whole; a page of program memory no longer costs two. The new shell command `limits` shows, checks and grants them.
+- CPU: programs can use the instructions their processor has (#94): FSGSBASE, protection keys (with `pkey_*`), AMX
+  (permission as on Linux and Windows, XSAVE area sized from CPUID, signal frames; untested: no emulator here has it), WAITPKG,
+  RDPID, APX state; hardware capabilities in the auxiliary vector, `/proc/cpuinfo` flags, `IsProcessorFeaturePresent`
+  ([docs/cpu-features.md](docs/cpu-features.md)). Fork and clone hand on the registers, 64 bit threads keep their
+  data selectors. Task state as on Linux and Windows: XSTATE in the CONTEXT of Windows exceptions, FSAVE header in
+  32 bit signal frames, handlers start with initial registers, alignment check (CR0.AM), DS and ES of new Windows
+  threads, hardware breakpoints by `SetThreadContext`; guests are offered AVX-512, protection keys and WAITPKG.
 - Windows programs have a network (#312): Winsock (`ws2_32`, `wsock32`; 32 and 64 bit) with TCP and UDP sockets, loopback, non-blocking mode, `select`, `WSAPoll`, event objects, `getaddrinfo` and `gethostbyname`, on the sockets and with the rights and limits of Linux programs (`run --listen` to be reached from the network). Not yet: `WSAAsyncSelect`, overlapped socket I/O, 16-bit winsock.
 - Native DerpOS SDK 0.1 (#315, part): "DerpOS Native ABI 1" (static ELF with a DerpOS mark), the Rust library libderp and a template test program (target `x86_64-unknown-none`), `native <program>`, and `testreport`, which runs native tests and writes a report without private data for the new test report issue form ([docs/sdk.md](docs/sdk.md)). A program marked with a newer ABI is refused.
 - btrfs (#202): a positional read looks up only the extents around the range, so a healthy file of more than about a million extents is read instead of being reported as a damaged volume. Writing or removing such a file is still refused.

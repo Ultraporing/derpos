@@ -301,12 +301,14 @@ impl Process {
         }
     }
 
-    /// The rights of a mapped page become exactly `protection`.
-    fn set_rights(&mut self, page: u64, protection: u64) {
+    /// The rights of a mapped page become exactly `protection`, and its protection key `key` if there is one: in one
+    /// write, so that no thread sees the new rights with the old key.
+    fn set_rights(&mut self, page: u64, protection: u64, key: Option<u64>) {
         let Some(entry) = self.mapped(page) else { return };
         // a read only view of another block stays read only
         let protection = if entry & ALIAS != 0 { protection & !2 } else { protection };
-        let mut new = leaf(entry & ADDRESS, protection) | (entry & ALIAS);
+        let key = key.map_or(entry & KEY, |key| key << 59);
+        let mut new = leaf(entry & ADDRESS, protection) | (entry & ALIAS) | key;
         if entry & PRESENT == 0 {
             new &= !PRESENT; // a guard page of a stack stays one
         }
@@ -318,6 +320,11 @@ impl Process {
 
     /// mprotect: the pages get exactly these rights. All of them have to be mapped.
     pub(super) fn protect(&mut self, address: u64, length: u64, protection: u64) -> i64 {
+        self.protect_keyed(address, length, protection, None)
+    }
+
+    /// `protect` that also gives the pages a protection key.
+    pub(super) fn protect_keyed(&mut self, address: u64, length: u64, protection: u64, key: Option<u64>) -> i64 {
         if address % PAGE != 0 {
             return EINVAL;
         }
@@ -325,7 +332,7 @@ impl Process {
         if (0..pages).any(|i| self.mapped(address + i * PAGE).is_none()) {
             return ENOMEM;
         }
-        (0..pages).for_each(|i| self.set_rights(address + i * PAGE, protection));
+        (0..pages).for_each(|i| self.set_rights(address + i * PAGE, protection, key));
         if self.flush_pages(address, pages) { 0 } else { ENOMEM }
     }
 
@@ -335,7 +342,7 @@ impl Process {
         for i in 0..pages {
             let page = start + i * PAGE;
             if self.mapped(page).is_some() {
-                self.set_rights(page, protection);
+                self.set_rights(page, protection, None);
             } else if !self.fill(page, 1, protection) {
                 return false;
             }

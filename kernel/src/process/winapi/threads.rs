@@ -127,7 +127,7 @@ impl Process {
         let mut frame = Frame::user(entry, top - 0x28);
         frame.saved[12] = parameter; // rcx
         let pointer = self as *mut Process as usize;
-        let (handle, tid) = task::spawn_frame(frame, self.root, pointer, 0, done, block);
+        let (handle, tid) = task::spawn_win64(frame, self.root, pointer, done, block);
         self.own.live.fetch_add(1, Ordering::AcqRel);
         self.own.targets.add(tid, handle.clone()); // thread snapshots list it (toolhelp.rs)
         self.own.threads.lock().push(handle);

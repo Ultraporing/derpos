@@ -5,7 +5,7 @@ use super::rq::{HINTS, IDLE, RQ, count, this_cpu, with_local};
 use super::thread::{Link, State, Thread, User, first_frame, new_stack};
 use super::vector::VectorState;
 use super::{Job, kernel_root, load_root, yield_now};
-use crate::cpu::{self, Frame};
+use crate::cpu::{self, Frame, features};
 use crate::sync::Lock;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -125,12 +125,26 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
 
 /// A thread that starts in user mode with the page tables `root`.
 pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> (Handle, u32) {
-    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base)
+    start_user(
+        Frame::user(entry, user_stack),
+        root,
+        0,
+        process,
+        0,
+        0,
+        gs_base,
+        (0, [0; 2]),
+        None,
+        reserve_tid(),
+        false,
+        false,
+    )
 }
 
 /// The first thread of a 32 bit program: `root` is the kernel's view of its memory, `compat_root` its own.
 pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> (Handle, u32) {
-    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2]), None, reserve_tid())
+    let frame = Frame::user32(entry, user_stack);
+    start_user(frame, root, compat_root, process, 0, 0, 0, (0, [0; 2]), None, reserve_tid(), false, false)
 }
 
 /// A thread of a 32 bit Windows program: FS names the slot that holds `tls` (its environment block, which
@@ -146,7 +160,7 @@ pub fn spawn_win32(
     tid: u32,
 ) -> (Handle, u32) {
     let fs = cpu::TLS_ENTRY as u16 * 8 + 3;
-    start_user(frame, root, compat_root, process, 0, clear_tid, teb, (tls, [fs, 0]), None, tid)
+    start_user(frame, root, compat_root, process, 0, clear_tid, teb, (tls, [fs, 0]), None, tid, false, false)
 }
 
 /// The thread of a 16 bit Windows program: `ldt` holds its segments, `data` what DS and ES start with.
@@ -158,23 +172,20 @@ pub fn spawn_user16(
     ldt: Arc<[AtomicU64]>,
     data: [u16; 2],
 ) -> (Handle, u32) {
-    start_user(frame, root, compat_root, process, 0, 0, 0, (0, [0; 2]), Some((ldt, data)), reserve_tid())
+    let segments = (0, [0; 2]);
+    start_user(frame, root, compat_root, process, 0, 0, 0, segments, Some((ldt, data)), reserve_tid(), false, false)
 }
 
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
 pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
-    spawn_frame(frame, root, process, fs_base, clear_tid, cpu::gs_base_now())
+    let gs = cpu::gs_base_now();
+    start_user(frame, root, 0, process, fs_base, clear_tid, gs, (0, [0; 2]), None, reserve_tid(), true, false)
 }
 
-pub fn spawn_frame(
-    first: Frame,
-    root: u64,
-    process: usize,
-    fs_base: u64,
-    clear_tid: u64,
-    gs_base: u64,
-) -> (Handle, u32) {
-    start_user(first, root, 0, process, fs_base, clear_tid, gs_base, (0, [0; 2]), None, reserve_tid())
+/// A thread of a 64 bit Windows program, starting with `frame`; GS names its environment block.
+pub fn spawn_win64(frame: Frame, root: u64, process: usize, clear_tid: u64, gs_base: u64) -> (Handle, u32) {
+    let none = (0, [0; 2]);
+    start_user(frame, root, 0, process, 0, clear_tid, gs_base, none, None, reserve_tid(), false, true)
 }
 
 /// Another thread of a 32 bit program (fork, clone). `segments` is its thread storage descriptor and the FS and GS
@@ -187,7 +198,7 @@ pub fn spawn_thread32(
     clear_tid: u64,
     segments: (u64, [u16; 2]),
 ) -> (Handle, u32) {
-    start_user(frame, root, compat_root, process, 0, clear_tid, 0, segments, None, reserve_tid())
+    start_user(frame, root, compat_root, process, 0, clear_tid, 0, segments, None, reserve_tid(), true, false)
 }
 
 /// A thread id of its own, for a thread whose memory names it before it starts.
@@ -207,15 +218,33 @@ fn start_user(
     segments: (u64, [u16; 2]),
     ldt: Option<(Arc<[AtomicU64]>, [u16; 2])>,
     tid: u32,
+    inherit: bool,
+    windows64: bool,
 ) -> (Handle, u32) {
     let done = Arc::new(AtomicBool::new(false));
-    let fpu = VectorState::new();
+    // clone and fork hand on the registers (but not the tiles), the permissions and the data selectors
+    let mut fpu = VectorState::new();
+    if inherit {
+        fpu.save();
+        fpu.forget(features::TILE_CONFIG | features::TILE_DATA);
+    }
+    let (mut data, permitted) = super::user::heritage(process, inherit);
+    // 64 bit Windows gives its threads the user data segment in DS and ES
+    if windows64 {
+        data = [cpu::USER_DATA as u16, cpu::USER_DATA as u16, 0, 0];
+    }
+    let debug = Arc::default();
+    super::debug::register(process, clear_tid, &debug);
     let user = Box::new(User {
         fpu,
+        debug,
         root,
         compat_root,
         fs_base,
         gs_base,
+        teb: gs_base,
+        data,
+        permitted,
         tls: segments.0,
         selectors: segments.1,
         ldt,

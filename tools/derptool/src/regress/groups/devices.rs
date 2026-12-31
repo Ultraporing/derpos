@@ -349,6 +349,23 @@ pub const CPU_MODELS: Group = Group {
     run: g_cpu_models,
 };
 
+pub const CPU_ISA: Group = Group {
+    name: "cpu-isa",
+    needs: PROGS | COPY,
+    heavy: false,
+    weight: 60,
+    checks: &[
+        "isa max: a Linux program runs every extension it is told of",
+        "isa max: a Windows program is told the truth",
+        "isa max: segment bases and protection keys behave",
+        "isa core2duo: a Linux program runs every extension it is told of",
+        "isa core2duo: a Windows program is told the truth",
+        "isa core2duo: segment bases and protection keys behave",
+        "isa sapphire_rapids (Bochs): AVX-512 and WAITPKG run, state survives",
+    ],
+    run: g_cpu_isa,
+};
+
 pub const DISPLAY_VIRTIO: Group = Group {
     name: "display-virtio",
     needs: 0,

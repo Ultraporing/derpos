@@ -10,6 +10,7 @@
 //! addresses programs can have at all, so that no mistake in a caller can turn into an access to kernel memory.
 //! (Memory reached through the physical map, as `Process::translate` gives it, is not a program's address.)
 
+use crate::cpu::features;
 use alloc::vec::Vec;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -27,11 +28,28 @@ pub fn smap() -> bool {
     SMAP.load(Ordering::Relaxed)
 }
 
+/// Opens the door and gives back the program's PKRU, which also counts for the kernel's accesses to its pages: a
+/// program that denies itself a key must not make the kernel fault. It is part of the thread's state, so a switch
+/// inside keeps the zero.
 #[inline(always)]
-fn open() {
+#[must_use]
+fn open() -> u32 {
+    let keys = if features::protection_keys() { features::rdpkru() } else { 0 };
+    if keys != 0 {
+        features::wrpkru(0);
+    }
     if smap() {
         // SAFETY: the CPU has SMAP; `stac` changes EFLAGS.AC only
         unsafe { asm!("stac", options(nostack)) }
+    }
+    keys
+}
+
+#[inline(always)]
+fn close(keys: u32) {
+    shut();
+    if keys != 0 {
+        features::wrpkru(keys);
     }
 }
 
@@ -82,7 +100,7 @@ unsafe fn cross(from: *const u8, to: *mut u8, length: usize) {
     // a value of a register's width is moved in one piece: a thread of the program never sees half of it
     macro_rules! one {
         ($register:tt, $class:ident) => {{
-            open();
+            let keys = open();
             // SAFETY: the caller's promise, for exactly the width of the register
             unsafe {
                 asm!(
@@ -92,7 +110,7 @@ unsafe fn cross(from: *const u8, to: *mut u8, length: usize) {
                     options(nostack, preserves_flags),
                 );
             }
-            shut();
+            close(keys);
         }};
     }
     match length {
@@ -101,13 +119,13 @@ unsafe fn cross(from: *const u8, to: *mut u8, length: usize) {
         4 => one!(":e", reg),
         8 => one!(":r", reg),
         _ => {
-            open();
+            let keys = open();
             // SAFETY: the caller's promise; DF is clear in the kernel
             unsafe {
                 asm!("rep movsb", inout("rsi") from => _, inout("rdi") to => _, inout("rcx") length => _,
                     options(nostack, preserves_flags));
             }
-            shut();
+            close(keys);
         }
     }
 }
@@ -161,13 +179,13 @@ pub fn fill(address: u64, byte: u8, length: usize) {
         return;
     }
     check(address, length);
-    open();
+    let keys = open();
     // SAFETY: a range of the program that the caller checked; DF is clear in the kernel
     unsafe {
         asm!("rep stosb", inout("rdi") address => _, inout("rcx") length => _, in("al") byte,
             options(nostack, preserves_flags));
     }
-    shut();
+    close(keys);
 }
 
 /// From one place of the program's memory to another. The ranges do not overlap.
@@ -214,10 +232,10 @@ macro_rules! user_atomic {
             /// `operation` is one atomic instruction: it is private so that nothing else runs with the door open.
             #[inline(always)]
             fn run<R>(self, operation: impl FnOnce(&$atomic) -> R) -> R {
-                open();
+                let keys = open();
                 // SAFETY: a checked word of the program, shared with its threads only atomically
                 let result = operation(unsafe { &*(self.0 as *const $atomic) });
-                shut();
+                close(keys);
                 result
             }
 

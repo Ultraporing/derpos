@@ -27,7 +27,7 @@ impl Process {
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
-        (child.signal_stack, child.name) = (self.signal_stack, self.name);
+        (child.signal_stack, child.name, child.keys) = (self.signal_stack, self.name, self.keys);
         child.cwd = self.cwd.clone();
         child.native = self.native;
         (child.command, child.exe) = (self.command.clone(), self.exe.clone());
@@ -117,7 +117,7 @@ impl Process {
         core::mem::swap(&mut self.exe, &mut new.exe);
         core::mem::swap(&mut self.command, &mut new.command);
         self.publish(parent);
-        self.signal_stack = None; // the new program's memory is elsewhere
+        (self.signal_stack, self.keys) = (None, 0); // the new program's memory is elsewhere
         self.name = super::extra::DEFAULT_NAME; // the name is the new program's
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
@@ -129,6 +129,10 @@ impl Process {
         } else {
             task::set_root(self.root); // before the old pages are freed
             task::set_fs_base(0);
+        }
+        task::reset_vector_state();
+        if self.compat_root == 0 {
+            task::set_gs_base(new.gs_base); // after the selectors, a null one clears the base
         }
         frame.saved = [0; 15];
         frame.rip = entry;

@@ -179,11 +179,15 @@ impl Process {
         words[0] = words.len() as u32 - 1;
         words.push(0);
         strings(&mut env.iter().take(STRINGS).map(Vec::as_slice), &mut words)?;
+        top -= 8;
+        self.copy_in(BASE + top, b"i686\0\0\0\0", true, false)?;
+        let platform = top as u32;
         top -= 16;
         self.copy_in(BASE + top, &super::syscalls::random_bytes::<16>(), true, false)?;
         let [headers, _, count, entry, linker] = self.aux.map(|v| v as u32);
         // envp ends; AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY, AT_BASE, AT_PAGESZ, AT_RANDOM, AT_SECURE, AT_NULL
         words.extend_from_slice(&[0, 3, headers, 4, 32, 5, count, 9, entry, 7, linker]);
+        words.extend_from_slice(&[16, crate::cpu::flags::hwcap(), 15, platform]); // AT_HWCAP, AT_PLATFORM
         words.extend_from_slice(&[6, PAGE as u32, 25, top as u32, 23, 0, 0, 0]);
         top = (top - words.len() as u64 * 4) & !15;
         let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();

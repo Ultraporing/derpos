@@ -18,7 +18,9 @@ fn signal_of(vector: u64, error: u64) -> (u64, i32) {
         1 => (SIGTRAP, 2), // TRAP_TRACE
         3 => (SIGTRAP, SI_KERNEL),
         6 => (SIGILL, 2), // ILL_ILLOPN
+        7 => (SIGILL, 1), // a first use of optional state without permission (XFD), as Linux
         11 | 12 => (SIGBUS, SI_KERNEL),
+        14 if error & 32 != 0 => (SIGSEGV, 4),               // SEGV_PKUERR
         14 => (SIGSEGV, if error & 1 == 0 { 1 } else { 2 }), // SEGV_MAPERR, SEGV_ACCERR
         16 | 19 => (SIGFPE, float_code(vector)),
         17 => (SIGBUS, 1), // BUS_ADRALN
@@ -77,7 +79,7 @@ impl Process {
         // only a page fault has an address that belongs to it; the others name the instruction
         let (at, cr2) = match vector {
             14 => (address, address),
-            0 | 6 | 16 | 19 => (frame.rip, 0),
+            0 | 6 | 7 | 16 | 19 => (frame.rip, 0),
             _ => (0, 0),
         };
         let info = Info { signal, code, pid: 0, status: 0, address: at, fault: true, trap: [vector, error, cr2] };

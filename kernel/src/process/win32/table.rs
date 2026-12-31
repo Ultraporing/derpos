@@ -56,6 +56,9 @@ const KERNEL32: &[Function] = &[
     f("ExitProcess", 1, 0),
     // derpbase32.dll: no handler took a CPU fault
     f("DerpFaultStopped", 1, 1),
+    f("GetThreadContext", 2, 2),
+    f("SetThreadContext", 2, 2),
+    f("DerpSetDebugRegisters", 1, 1),
     // derpbase32.dll: an exception nobody handled ends the program (code, whether to say so)
     f("DerpUnhandled", 2, 0),
     f("GetStdHandle", 1, 0),

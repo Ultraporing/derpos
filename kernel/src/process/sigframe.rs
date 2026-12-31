@@ -3,9 +3,9 @@
 //! program's and may have been changed: `sigreturn` takes only the general registers, the user's flags and a
 //! sanitised vector image.
 
+use super::fsave;
 use super::signals::{HANDLER_CLEARS, Info, USER_FLAGS};
 use super::*;
-use crate::task::VectorState;
 
 /// Words of `struct sigcontext`: r8..r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip, flags, segments, err,
 /// trapno, oldmask, cr2, fpstate and 8 reserved.
@@ -40,9 +40,10 @@ const RED_ZONE: u64 = 128;
 impl Process {
     /// Sends the thread into a 64 bit handler. The stack pointer is the program's and may leave no room (false).
     pub(super) fn enter_handler(&mut self, frame: &mut Frame, info: &Info, action: SigAction, mask: u64) -> bool {
-        let mut vectors = VectorState::new();
+        let Some(mut vectors) = task::vector_state() else { return false };
         vectors.save();
-        let size = vectors.bytes().len() as u64;
+        let image = vectors.signal_image(task::permitted_state(), 0);
+        let size = image.len() as u64;
         let mut top = self.handler_stack(frame.rsp, action.flags);
         if top == frame.rsp {
             let Some(below) = top.checked_sub(RED_ZONE) else { return false };
@@ -73,10 +74,10 @@ impl Process {
             uc[UC_CONTEXT + i * 8..][..8].copy_from_slice(&word.to_le_bytes());
         }
         bytes[8 + UC..].copy_from_slice(&info.bytes(true));
-        if self.put(fpu, vectors.bytes()) != 0 || self.put(start, &bytes) != 0 {
+        if self.put(fpu, image) != 0 || self.put(start, &bytes) != 0 {
             return false;
         }
-        crate::task::reset_control();
+        crate::task::init_registers();
         frame.rip = action.handler;
         frame.rsp = start;
         frame.rflags &= !HANDLER_CLEARS;
@@ -95,16 +96,9 @@ impl Process {
         };
         let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
         let context: [u64; CONTEXT] = core::array::from_fn(|i| word(UC_CONTEXT + i * 8));
-        if context[23] != 0 {
-            let mut vectors = VectorState::new();
-            let size = vectors.bytes().len() as u64;
-            if !self.accessible(context[23], size, false) {
-                end(139);
-                return 0;
-            }
-            usercopy::read_slice(context[23], vectors.bytes_mut());
-            vectors.sanitize();
-            vectors.restore();
+        if context[23] != 0 && !self.load_vectors(context[23]) {
+            end(139);
+            return 0;
         }
         for (at, register) in REGISTERS {
             frame.saved[register] = context[at];
@@ -114,5 +108,36 @@ impl Process {
         frame.vector = 0; // back with `iretq`: `sysretq` would lose rcx and r11 of an interrupted program
         task::set_blocked_signals(word(UC_MASK) & !UNCATCHABLE);
         context[13] as i64
+    }
+
+    /// The registers of a signal frame's image at `from`; false if it is not the program's memory.
+    pub(super) fn load_vectors(&mut self, from: u64) -> bool {
+        self.load_vectors_with(from, None)
+    }
+
+    /// The same for an i386 frame: the FSAVE header, which a handler may have changed, comes first and counts for
+    /// the x87 registers, as on Linux.
+    pub(super) fn load_vectors32(&mut self, from: u64) -> bool {
+        let Some(legacy) = self.take::<{ fsave::SIZE }>(from) else { return false };
+        self.load_vectors_with(from + fsave::SIZE as u64, Some(&legacy))
+    }
+
+    fn load_vectors_with(&mut self, from: u64, legacy: Option<&[u8; fsave::SIZE]>) -> bool {
+        let Some(mut vectors) = task::vector_state() else { return false };
+        let loaded = vectors.load_image(|offset, into| {
+            let Some(at) = from.checked_add(offset) else { return false };
+            let there = self.accessible(at, into.len() as u64, false);
+            if there {
+                usercopy::read_slice(at, into);
+            }
+            there
+        });
+        if loaded {
+            if let Some(legacy) = legacy {
+                fsave::into_fxsave(legacy, vectors.legacy_mut());
+            }
+            vectors.restore();
+        }
+        loaded
     }
 }

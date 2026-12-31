@@ -6,10 +6,13 @@
 
 use super::*;
 use crate::cpu::{Frame, USER32_CODE};
+use crate::process::winapi::extended::{Extended, debug_registers};
 use crate::process::winapi::faults::Kind;
 
 /// The sizes of the CONTEXT and of the record.
 const CONTEXT: usize = 0x2CC;
+/// The CONTEXT_EX behind it, which lies at the frame's end.
+const CONTEXT_EX: u64 = 0x20;
 const RECORD: usize = 0x50;
 /// The frame, from the stack pointer the dispatcher starts with: a return address (none) and two arguments, the
 /// record, what the fault reported (vector, error code, eip, address; 64 bit each) and the CONTEXT.
@@ -32,15 +35,24 @@ impl Process {
         // stack overflows are not told apart: there is no room kept for their handlers
         let Some(kind) = self.classify(frame, address, None, BASE) else { return false };
         let esp = frame.rsp & 0xFFFF_FFFF;
-        let Some(below) = esp.checked_sub(GAP + FRAME_SIZE as u64) else { return false };
+        let extended = Extended::of_thread();
+        // the extended state lies above the rest, its header on a 64 byte boundary
+        let Some(state_at) = esp.checked_sub(GAP + extended.length()).map(|a| a & !63) else { return false };
+        let Some(below) = state_at.checked_sub(FRAME_SIZE as u64 + CONTEXT_EX) else { return false };
         // the CONTEXT at 4 past a multiple of 16
         let start = below & !15;
-        if !self.accessible(BASE + start, FRAME_SIZE as u64, true) {
+        let end = state_at + extended.length();
+        if !self.accessible(BASE + start, end - start, true) {
             return false;
         }
-        let mut bytes = [0u8; FRAME_SIZE];
-        fill(&mut bytes, frame, &kind, address, start);
-        usercopy::write_slice(BASE + start, &bytes[..FRAME_SIZE]);
+        let mut bytes = [0u8; FRAME_SIZE + CONTEXT_EX as usize];
+        fill(&mut bytes[..FRAME_SIZE], frame, &kind, address, start);
+        let distance = state_at.wrapping_sub(start + FRAME_SIZE as u64);
+        extended.fill(&mut bytes, AT_CONTEXT, CONTEXT, distance);
+        debug_registers(&mut bytes, AT_CONTEXT + 4, 4);
+        let length = bytes.len().min((end - start) as usize);
+        usercopy::write_slice(BASE + start, &bytes[..length]);
+        extended.write(BASE + state_at);
         frame.rip = dispatcher as u64;
         frame.rsp = start;
         // the return path takes this word for the pointer to a flag after a thread switch: 0 means none
@@ -56,11 +68,11 @@ fn put(bytes: &mut [u8], at: usize, value: u64, size: usize) {
 
 /// The registers of the fault in a 32 bit CONTEXT, the record and the details behind it; `start` is where the frame
 /// will lie.
-fn fill(bytes: &mut [u8; FRAME_SIZE], frame: &Frame, kind: &Kind, address: u64, start: u64) {
+fn fill(bytes: &mut [u8], frame: &Frame, kind: &Kind, address: u64, start: u64) {
     put(bytes, 4, start + AT_RECORD as u64, 4);
     put(bytes, 8, start + AT_CONTEXT as u64, 4);
     let context = AT_CONTEXT;
-    put(bytes, context, 0x1_0007, 4); // control, integer and segment registers
+    put(bytes, context, 0x1_0017, 4); // control, integer, segment and debug registers
     for (at, value) in [(0x94, frame.ss()), (0x98, frame.ss()), (0xC8, frame.ss()), (0xBC, frame.cs)] {
         put(bytes, context + at, value, 4);
     }

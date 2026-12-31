@@ -1,9 +1,9 @@
 //! What the guest learns about its processor: CPUID shows only features whose state is private to the guest (an allow
 //! list), and the model specific registers that the hardware does not swap are answered by the host. The vector state
-//! the guest may switch on (XCR0) is x87, SSE and AVX, which `Control` swaps.
+//! the guest may switch on (XCR0) is x87, SSE, AVX, AVX-512 and the protection keys' PKRU, which `Control` swaps.
 
 use super::vcpu::Vcpu;
-use crate::cpu::xsave_mask;
+use crate::cpu::{features, xsave_mask};
 use core::arch::x86_64::__cpuid_count;
 
 /// Leaf 1, edx: FPU VME DE PSE TSC MSR PAE CX8 APIC SEP PGE CMOV PAT PSE36 CLFSH MMX FXSR SSE SSE2. Not: MTRR, MCA.
@@ -18,12 +18,21 @@ const OSXSAVE: u32 = 1 << 27;
 const AVX_ECX: u32 = bits(&[12, 28, 29]);
 const AVX2: u32 = 1 << 5;
 const CR4_OSXSAVE: u64 = 1 << 18;
-/// XCR0: x87, SSE, AVX.
-const XCR0_GUEST: u64 = 7;
+const CR4_PKE: u64 = 1 << 22;
+/// XCR0: x87, SSE, AVX, the three parts of AVX-512, PKRU.
+const XCR0_GUEST: u64 = 7 | AVX512 | features::PKRU;
+const AVX512: u64 = 0xE0;
 const HYPERVISOR: u32 = 1 << 31;
-/// Leaf 7: FSGSBASE BMI1 SMEP BMI2 ERMS RDSEED ADX SMAP CLFLUSHOPT SHA; UMIP.
-const EXTENDED_EBX: u32 = bits(&[0, 3, 7, 8, 9, 18, 19, 20, 23, 29]);
-const EXTENDED_ECX: u32 = bits(&[2]);
+/// Leaf 7: FSGSBASE BMI1 SMEP BMI2 ERMS RDSEED ADX SMAP CLFLUSHOPT CLWB SHA; UMIP GFNI CLDEMOTE MOVDIRI MOVDIR64B.
+const EXTENDED_EBX: u32 = bits(&[0, 3, 7, 8, 9, 18, 19, 20, 23, 24, 29]);
+const EXTENDED_ECX: u32 = bits(&[2, 8, 25, 27, 28]);
+/// Leaf 7, with AVX: VAES VPCLMULQDQ.
+const AVX_EXTENDED_ECX: u32 = bits(&[9, 10]);
+/// Leaf 7, with AVX-512: F DQ IFMA PF ER CD BW VL; VBMI VBMI2 VNNI BITALG VPOPCNTDQ; 4VNNIW 4FMAPS VP2INTERSECT
+/// FP16.
+const AVX512_EBX: u32 = bits(&[16, 17, 21, 26, 27, 28, 30, 31]);
+const AVX512_ECX: u32 = bits(&[1, 6, 11, 12, 14]);
+const AVX512_EDX: u32 = bits(&[2, 3, 8, 23]);
 /// Leaf 0x80000001, edx: the copies of leaf 1, SYSCALL NX MMXEXT FFXSR 1GiB-pages LM. Not: RDTSCP.
 const AMD_EDX: u32 = bits(&[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 15, 16, 17, 20, 22, 23, 24, 25, 26, 29]);
 /// ecx: LAHF ABM SSE4A MisAlignSse 3DNowPrefetch. Not: SVM.
@@ -45,21 +54,33 @@ fn supported() -> u64 {
     if host & 3 == 3 { host } else { 0 }
 }
 
-/// Bytes of an XSAVE area with the components of `xcr0`.
-fn area(xcr0: u64) -> u32 {
-    if xcr0 & 4 != 0 { 832 } else { 576 }
+/// XCR0 values the processor accepts: x87 stays on, AVX needs SSE, AVX-512 is whole and needs AVX.
+fn valid_xcr0(value: u64) -> bool {
+    let wide = value & AVX512;
+    value & 1 != 0
+        && value & !supported() == 0
+        && (value & 4 == 0 || value & 2 != 0)
+        && (wide == 0 || wide == AVX512 && value & 4 != 0)
 }
 
-/// `xcr0` is the guest's, `enabled` its CR4.OSXSAVE; it is processor `cpu` of `cpus` in one package; `pc`: it started
+/// Bytes of an XSAVE area with the components of `xcr0`.
+fn area(xcr0: u64) -> u32 {
+    features::size_of_mask(xcr0 | 3) as u32
+}
+
+/// `xcr0` and `cr4` are the guest's; it is processor `cpu` of `cpus` in one package; `pc`: it started
 /// firmware.
 #[allow(clippy::too_many_arguments)]
-fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32, pc: bool) -> (u32, u32, u32, u32) {
+fn cpuid(leaf: u32, sub: u32, xcr0: u64, cr4: u64, cpu: u32, cpus: u32, pc: bool) -> (u32, u32, u32, u32) {
     let platform = if pc { PC_EDX } else { 0 };
     // bits of the APIC id that number the cores
     let core_bits = cpus.next_power_of_two().trailing_zeros();
     let many = cpus > 1;
     let xsave = supported();
     let avx = xsave & 4 != 0;
+    let wide = xsave & AVX512 == AVX512;
+    let keys = xsave & features::PKRU != 0;
+    let enabled = cr4 & CR4_OSXSAVE != 0;
     // beyond the host's highest leaf (also the hypervisor leaves): zeros
     let (a, b, c, d) = if leaf <= __cpuid_count(leaf & 0x8000_0000, 0).eax {
         let host = __cpuid_count(leaf, sub);
@@ -80,12 +101,22 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32, pc:
         }
         // ARAT: the APIC timer runs while the processor halts
         6 if pc => (1 << 2, 0, 0, 0),
-        7 if sub == 0 => (0, b & (EXTENDED_EBX | if avx { AVX2 } else { 0 }), c & EXTENDED_ECX, 0),
+        7 if sub == 0 => {
+            let vex = if avx { AVX_EXTENDED_ECX } else { 0 };
+            let ebx = EXTENDED_EBX | if avx { AVX2 } else { 0 } | if wide { AVX512_EBX } else { 0 };
+            // PKU, and OSPKE as the guest set CR4.PKE; WAITPKG where VT-x lets a guest wait
+            let keys = if keys { 1 << 3 | u32::from(cr4 & CR4_PKE != 0) << 4 } else { 0 };
+            let wait = if crate::vm::vmx::user_wait() { 1 << 5 } else { 0 };
+            let ecx =
+                c & (EXTENDED_ECX | vex | if wide { AVX512_ECX } else { 0 } | wait | keys & 1 << 3) | keys & 1 << 4;
+            (0, b & ebx, ecx, if wide { d & AVX512_EDX } else { 0 })
+        }
         // the state components: what XCR0 may hold and the size of the area; XSAVEOPT only (no XSS register)
         0xD if xsave != 0 => match sub {
             0 => (xsave as u32, area(xcr0), area(xsave), 0),
             1 => (a & 1, 0, 0, 0),
-            2 if avx => (256, 576, 0, 0),
+            // each component lies where the host has it
+            2..=9 if sub < 64 && xsave >> sub & 1 != 0 => (a, b, c, d),
             _ => (0, 0, 0, 0),
         },
         0x4000_0000 => (0x4000_0000, word(b"Derp"), word(b"OSVM"), word(b"\0\0\0\0")),
@@ -110,9 +141,9 @@ const EFER_LMA: u64 = 1 << 10;
 impl Vcpu {
     pub(super) fn cpuid(&mut self) {
         let (leaf, sub) = (self.control.eax(), self.registers.rcx as u32);
-        let enabled = self.control.cr4() & CR4_OSXSAVE != 0;
+        let cr4 = self.control.cr4();
         let (cpu, cpus) = (self.index as u32, self.shared.bus.count() as u32);
-        let (a, b, c, d) = cpuid(leaf, sub, self.control.xcr0(), enabled, cpu, cpus, self.shared.firmware);
+        let (a, b, c, d) = cpuid(leaf, sub, self.control.xcr0(), cr4, cpu, cpus, self.shared.firmware);
         self.control.set_eax(a);
         (self.registers.rbx, self.registers.rcx, self.registers.rdx) = (b.into(), c.into(), d.into());
         self.control.advance(2);
@@ -125,9 +156,7 @@ impl Vcpu {
             return;
         }
         let value = u64::from(self.control.eax()) | self.registers.rdx << 32;
-        // x87 cannot be switched off, AVX needs SSE
-        let valid = value & 1 != 0 && value & !supported() == 0 && (value & 4 == 0 || value & 2 != 0);
-        if self.control.cpl() != 0 || self.registers.rcx as u32 != 0 || !valid {
+        if self.control.cpl() != 0 || self.registers.rcx as u32 != 0 || !valid_xcr0(value) {
             self.control.inject_exception(13, Some(0));
             return;
         }

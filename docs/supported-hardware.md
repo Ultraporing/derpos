@@ -98,7 +98,8 @@ Details: [sound.md](sound.md).
 
 64-bit x86 (Intel and AMD), all cores (SMP), the CPU's own hardware instructions where available. Real machines
 tried so far: see the README. QEMU is the reference machine for the tests. ARM and Apple silicon: no.
-`cpuinfo` shows what the processor offers and what DerpOS uses of it; processors without XSAVE work too.
+`cpuinfo` shows what the processor offers and what DerpOS uses of it; processors without XSAVE work too. Which
+instructions programs may use, AMX included, is listed in [cpu-features.md](cpu-features.md).
 
 ## What happens with a device that has no driver
 

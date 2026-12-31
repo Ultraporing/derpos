@@ -95,6 +95,10 @@ pub(super) fn run_with(
             task::spawn_win32(frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb, 0, tid)
         }
         (None, None) => match process.compat_root {
+            0 if process.windows => {
+                let frame = Frame::user(entry, stack);
+                task::spawn_win64(frame, process.root, pointer as usize, 0, process.gs_base)
+            }
             0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
             own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
         },

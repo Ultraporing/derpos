@@ -139,6 +139,7 @@ mod dll;
 mod dllcalls;
 mod dllsearch;
 mod environ;
+pub(in crate::process) mod extended;
 pub(in crate::process) mod faults;
 mod fileops;
 mod files;
@@ -355,7 +356,7 @@ pub(super) fn installed_dsound(name: &str) -> bool {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 57] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 58] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -369,6 +370,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 57] = [
     ntpipes::call,
     procattr::call,
     threadobj::call,
+    extended::call,
     memapi::call,
     mapping::call,
     poolapi::call,

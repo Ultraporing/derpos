@@ -10,8 +10,20 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
         "ExitProcess" | "exit" | "_exit" => p.end_process(rsp, a[0]),
-        // a few features the C runtime asks about: SSE2 and the ones every x86-64 CPU has; no fast fail
-        "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
+        "IsProcessorFeaturePresent" => {
+            Done::Return(crate::cpu::flags::windows_feature(a[0] as u32, p.compat_root == 0).into())
+        }
+        "GetEnabledXStateFeatures" => Done::Return(crate::cpu::xsave_mask() | 3),
+        "GetThreadEnabledXStateFeatures" => Done::Return(task::permitted_state() | 3),
+        "EnableProcessOptionalXStateFeatures" => {
+            let known = a[0] & !(crate::cpu::xsave_mask() | 3) == 0;
+            if known {
+                task::permit_state(a[0]);
+            } else {
+                p.set_error(50); // ERROR_NOT_SUPPORTED
+            }
+            Done::Return(known.into())
+        }
         "GetStartupInfoW" | "GetStartupInfoA" => {
             if p.accessible(a[0], 104, true) {
                 usercopy::fill(a[0], 0, 104);

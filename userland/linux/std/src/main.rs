@@ -5,6 +5,7 @@
 mod distro;
 mod epoll;
 mod faults;
+mod isa;
 mod local;
 mod mm;
 mod net;
@@ -87,6 +88,7 @@ fn main() {
         Some("poll") => poll::run(),
         Some("epoll") => epoll::run(),
         Some("mm") => mm::run(),
+        Some("isa") => isa::run(),
         Some("avx") => {
             #[target_feature(enable = "avx")]
             fn lanes(step: f32, rounds: u32) -> f32 {
