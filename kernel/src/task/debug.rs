@@ -139,3 +139,22 @@ pub fn take_status() {
         regs.status.store(status, Ordering::Relaxed);
     }
 }
+
+/// For `selftest`: an execution breakpoint on kernel code is passed (without RF this would not come back).
+pub fn selftest() -> bool {
+    #[inline(never)]
+    extern "C" fn probe() -> u32 {
+        core::hint::black_box(7)
+    }
+    let were = crate::cpu::interrupts_enabled();
+    crate::cpu::cli();
+    // SAFETY: a kernel thread has no breakpoints of its own, and no task switch comes while this one is enabled
+    unsafe { asm!("mov dr0, {}", "mov dr7, {}", in(reg) probe as *const () as u64, in(reg) 0x401u64) }
+    let through = core::hint::black_box(probe as extern "C" fn() -> u32)() == 7;
+    // SAFETY: nothing enabled again
+    unsafe { asm!("mov dr7, {}", in(reg) 0x400u64) }
+    if were {
+        crate::cpu::sti();
+    }
+    through
+}

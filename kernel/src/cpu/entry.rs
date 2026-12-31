@@ -44,7 +44,8 @@ global_asm!(
     ".endr",
     // #DB has a stack of its own: a data breakpoint can fire after `mov ss` only once `syscall` or `int` is in the
     // kernel, before the stack and the page tables are the kernel's. From kernel mode nothing is done but clearing
-    // DR6 (no other code, GS, stack or page table is touched). From a program the frame moves to the stack the CPU
+    // DR6 and setting RF (no other code, GS, stack or page table is touched): a program's execution breakpoint can
+    // name an address the kernel runs at under the identity map, and would fault there again without RF. From a program the frame moves to the stack the CPU
     // would have used, which `set_user_mode` leaves above the frame here.
     "isr_debug:",
     "test byte ptr [rsp + 24], 3",
@@ -53,6 +54,7 @@ global_asm!(
     "mov eax, 0xFFFF0FF0",
     "mov dr6, rax",
     "pop rax",
+    "or dword ptr [rsp + 32], 0x10000", // RF
     "add rsp, 16",
     "iretq",
     "9:",

@@ -34,7 +34,9 @@ use crate::cpu;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-pub use debug::{Watches, reload_watches, set_watches, take_status as take_debug_status, watches};
+pub use debug::{
+    Watches, reload_watches, selftest as debug_selftest, set_watches, take_status as take_debug_status, watches,
+};
 pub use identity::IdentityMap;
 use rq::{HINTS, IDLE, RQ, count, set_count};
 use spawn::{ALL, Ptr};
