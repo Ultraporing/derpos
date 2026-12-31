@@ -51,7 +51,7 @@ static void format(struct line *line, const char *f, va_list args)
 	for (; *f; f++) {
 		bool left = false;
 		char fill = ' ';
-		int width = 0, longs = 0;
+		int width = 0, longs = 0, precision = -1;
 
 		if (*f != '%') {
 			put(line, *f);
@@ -68,6 +68,20 @@ static void format(struct line *line, const char *f, va_list args)
 		}
 		for (; *f >= '0' && *f <= '9'; f++)
 			width = width * 10 + *f - '0';
+		if (*f == '.') {
+			precision = 0;
+			if (*++f == '*') {
+				precision = va_arg(args, int);
+				f++;
+			}
+			for (; *f >= '0' && *f <= '9'; f++)
+				precision = precision * 10 + *f - '0';
+			// of a number: at least that many digits
+			if (*f != 's' && precision > width) {
+				width = precision;
+				fill = '0';
+			}
+		}
 		for (; *f == 'l' || *f == 'z' || *f == 'h'; f++)
 			longs += *f != 'h';
 		switch (*f) {
@@ -100,7 +114,7 @@ static void format(struct line *line, const char *f, va_list args)
 
 			if (!text)
 				text = "(null)";
-			while (text[length] && length < 200)
+			while ((precision < 0 || length < precision) && text[length] && length < 200)
 				length++;
 			field(line, text, length, width, left, ' ');
 			break;
@@ -200,6 +214,7 @@ void ethtool_sprintf(u8 **data, const char *text, ...)
 
 int _printk(const char *text, ...)
 {
+	unsigned int skip;
 	struct line line;
 	va_list args;
 
@@ -212,7 +227,10 @@ int _printk(const char *text, ...)
 	va_end(args);
 	if (line.length && line.text[line.length - 1] == '\n')
 		line.length--;
-	dk_log(line.text, line.length);
+	// a level given as an argument ("%sNVLink") is only here now
+	for (skip = 0; skip + 1 < line.length && line.text[skip] == KERN_SOH_ASCII; skip += 2)
+		;
+	dk_log(line.text + skip, line.length - skip);
 	return line.length;
 }
 

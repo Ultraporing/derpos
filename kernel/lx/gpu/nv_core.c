@@ -45,7 +45,7 @@ int dev_printk_emit(int level, const struct device *dev, const char *format, ...
 	text = kvasprintf(GFP_ATOMIC, format, args);
 	va_end(args);
 	if (text)
-		printk("%s%s: %s", KERN_SOH "6", dev ? dev_name(dev) : "device", text);
+		printk("%s: %s", dev ? dev_name(dev) : "device", text);
 	kfree(text);
 	return 0;
 }

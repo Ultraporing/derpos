@@ -4,7 +4,8 @@
 - NVIDIA's open kernel modules 620.85.02 (`derptool lxbuild nvidia`, #328) now link against the driver layer with
   nothing missing: `lxmod nvidia` loads all four without a card. Their firmware comes out of NVIDIA's driver package on
   request (`derptool lxbuild nvidia-firmware`, then `firmware get nvidia <folder>`); nothing of NVIDIA's is shipped.
-  Never run with a card (#329); programs cannot use one yet.
+  Never run with a card (#329); programs cannot use one yet. Also: drivers' messages with `%.*s` or with their level
+  given as an argument print right, and their `/proc` entries and `seq_file` are real.
 - Linux's amdgpu (#321, with its display code, TTM and the GPU scheduler) builds unchanged and links against the driver
   layer of kernels with Linux drivers; `display linux` takes it for an AMD card, with firmware from `firmware get
   amdgpu`. No AMD card exists in QEMU, so it has never driven one; `lxmod gpu` loads it without one and checks what
