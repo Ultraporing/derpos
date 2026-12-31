@@ -330,7 +330,8 @@ impl Machine {
         let r = &mut self.registers;
         let (a, b, c, d) = match self.control.eax() {
             0 => (1, u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ntel"), u32::from_le_bytes(*b"ineI")),
-            1 => (0x0513, 0, 0, 1), // family 5, model 1, stepping 3; only the FPU
+            // family 5, model 1, stepping 3; the FPU and what runs without the system: TSC CX8 CMOV MMX
+            1 => (0x0513, 0, 0, 1 | 1 << 4 | 1 << 8 | 1 << 15 | 1 << 23),
             _ => (0, 0, 0, 0),
         };
         self.control.set_eax(a);

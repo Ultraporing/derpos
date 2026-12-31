@@ -5,7 +5,6 @@
 
 use super::signals::{HANDLER_CLEARS, Info, USER_FLAGS};
 use super::*;
-use crate::task::VectorState;
 
 /// Words of `struct sigcontext`: r8..r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip, flags, segments, err,
 /// trapno, oldmask, cr2, fpstate and 8 reserved.
@@ -40,9 +39,10 @@ const RED_ZONE: u64 = 128;
 impl Process {
     /// Sends the thread into a 64 bit handler. The stack pointer is the program's and may leave no room (false).
     pub(super) fn enter_handler(&mut self, frame: &mut Frame, info: &Info, action: SigAction, mask: u64) -> bool {
-        let mut vectors = VectorState::new();
+        let mut vectors = task::vector_state();
         vectors.save();
-        let size = vectors.bytes().len() as u64;
+        let image = vectors.signal_image();
+        let size = image.len() as u64;
         let mut top = self.handler_stack(frame.rsp, action.flags);
         if top == frame.rsp {
             let Some(below) = top.checked_sub(RED_ZONE) else { return false };
@@ -73,7 +73,7 @@ impl Process {
             uc[UC_CONTEXT + i * 8..][..8].copy_from_slice(&word.to_le_bytes());
         }
         bytes[8 + UC..].copy_from_slice(&info.bytes(true));
-        if self.put(fpu, vectors.bytes()) != 0 || self.put(start, &bytes) != 0 {
+        if self.put(fpu, image) != 0 || self.put(start, &bytes) != 0 {
             return false;
         }
         crate::task::reset_control();
@@ -95,16 +95,9 @@ impl Process {
         };
         let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
         let context: [u64; CONTEXT] = core::array::from_fn(|i| word(UC_CONTEXT + i * 8));
-        if context[23] != 0 {
-            let mut vectors = VectorState::new();
-            let size = vectors.bytes().len() as u64;
-            if !self.accessible(context[23], size, false) {
-                end(139);
-                return 0;
-            }
-            usercopy::read_slice(context[23], vectors.bytes_mut());
-            vectors.sanitize();
-            vectors.restore();
+        if context[23] != 0 && !self.load_vectors(context[23]) {
+            end(139);
+            return 0;
         }
         for (at, register) in REGISTERS {
             frame.saved[register] = context[at];
@@ -114,5 +107,22 @@ impl Process {
         frame.vector = 0; // back with `iretq`: `sysretq` would lose rcx and r11 of an interrupted program
         task::set_blocked_signals(word(UC_MASK) & !UNCATCHABLE);
         context[13] as i64
+    }
+
+    /// The registers of a signal frame's image at `from`; false if it is not the program's memory.
+    pub(super) fn load_vectors(&mut self, from: u64) -> bool {
+        let mut vectors = task::vector_state();
+        let loaded = vectors.load_image(|offset, into| {
+            let Some(at) = from.checked_add(offset) else { return false };
+            let there = self.accessible(at, into.len() as u64, false);
+            if there {
+                usercopy::read_slice(at, into);
+            }
+            there
+        });
+        if loaded {
+            vectors.restore();
+        }
+        loaded
     }
 }

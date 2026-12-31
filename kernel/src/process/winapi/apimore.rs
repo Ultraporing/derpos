@@ -105,4 +105,8 @@ pub(super) const MORE_API: &[&str] = &[
     "DerpAudioWrite",
     "DerpAudioQueued",
     "DerpAudioClose",
+    // the processor's optional state (runtime.rs)
+    "GetEnabledXStateFeatures",
+    "GetThreadEnabledXStateFeatures",
+    "EnableProcessOptionalXStateFeatures",
 ];

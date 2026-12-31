@@ -22,8 +22,9 @@ pub use stats::{Kind, ThreadInfo, cpu_ticks, steals, thread_list, threads};
 pub use switch::{charge, switch};
 pub use thread::new_stack;
 pub use user::{
-    blocked_signals, clear_tid, current_process, current_tid, fs_base, gs_base, segments32, set_blocked_signals,
-    set_clear_tid, set_fs_base, set_gs_base, set_root, set_selectors, set_tls, set_views32,
+    blocked_signals, clear_tid, current_process, current_tid, fs_base, grant_dynamic_state, gs_base, permit_state,
+    permitted_state, reset_vector_state, segments32, set_blocked_signals, set_clear_tid, set_fs_base, set_gs_base,
+    set_root, set_selectors, set_tls, set_views32, vector_state,
 };
 pub use wait::{cancel_wait, prepare_wait, prepare_wait_us, sleep, sleep_us, wait, wait_us, wake};
 
@@ -35,7 +36,7 @@ pub use identity::IdentityMap;
 use rq::{HINTS, IDLE, RQ, count, set_count};
 use spawn::{ALL, Ptr};
 use thread::{State, Thread, first_frame};
-pub use vector::{VectorState, reset_control};
+pub use vector::{forget_x87_pointers, reset_control};
 
 const STACK_SIZE: usize = 512 * 1024;
 const GUARD: usize = 4096;

@@ -306,7 +306,7 @@ impl Process {
         let Some(entry) = self.mapped(page) else { return };
         // a read only view of another block stays read only
         let protection = if entry & ALIAS != 0 { protection & !2 } else { protection };
-        let mut new = leaf(entry & ADDRESS, protection) | (entry & ALIAS);
+        let mut new = leaf(entry & ADDRESS, protection) | (entry & (ALIAS | KEY));
         if entry & PRESENT == 0 {
             new &= !PRESENT; // a guard page of a stack stays one
         }
@@ -327,6 +327,18 @@ impl Process {
         }
         (0..pages).for_each(|i| self.set_rights(address + i * PAGE, protection));
         if self.flush_pages(address, pages) { 0 } else { ENOMEM }
+    }
+
+    /// Gives the mapped pages of a range the protection key; false if a CPU may still use the old one.
+    pub(super) fn set_keys(&mut self, address: u64, length: u64, key: u64) -> bool {
+        let Some(pages) = self.page_range(address, length) else { return false };
+        for page in (0..pages).map(|i| address + i * PAGE) {
+            if let Some(slot) = self.mapped(page).and_then(|_| self.leaf_of(page)) {
+                // SAFETY: the entry of a mapped page of this process
+                unsafe { *slot = *slot & !KEY | key << 59 }
+            }
+        }
+        self.flush_pages(address, pages)
     }
 
     /// `VirtualAlloc(MEM_COMMIT)` inside a reservation: decommitted pages come back as zeros, the others get the

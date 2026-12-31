@@ -11,6 +11,7 @@
 //! fit in `LOW_START..LOW_END`.
 
 mod alarm;
+mod archstate;
 mod devfs;
 mod elf32;
 mod environ;
@@ -190,6 +191,7 @@ const ALIAS: u64 = 1 << 9; // the frame belongs to another mapping
 const NONE: u64 = 1 << 10; // no rights: present for the kernel only
 const RETIRED: u64 = 1 << 11; // released: shows the sink page
 const EXACT: u64 = 1 << 52; // the rights were set on purpose and are not widened
+const KEY: u64 = 0xF << 59; // the protection key (the CPU ignores it without CR4.PKE)
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
@@ -218,6 +220,7 @@ pub struct Process {
     shared: Arc<Shared>,
     own: Arc<Own>,
     handlers: [SigAction; 65],        // by signal number
+    keys: u16,                        // the protection keys it has allocated
     signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
     cwd: String,                      // chdir: an absolute path, empty until the program changes directory
     name: [u8; 16],                   // prctl PR_SET_NAME
@@ -360,6 +363,7 @@ impl Process {
             shared: Arc::default(),
             own: Arc::default(),
             handlers: [SigAction::default(); 65],
+            keys: 0,
             signal_stack: None,
             cwd: String::new(),
             name: extra::DEFAULT_NAME,

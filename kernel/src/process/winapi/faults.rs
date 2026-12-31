@@ -104,7 +104,8 @@ impl Process {
             0 => plain(0xC000_0094, rip),
             1 => plain(0x8000_0004, rip),
             3 => Some(Kind { code: BREAKPOINT, address: rip.wrapping_sub(1), parameters: [0; 2], count: 1 }),
-            6 => plain(0xC000_001D, rip),
+            // #NM: AMX without EnableProcessOptionalXStateFeatures
+            6 | 7 => plain(0xC000_001D, rip),
             4 => plain(0xC000_0095, rip),
             13 if error == FAST_FAIL => None,
             13 if self.privileged_at(base + rip) => plain(0xC000_0096, rip),

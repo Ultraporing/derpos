@@ -5,13 +5,16 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 mod entry;
+pub mod features;
+pub mod flags;
 pub mod ldt;
 pub mod tlb;
 mod tls;
 use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE};
 pub use entry::{USER_DATA, USER32_CODE};
 pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
-pub use tls::{TLS_ENTRY, UserDesc, segments};
+pub use features::{xsave_mask, xsave_size};
+pub use tls::{TLS_ENTRY, UserDesc, data_selectors, load_data_selectors, segments};
 
 pub const TIMER_HZ: u64 = 100;
 const TIMER_VECTOR: u32 = 32;
@@ -146,9 +149,9 @@ pub fn set_fs_base(value: u64) {
     wrmsr(0xC000_0100, value);
 }
 
-/// The user GS base of the running thread (what `set_gs_base` last wrote).
+/// The user GS base of the running thread, which the program may have written itself (WRGSBASE).
 pub fn gs_base_now() -> u64 {
-    rdmsr(0xC000_0101)
+    features::read_gs_base()
 }
 
 /// The base of GS in user mode (the kernel's own is swapped in only inside `syscall_entry`).
@@ -238,6 +241,10 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
             unsafe { (*pointer).error = 0 };
             return pointer;
         }
+    }
+    // the first use of state that the thread has no room for yet (XFD)
+    if vector == 7 && from_user && crate::task::grant_dynamic_state() {
+        return pointer;
     }
     // `int 0x80` from a 64 bit program is a fault like any other
     if int80 || vector < 32 && from_user && vector != 2 && vector != 8 {
@@ -451,37 +458,12 @@ pub fn init_ap(cpu: usize) {
     entry::load_ap_tables(cpu);
     harden();
     guard_user_memory();
-    if xsave_size() != 0 {
-        enable_xsave(xsave_mask());
-    }
+    features::enable(cpu);
     wrmsr(0x1B, rdmsr(0x1B) | 0x800 | if APIC_BASE.load(Ordering::Relaxed) == 0 { 0x400 } else { 0 });
     apic_write(0xF0, 0x100 | SPURIOUS_VECTOR);
     apic_write(0x350, 0x10000);
     apic_write(0x3E0, 3);
     timer_start();
-}
-
-/// Bytes of one XSAVE area (0: XSAVE is not used, FXSAVE is) and the state it holds.
-static XSAVE_SIZE: AtomicU64 = AtomicU64::new(0);
-static XSAVE_MASK: AtomicU64 = AtomicU64::new(0);
-
-pub fn xsave_size() -> usize {
-    XSAVE_SIZE.load(Ordering::Relaxed) as usize
-}
-
-pub fn xsave_mask() -> u64 {
-    XSAVE_MASK.load(Ordering::Relaxed)
-}
-
-/// Turns on XSAVE with the vector state the CPU offers (SSE, AVX, AVX-512 as far
-/// as the saved state is known), on the calling CPU.
-fn enable_xsave(mask: u64) {
-    unsafe {
-        let cr4: u64;
-        asm!("mov {}, cr4", out(reg) cr4);
-        asm!("mov cr4, {}", in(reg) cr4 | 1 << 18); // OSXSAVE
-        asm!("xsetbv", in("ecx") 0, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
-    }
 }
 
 /// Switches on what the CPU offers against attacks from user mode, on the calling CPU: write protect in
@@ -533,24 +515,6 @@ pub fn hardening() -> (bool, bool, bool, bool, bool) {
     (cr0 >> 16 & 1 != 0, efer() >> 11 & 1 != 0, cr4 >> 20 & 1 != 0, cr4 >> 11 & 1 != 0, cr4 >> 21 & 1 != 0)
 }
 
-/// XSAVE on the boot CPU; the others follow in `init_ap`.
-fn init_vectors() {
-    use core::arch::x86_64::{__cpuid, __cpuid_count};
-    let (max, features) = (__cpuid(0).eax, __cpuid(1));
-    if max < 0xD || features.ecx >> 26 & 1 == 0 {
-        return; // old CPU: FXSAVE and SSE only
-    }
-    // x87, SSE, AVX, the AVX-512 mask and upper halves
-    let mask = __cpuid_count(0xD, 0).eax as u64 & 0xE7;
-    if mask & 3 != 3 {
-        return;
-    }
-    enable_xsave(mask);
-    let size = __cpuid_count(0xD, 0).ebx as u64;
-    XSAVE_MASK.store(mask, Ordering::Relaxed);
-    XSAVE_SIZE.store(size.max(576), Ordering::Relaxed);
-}
-
 /// What the vector units can do, for the boot message.
 pub fn vector_text() -> &'static str {
     use core::arch::x86_64::{__cpuid, __cpuid_count};
@@ -570,7 +534,7 @@ pub fn vector_text() -> &'static str {
 pub fn init(tsc_per_second: u64) {
     cli();
     harden();
-    init_vectors();
+    features::enable(0);
     TSC_PER_SECOND.store(tsc_per_second, Ordering::Relaxed);
     unsafe { entry::load_tables() }
     timer_init(tsc_per_second);

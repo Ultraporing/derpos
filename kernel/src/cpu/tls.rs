@@ -67,3 +67,33 @@ pub(super) fn load(tls: u64, selectors: [u16; 2]) {
     // SAFETY: null, the user data segment, or the present data segment in the slot
     unsafe { asm!("mov fs, {0:x}", "mov gs, {1:x}", in(reg) fs, in(reg) gs) }
 }
+
+/// DS, ES, FS and GS of the running 64 bit thread.
+pub fn data_selectors() -> [u16; 4] {
+    let (ds, es, fs, gs): (u16, u16, u16, u16);
+    // SAFETY: reads four registers
+    unsafe {
+        asm!("mov {0:x}, ds", "mov {1:x}, es", "mov {2:x}, fs", "mov {3:x}, gs", out(reg) ds, out(reg) es,
+        out(reg) fs, out(reg) gs, options(nostack))
+    }
+    [ds, es, fs, gs]
+}
+
+/// Gives a 64 bit thread its data selectors back. What it cannot have loaded itself (a slot that changed since) would
+/// fault here, in the kernel: it becomes null. Loading FS or GS clears the base, which the caller sets afterwards.
+pub fn load_data_selectors(selectors: [u16; 4]) {
+    let now = data_selectors();
+    let [ds, es, fs, gs] = selectors.map(|s| if matches!(s, 0..=3 | 0x2B | 0x33) { s } else { 0 });
+    macro_rules! load {
+        ($register:literal, $value:expr, $old:expr) => {
+            if $value != $old {
+                // SAFETY: null, the user data segment or the readable user code segment
+                unsafe { asm!(concat!("mov ", $register, ", {0:x}"), in(reg) $value, options(nostack)) }
+            }
+        };
+    }
+    load!("ds", ds, now[0]);
+    load!("es", es, now[1]);
+    load!("fs", fs, now[2]);
+    load!("gs", gs, now[3]);
+}

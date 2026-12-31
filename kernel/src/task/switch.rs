@@ -3,7 +3,7 @@
 use super::rq::{HINTS, IDLE, RQ, Rq, count, this_cpu, with_local};
 use super::thread::{Link, State, Thread};
 use super::{kernel_root, load_root, mlfq, spawn, stats};
-use crate::cpu::{self, Frame};
+use crate::cpu::{self, Frame, features};
 use crate::paging;
 use core::ptr::null_mut;
 use core::sync::atomic::Ordering;
@@ -56,6 +56,13 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     hint.switches.store(hint.switches.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
     if let Some(user) = &mut t.user {
         user.fpu.save();
+        if user.compat_root == 0 {
+            user.data = cpu::data_selectors();
+            // the program may have written its bases itself (WRFSBASE, WRGSBASE)
+            if features::fsgsbase() {
+                (user.fs_base, user.gs_base) = (features::read_fs_base(), features::read_gs_base());
+            }
+        }
         if user.compat_root != 0 {
             user.selectors = cpu::segments();
             if let Some((_, data)) = &mut user.ldt {
@@ -65,12 +72,14 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     }
     match &n.user {
         Some(user) => {
+            features::set_xfd(cpu, user.fpu.xfd());
             user.fpu.restore();
             let compat = (user.compat_root != 0).then_some((user.root, user.compat_root));
             cpu::set_user_mode(cpu, n.stack as u64, compat);
             if compat.is_some() {
                 cpu::load_segments(cpu, user.tls, user.selectors); // the bases come from the descriptors
             } else {
+                cpu::load_data_selectors(user.data); // before the bases: a null selector clears them
                 cpu::set_fs_base(user.fs_base);
                 cpu::set_gs_base(user.gs_base);
             }

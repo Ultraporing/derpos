@@ -7,7 +7,6 @@ use super::sigfault::restartable32;
 use super::signals::{After, HANDLER_CLEARS, Info, USER_FLAGS, killed_for};
 use super::*;
 use crate::cpu::{USER_DATA, USER32_CODE};
-use crate::task::VectorState;
 
 const SA_SIGINFO: u64 = 4;
 const SA_RESTORER: u64 = 0x0400_0000;
@@ -50,9 +49,10 @@ impl Process {
         let wants_info = action.flags & SA_SIGINFO != 0;
         let size = if wants_info { RT_FRAME } else { FRAME };
         let top = self.handler_stack(frame.rsp, action.flags);
-        let mut vectors = VectorState::new();
+        let mut vectors = task::vector_state();
         vectors.save();
-        let area = vectors.bytes().len() as u64;
+        let image = vectors.signal_image();
+        let area = image.len() as u64;
         let Some(fpu) = top.checked_sub(area).map(|a| a & !63) else { return false };
         // as Linux: the stack is 16 byte aligned where the handler's first argument lies
         let Some(start) = fpu.checked_sub(size as u64).and_then(|a| ((a + 4) & !15).checked_sub(4)) else {
@@ -99,7 +99,7 @@ impl Process {
         for (i, word) in context.iter().enumerate() {
             put32(&mut bytes, context_at + i * 4, *word);
         }
-        if self.put(BASE + fpu, vectors.bytes()) != 0 || self.put(BASE + start, &bytes[..size]) != 0 {
+        if self.put(BASE + fpu, image) != 0 || self.put(BASE + start, &bytes[..size]) != 0 {
             return false;
         }
         crate::task::reset_control();
@@ -126,15 +126,8 @@ impl Process {
             self.take::<4>(behind).map(|high| (u32::from_le_bytes(high) as u64) << 32 | context[20] as u64)
         };
         let Some(mask) = mask else { return false };
-        if context[19] != 0 {
-            let mut vectors = VectorState::new();
-            let (at, size) = (BASE + context[19] as u64, vectors.bytes().len() as u64);
-            if !self.accessible(at, size, false) {
-                return false;
-            }
-            usercopy::read_slice(at, &mut vectors.bytes_mut()[..size as usize]);
-            vectors.sanitize();
-            vectors.restore();
+        if context[19] != 0 && !self.load_vectors(BASE + context[19] as u64) {
+            return false;
         }
         for (word, register) in REGISTERS {
             frame.saved[register] = context[word] as u64;

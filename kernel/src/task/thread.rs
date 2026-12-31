@@ -81,7 +81,12 @@ pub(super) struct User {
     pub root: u64,        // page tables
     pub compat_root: u64, // a 32 bit program's own view of them (0: a 64 bit program)
     pub fs_base: u64,
-    pub gs_base: u64,        // a Windows program's TEB
+    pub gs_base: u64,
+    pub teb: u64, // a Windows program's TEB, where the kernel reaches it
+    /// DS, ES, FS and GS of a 64 bit thread.
+    pub data: [u16; 4],
+    /// The XCR0 components its process asked for (`arch_prctl`, `EnableProcessOptionalXStateFeatures`).
+    pub permitted: Arc<AtomicU64>,
     pub tls: u64,            // a 32 bit program's segment (cpu/tls.rs), 0: none
     pub selectors: [u16; 2], // its FS and GS
     /// A 16 bit program: its descriptor table, and DS and ES.

@@ -277,7 +277,7 @@ impl Process {
         }
         let change = if flags & SS_DISABLE != 0 {
             None
-        } else if size < MIN_SIGNAL_STACK {
+        } else if size < MIN_SIGNAL_STACK || too_small_for_state(size) {
             return Err(ENOMEM);
         } else if sp.checked_add(size).is_none() {
             return Err(EINVAL);
@@ -351,4 +351,10 @@ impl Process {
         }
         written
     }
+}
+
+/// A program that asked for optional state needs a signal stack that holds it.
+fn too_small_for_state(size: u64) -> bool {
+    let permitted = task::permitted_state();
+    permitted & crate::cpu::features::dynamic_mask() != 0 && size < super::archstate::signal_frame_size(permitted)
 }

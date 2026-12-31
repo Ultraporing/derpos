@@ -21,9 +21,11 @@ const CR4_OSXSAVE: u64 = 1 << 18;
 /// XCR0: x87, SSE, AVX.
 const XCR0_GUEST: u64 = 7;
 const HYPERVISOR: u32 = 1 << 31;
-/// Leaf 7: FSGSBASE BMI1 SMEP BMI2 ERMS RDSEED ADX SMAP CLFLUSHOPT SHA; UMIP.
-const EXTENDED_EBX: u32 = bits(&[0, 3, 7, 8, 9, 18, 19, 20, 23, 29]);
-const EXTENDED_ECX: u32 = bits(&[2]);
+/// Leaf 7: FSGSBASE BMI1 SMEP BMI2 ERMS RDSEED ADX SMAP CLFLUSHOPT CLWB SHA; UMIP GFNI CLDEMOTE MOVDIRI MOVDIR64B.
+const EXTENDED_EBX: u32 = bits(&[0, 3, 7, 8, 9, 18, 19, 20, 23, 24, 29]);
+const EXTENDED_ECX: u32 = bits(&[2, 8, 25, 27, 28]);
+/// Leaf 7, with AVX: VAES VPCLMULQDQ.
+const AVX_EXTENDED_ECX: u32 = bits(&[9, 10]);
 /// Leaf 0x80000001, edx: the copies of leaf 1, SYSCALL NX MMXEXT FFXSR 1GiB-pages LM. Not: RDTSCP.
 const AMD_EDX: u32 = bits(&[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 15, 16, 17, 20, 22, 23, 24, 25, 26, 29]);
 /// ecx: LAHF ABM SSE4A MisAlignSse 3DNowPrefetch. Not: SVM.
@@ -80,7 +82,10 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32, pc:
         }
         // ARAT: the APIC timer runs while the processor halts
         6 if pc => (1 << 2, 0, 0, 0),
-        7 if sub == 0 => (0, b & (EXTENDED_EBX | if avx { AVX2 } else { 0 }), c & EXTENDED_ECX, 0),
+        7 if sub == 0 => {
+            let vex = if avx { AVX_EXTENDED_ECX } else { 0 };
+            (0, b & (EXTENDED_EBX | if avx { AVX2 } else { 0 }), c & (EXTENDED_ECX | vex), 0)
+        }
         // the state components: what XCR0 may hold and the size of the area; XSAVEOPT only (no XSS register)
         0xD if xsave != 0 => match sub {
             0 => (xsave as u32, area(xcr0), area(xsave), 0),

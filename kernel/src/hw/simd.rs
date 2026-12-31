@@ -30,7 +30,12 @@ struct Area(MaybeUninit<[u8; AREA]>);
 
 /// True when vector code may run inside `with_simd` on this CPU (the vector state is known and fits the buffer).
 pub fn available() -> bool {
-    cpu::xsave_mask() == 0 || cpu::xsave_size() <= AREA
+    cpu::xsave_mask() == 0 || cpu::features::size_of_mask(mask()) <= AREA
+}
+
+/// What kernel code may change: the vector registers, not the tiles or the protection keys.
+fn mask() -> u64 {
+    cpu::xsave_mask() & cpu::features::KERNEL_VECTORS
 }
 
 /// Runs `f`, which may use vector registers (through `#[target_feature]` functions), and gives the registers back
@@ -41,7 +46,7 @@ pub fn with_simd<R>(f: impl FnOnce() -> R) -> R {
     cpu::cli();
     let mut area = Area(MaybeUninit::uninit());
     let base = area.0.as_mut_ptr() as *mut u8;
-    let mask = cpu::xsave_mask();
+    let mask = mask();
     // SAFETY: `base` is 64-byte aligned and AREA >= the XSAVE area size (checked by `available`); the XSAVE header
     // (bytes 512..576) is cleared first because XSAVE writes only XSTATE_BV there and XRSTOR faults on stale reserved
     // bits. Interrupts are off, so nothing uses the vector registers between save and restore.

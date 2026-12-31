@@ -290,11 +290,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
             usercopy::write(c, if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 });
             8
         }
-        // arch_prctl(ARCH_SET_FS): thread local storage
-        158 if a == 0x1002 && b < END => {
-            task::set_fs_base(b);
-            0
-        }
+        158 => process.arch_prctl(a, b),
+        329 => process.pkey_mprotect(a, b, c, d),
+        330 => process.pkey_alloc(a, b),
+        331 => process.pkey_free(a),
         _ => process.extra_syscall(number, [a, b, c, d, e], frame.rsp),
     };
     let restart = result == EINTR && restartable(number, d) && !process.has_receive_timeout(number, a);
