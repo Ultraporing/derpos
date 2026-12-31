@@ -99,6 +99,11 @@ pub fn set_control_watches(control: &super::Control, watches: Watches) {
     reload_watches();
 }
 
+/// What a debugger writes into DR6 of a thread that holds still.
+pub fn set_control_status(control: &super::Control, status: u64) {
+    control.debug.status.store(status, Ordering::Relaxed);
+}
+
 /// The running thread takes its debug registers again: another thread may have set them.
 pub(super) fn reload_watches() {
     with_local(|rq, cpu| {

@@ -102,6 +102,16 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     if let Some(ended) = super::win16::syscall(frame) {
         return ended;
     }
+    if let Some(process) = current() {
+        cpu::sti();
+        // the entry stop of a traced thread, with the program's own registers
+        let traced = process.own.traced.load(Ordering::Acquire) != 0;
+        let skipped = traced && super::trace::syscall_enter(process, frame, true);
+        cpu::cli();
+        if skipped {
+            return killed(frame);
+        }
+    }
     let saved = frame.saved;
     // eax; arguments ebx, ecx, edx, esi, edi, ebp. The upper halves of the registers mean nothing.
     let number = saved[14] as u32;

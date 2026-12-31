@@ -22,7 +22,7 @@ const RUSAGE32: u64 = 72;
 /// Handles the i386 `number` if it is one of these; `a` holds the arguments as the program gave them (32 bit values).
 /// `Some(true)` if the thread has ended. Interrupts are off on entry and on return.
 pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool> {
-    if !matches!(number, 2 | 7 | 11 | 114 | 120 | 190 | 240) {
+    if !matches!(number, 2 | 7 | 11 | 26 | 114 | 120 | 190 | 240) {
         return None;
     }
     let process = current()?;
@@ -37,6 +37,12 @@ pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool
     let signed = |value: u64| value as u32 as i32 as i64 as u64;
     let result = match number {
         2 | 190 => process.fork(frame, 0),
+        26 => {
+            // where `data` is a pointer, it is moved to where the kernel sees it; `addr` is the tracee's
+            let pointer = matches!(a[0], 1..=3 | 12..=15 | 18 | 19 | 0x4201..=0x4205 | 0x420A | 0x420B | 0x420E);
+            let data = if pointer { at(a[3]) } else { a[3] };
+            process.ptrace(a[0], signed(a[1]) as i64, a[2], data, true)
+        }
         11 => process.exec(frame, at(a[0]), at(a[1]), at(a[2])),
         7 => process.wait4_32(signed(a[0]), at(a[1]), a[2], 0),
         114 => process.wait4_32(signed(a[0]), at(a[1]), a[2], at(a[3])),
@@ -110,10 +116,12 @@ impl Process {
         let pointer = self as *mut Process as usize;
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
-        let first = frame.thread_copy(stack);
+        let mut first = frame.thread_copy(stack);
+        let born = super::trace::birth(self, &mut first, frame);
         let (handle, tid) =
             task::spawn_thread32(slot, first, self.root, self.compat_root, pointer, clear, (descriptor, selectors));
         self.own.targets.add(tid, handle.clone());
+        super::trace::adopt(self, born, tid, self.id, self.own.clone());
         self.own.threads.lock().push(handle);
         for (flag, address) in [(CLONE_PARENT_SETTID, parent_tid), (CLONE_CHILD_SETTID, child_tid)] {
             if flags & flag != 0 {

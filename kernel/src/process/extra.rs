@@ -303,8 +303,18 @@ impl Process {
         match option {
             1 if arg <= 64 => 0, // PR_SET_PDEATHSIG
             2 => self.put(arg, &0i32.to_le_bytes()),
-            3 => 1,             // PR_GET_DUMPABLE
-            4 if arg <= 1 => 0, // PR_SET_DUMPABLE
+            3 => i64::from(!self.own.undumpable.load(Ordering::Acquire)), // PR_GET_DUMPABLE
+            // PR_SET_DUMPABLE: an undumpable program cannot be attached to
+            4 if arg <= 1 => {
+                self.own.undumpable.store(arg == 0, Ordering::Release);
+                0
+            }
+            // PR_SET_PTRACER: one more process (or any of the run) that may attach
+            0x5961_6D61 => {
+                let id = if arg == u64::MAX { u32::MAX } else { arg as u32 };
+                self.own.ptracer.store(id, Ordering::Release);
+                0
+            }
             15 => {
                 // PR_SET_NAME: up to 15 bytes of a string
                 let mut name = [0u8; 16];

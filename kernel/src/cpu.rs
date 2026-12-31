@@ -13,8 +13,8 @@ pub mod pmu;
 mod syscall;
 pub mod tlb;
 mod tls;
-use entry::{INT80_VECTOR, USER_CODE};
-pub use entry::{USER_DATA, USER32_CODE};
+use entry::INT80_VECTOR;
+pub use entry::{USER_CODE, USER_DATA, USER32_CODE};
 pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
 pub use features::{xsave_mask, xsave_size};
 pub use tls::{TLS_ENTRY, UserDesc, data_selectors, load_data_selectors, segments};
@@ -329,6 +329,9 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
         return if crate::irq::dispatch(vector) { crate::task::switch(pointer) } else { pointer };
     }
     if vector == TIMER_VECTOR || vector == WAKE_VECTOR {
+        if vector == TIMER_VECTOR {
+            crate::task::perf_timer(frame, crate::process::current_id());
+        }
         if from_user {
             crate::process::killed(unsafe { &mut *pointer });
         }

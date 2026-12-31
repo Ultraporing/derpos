@@ -4,12 +4,15 @@
 //! is just the register frame the interrupt stub pushes.
 
 mod control;
+mod cpuevents;
 mod debug;
 mod forced;
 mod identity;
 mod mlfq;
 mod perf;
+mod ring;
 mod rq;
+mod sample;
 mod spawn;
 mod stats;
 mod switch;
@@ -20,8 +23,39 @@ pub use vector::VectorState;
 mod wait;
 
 pub use control::{Control, control, control_of_tid, must_park};
+pub use cpuevents::{
+    close as close_cpu_event, group as cpu_group, open as open_cpu_event, read as read_cpu_event,
+    set_enabled as set_cpu_enabled,
+};
 pub use forced::{FLAGS as SET_FLAGS, RIP as SET_RIP, RSP as SET_RSP, apply_forced};
 pub use perf::{Event, Kind as EventKind, Spec, add_event, breakpoint_hits, count_fault, detach, on_exec, set_enabled};
+pub use ring::{Ring, Wake};
+pub use sample::KNOWN as SAMPLE_KNOWN;
+pub use sample::{CALLCHAIN as SAMPLE_CALLCHAIN, READ as SAMPLE_READ};
+
+/// PERF_COUNT_SW_*.
+pub mod sw {
+    pub const CPU_CLOCK: u64 = 0;
+    pub const TASK_CLOCK: u64 = 1;
+    pub const PAGE_FAULTS: u64 = 2;
+    pub const CONTEXT_SWITCHES: u64 = 3;
+    pub const MIGRATIONS: u64 = 4;
+    pub const MINOR_FAULTS: u64 = 5;
+}
+
+/// The timer interrupted the running thread of process `pid` at `frame`: sampling events. Interrupts are off.
+pub fn perf_timer(frame: &crate::cpu::Frame, pid: u32) {
+    let cpu = current_cpu();
+    let control = control::control(None);
+    let at = sample::At { frame, pid, tid: current_tid(), cpu, address: 0 };
+    perf::timer(cpu, control.as_deref(), &at, frame.cs & 3 == 3);
+}
+
+/// A breakpoint of `event` was hit by the running thread of process `pid`: a sample, if it has a buffer.
+pub fn sample_hit(event: &Event, frame: &crate::cpu::Frame, pid: u32, address: u64) {
+    let at = sample::At { frame, pid, tid: current_tid(), cpu: current_cpu(), address };
+    sample::take(event, &at, event.period.load(core::sync::atomic::Ordering::Relaxed));
+}
 pub use spawn::{
     Handle, exit_user, reserve, reserve_tid, spawn, spawn_thread, spawn_thread32, spawn_user, spawn_user16,
     spawn_user32, spawn_win32, spawn_win64,
@@ -41,8 +75,8 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub use debug::{
-    Watches, control_watches, selftest as debug_selftest, set_control_watches, take_status as take_debug_status,
-    watches,
+    Watches, control_watches, selftest as debug_selftest, set_control_status, set_control_watches,
+    take_status as take_debug_status, watches,
 };
 pub use identity::IdentityMap;
 use rq::{HINTS, IDLE, RQ, count, set_count};

@@ -34,12 +34,17 @@ pub(super) fn release(t: *mut Thread) {
 
 /// A thread slot with its stack, claimed for a thread of a program before anything is done that could not be taken
 /// back. Dropped unused, it waits for the next thread.
-pub struct Slot(*mut Thread, Option<Box<dyn Fn() -> bool + Send + Sync>>);
+pub struct Slot(*mut Thread, Option<Box<dyn Fn() -> bool + Send + Sync>>, u32);
 
 impl Slot {
     /// The thread starts suspended; `doom` says when its program ends.
     pub fn suspended(&mut self, doom: impl Fn() -> bool + Send + Sync + 'static) {
         self.1 = Some(Box::new(doom));
+    }
+
+    /// The thread gets the id `tid` instead of a new one: a Linux program's first thread has its process's.
+    pub fn named(&mut self, tid: u32) {
+        self.2 = tid;
     }
 }
 
@@ -53,12 +58,12 @@ impl Drop for Slot {
 /// bounded for all programs together as for one (`limits::threads`).
 pub fn reserve() -> Option<Slot> {
     if let Some(t) = free_slot() {
-        return Some(Slot(t, None));
+        return Some(Slot(t, None, 0));
     }
     if ALL.lock().len() >= crate::limits::threads() as usize || (crate::mem::spare() as u64) < 8 << 20 {
         return None;
     }
-    new_slot(try_stack()?).map(|t| Slot(t, None))
+    new_slot(try_stack()?).map(|t| Slot(t, None, 0))
 }
 
 /// A slot of an ended thread whose stack is free.
@@ -291,6 +296,7 @@ fn start_user(
     inherit: bool,
     windows64: bool,
 ) -> (Handle, u32) {
+    let tid = if slot.2 != 0 { slot.2 } else { tid };
     let done = Arc::new(AtomicBool::new(false));
     // clone and fork hand on the registers (but not the tiles), the permissions and the data selectors
     let mut fpu = VectorState::new();

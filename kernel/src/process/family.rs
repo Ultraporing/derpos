@@ -10,7 +10,7 @@ impl Process {
         if self.shared.family.lock().iter().filter(|c| !c.reaped).count() >= 16 {
             return EAGAIN;
         }
-        let Some(slot) = task::reserve() else { return EAGAIN };
+        let Some(mut slot) = task::reserve() else { return EAGAIN };
         let Ok(mut child) = Process::new() else { return ENOMEM };
         if self.compat_root != 0 && child.prepare_compat().is_err() {
             return ENOMEM; // the child's own view of its 4 GiB, before its pages are copied
@@ -36,6 +36,7 @@ impl Process {
         child.handlers = self.handlers;
         (child.signal_stack, child.name, child.keys) = (self.signal_stack, self.name, self.keys);
         child.cwd = self.cwd.clone();
+        (child.guest_components, child.shadow_locked) = (self.guest_components, self.shadow_locked);
         child.native = self.native;
         (child.command, child.exe) = (self.command.clone(), self.exe.clone());
         child.cloexec = self.cloexec.clone();
@@ -50,7 +51,9 @@ impl Process {
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;
         child.own.address.store(pointer, Ordering::Relaxed);
-        let first = frame.thread_copy(if stack != 0 { stack } else { frame.rsp });
+        let mut first = frame.thread_copy(if stack != 0 { stack } else { frame.rsp });
+        let born = trace::birth(self, &mut first, frame);
+        slot.named(id); // its only thread has its id (gettid, ptrace)
         own.lock(); // until the thread is known as a target of signals
         let (handle, tid) = match child.compat_root {
             0 => task::spawn_thread(slot, first, child.root, pointer, task::fs_base(), 0),
@@ -58,6 +61,7 @@ impl Process {
         };
         own.targets.add(tid, handle.clone());
         own.first.store(tid, Ordering::Release);
+        trace::adopt(self, born, tid, id, own.clone());
         own.unlock();
         self.shared.table.lock().push((id, own.clone()));
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
@@ -129,6 +133,7 @@ impl Process {
         core::mem::swap(&mut self.command, &mut new.command);
         self.publish(parent);
         (self.signal_stack, self.keys) = (None, 0); // the new program's memory is elsewhere
+        (self.guest_components, self.shadow_locked) = (0, 0);
         self.name = super::extra::DEFAULT_NAME; // the name is the new program's
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
@@ -149,6 +154,7 @@ impl Process {
         frame.saved = [0; 15];
         frame.rip = entry;
         frame.rsp = stack;
+        trace::note_exec(self);
         drop(new);
         0
     }

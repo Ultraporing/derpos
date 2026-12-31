@@ -11,6 +11,7 @@ mod maps;
 mod signals;
 mod sockets;
 mod timers;
+mod trace;
 
 use core::ffi::{c_char, c_int};
 
@@ -259,6 +260,8 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
                 sockets::run();
             } else if strcmp(mode, c"maps".as_ptr()) == 0 {
                 maps::run();
+            } else if strcmp(mode, c"trace".as_ptr()) == 0 {
+                trace::run();
             } else if strcmp(mode, c"timers".as_ptr()) == 0 {
                 timers::run();
             }

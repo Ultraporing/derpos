@@ -229,6 +229,10 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
             theme.map(|v| s.color_theme = v as u8).is_some()
         }
         "display.desktop" => crate::gui::theme::find(&lower).map(|v| s.desktop_theme = v).is_some(),
+        "security.perf_event_paranoid" => {
+            let level = lower.parse::<i8>().ok().filter(|l| (-1..=3).contains(l));
+            level.map(|v| s.perf_paranoid = v).is_some()
+        }
         "keyboard.repeat_delay" => {
             let ms = lower.trim_end_matches("ms").trim().parse::<u32>().ok().filter(|ms| (100..=2000).contains(ms));
             ms.map(|v| s.repeat_delay = crate::input::repeat::round_delay(v)).is_some()

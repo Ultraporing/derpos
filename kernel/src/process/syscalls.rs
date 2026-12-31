@@ -24,14 +24,21 @@ fn e_timeout(pointer: u64) -> u64 {
 /// Handles `syscall`. True if the thread has ended. Interrupts are off on entry
 /// and on return.
 pub fn syscall(frame: &mut Frame) -> bool {
-    // rax; arguments rdi, rsi, rdx, r10
-    let number = frame.saved[14];
-    let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
-    let (e, f) = (frame.saved[7], frame.saved[6]); // r8, r9
     let Some(process) = current() else { return false };
     // the process outlives this call: `run` waits for all its threads
     let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
     cpu::sti();
+    // a traced thread stops at the entry; the tracer may change the call or skip it
+    if frame.cs != cpu::USER32_CODE && !process.windows && own.traced.load(Ordering::Acquire) != 0 {
+        if super::trace::syscall_enter(process, frame, false) {
+            cpu::cli();
+            return killed_for(Some(process), frame, After::default());
+        }
+    }
+    // rax; arguments rdi, rsi, rdx, r10
+    let number = frame.saved[14];
+    let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
+    let (e, f) = (frame.saved[7], frame.saved[6]); // r8, r9
     // These touch nothing of the process that another thread could change, so
     // threads do not wait for each other in them (futex, clocks, sleep, ids).
     if process.windows {
@@ -42,6 +49,11 @@ pub fn syscall(frame: &mut Frame) -> bool {
         own.lock();
     }
     if number == 60 || number == 231 {
+        if own.traced.load(Ordering::Acquire) != 0 {
+            own.unlock();
+            process.trace_exit(frame, a as i32 & 0xFF);
+            own.lock();
+        }
         process.thread_exit(number == 231, a as i32 & 0xFF);
         own.unlock();
         super::dri::drain();
@@ -299,6 +311,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             usercopy::write(c, if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 });
             8
         }
+        101 => process.ptrace(a, b as i32 as i64, c, d, false),
         158 => process.arch_prctl(a, b),
         329 => process.pkey_mprotect(a, b, c, d),
         330 => process.pkey_alloc(a, b),

@@ -106,6 +106,11 @@ Out of scope for now: physical attacks, side channels between processes on one C
 - **Released memory** (`munmap`, `mremap`, `VirtualFree`, deleted DIB sections): every CPU drops its translations (shootdown) before a frame is used again. A released or forbidden page stays mapped for supervisor mode only, so a kernel pointer that another thread checked earlier never faults and never reaches freed memory; a late kernel write to a page that became read only is let through (CR0.WP is off until the CPU switches threads).
 - **Kernel write protect (CR0.WP), SMEP and SMAP** are switched on where the CPU has them (`security` shell
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
+- **One program and another** (Linux programs): `ptrace` reaches only the programs of the same `run`, and there
+  only a descendant or a program that asked to be traced (Linux's `ptrace_scope` 1), never a Windows program or one
+  that is not dumpable; a tracee's memory is reached through its own page tables inside its window, device memory is
+  never written, and registers a tracer sets are filtered. Events of a whole CPU (`perf_event_open`) need the setting
+  `security.perf_event_paranoid` lowered, which takes the Config right. Samples are taken of user mode only.
 - **One door to program memory** (`usercopy.rs`): with SMAP the kernel faults on any access to a user page unless
   EFLAGS.AC is set, and only `usercopy` sets it, for one copy or one atomic instruction. Every kernel entry clears it
   (`syscall` by its flag mask, interrupts and exceptions by `clac`), so a program cannot open it. It also refuses

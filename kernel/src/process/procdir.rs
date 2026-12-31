@@ -12,6 +12,12 @@ pub(super) struct About {
     command: Vec<u8>,
 }
 
+impl About {
+    pub(super) fn parent_id(&self) -> u32 {
+        self.parent
+    }
+}
+
 /// The files of a process folder.
 const FILES: [&str; 5] = ["cmdline", "comm", "mounts", "stat", "status"];
 
@@ -21,6 +27,8 @@ impl Process {
         let program = self.exe.rsplit('/').next().unwrap_or("");
         let program = program.chars().filter(|c| !c.is_control()).take(15).collect();
         *self.own.about.lock() = About { parent, program, command: self.command.clone() };
+        self.own.windows.store(self.windows, Ordering::Release);
+        self.own.compat.store(self.compat_root != 0, Ordering::Release);
     }
 
     pub(super) fn parent_id(&self) -> u32 {
@@ -68,6 +76,9 @@ impl Process {
 
     /// The content of a file under /proc or of the virtual part of /sys.
     pub(super) fn proc_file(&self, path: &str) -> Option<Vec<u8>> {
+        if path == "/proc/sys/kernel/perf_event_paranoid" {
+            return Some(format!("{}\n", crate::settings::perf_paranoid()).into_bytes());
+        }
         if let Some(node) = sysfs::lookup(path, true) {
             return match node {
                 sysfs::Node::File(data) => Some(data),

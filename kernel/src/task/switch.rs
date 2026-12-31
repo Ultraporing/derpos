@@ -6,7 +6,7 @@ use super::{control, kernel_root, load_root, mlfq, perf, spawn, stats};
 use crate::cpu::{self, Frame, features};
 use crate::paging;
 use core::ptr::{NonNull, null_mut};
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Called by the interrupt handler: returns the frame to resume.
 pub fn switch(frame: *mut Frame) -> *mut Frame {
@@ -167,9 +167,24 @@ fn steal(cpu: usize, cpus: usize) -> *mut Thread {
     null_mut()
 }
 
+/// Which CPUs have their timer set earlier for a sample, and when they last charged a tick.
+static EXTRA: [AtomicBool; super::MAX_CPUS] = [const { AtomicBool::new(false) }; super::MAX_CPUS];
+static CHARGED: [AtomicU64; super::MAX_CPUS] = [const { AtomicU64::new(0) }; super::MAX_CPUS];
+
+pub(super) fn extra_timer(cpu: usize) {
+    EXTRA[cpu].store(true, Ordering::Relaxed);
+}
+
 /// The timer ticked: the running thread has used a tick of its allotment.
 pub fn charge() {
     with_local(|rq, cpu| {
+        // a timer that a sampling event set earlier is not a tick of the thread's allotment
+        let now = cpu::rdtsc();
+        let tick = cpu::tsc_per_second() / cpu::TIMER_HZ;
+        if EXTRA[cpu].swap(false, Ordering::Relaxed) && now < CHARGED[cpu].load(Ordering::Relaxed) + tick * 9 / 10 {
+            return;
+        }
+        CHARGED[cpu].store(now, Ordering::Relaxed);
         let t = unsafe { &mut *rq.current };
         t.priority.charge();
         t.ticks += 1;

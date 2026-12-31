@@ -92,7 +92,7 @@ impl Process {
     }
 
     /// Is another thread in `execve`, so that this one has to end?
-    fn replaced(&self) -> bool {
+    pub(super) fn replaced(&self) -> bool {
         let execing = self.own.execing.load(Ordering::Acquire);
         execing != 0 && execing != task::current_tid()
     }
@@ -227,6 +227,9 @@ impl Process {
 /// asked again, which on every system call would be a lock shared by all CPUs.
 pub(super) fn killed_for(process: Option<&mut Process>, frame: &mut Frame, after: After) -> bool {
     let Some(p) = process else { return false };
+    if p.own.traced.load(Ordering::Acquire) != 0 {
+        p.trace_syscall_exit(frame); // the exit stop, after whatever the call made
+    }
     if p.shared.kill.load(Ordering::Acquire) {
         end(130);
         return true;
@@ -243,23 +246,41 @@ pub(super) fn killed_for(process: Option<&mut Process>, frame: &mut Frame, after
 
 /// Runs the first waiting signal: ignores it, ends the program, or sends the thread into its handler.
 fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
+    let mut suppressed = false;
     loop {
         let ready = p.ready_signals();
         if ready == 0 {
             break;
         }
-        let signal = ready.trailing_zeros() as u64 + 1;
+        let mut signal = ready.trailing_zeros() as u64 + 1;
         let Some(directed) = p.take_signal(1 << (signal - 1)) else { continue };
+        let mut traced_info = None;
+        if p.own.traced.load(Ordering::Acquire) != 0 {
+            // a traced thread stops; the tracer takes the signal away, lets it through or gives another one
+            let (next, told) = p.trace_signal(frame, &p.info_of(signal, directed), after.restart);
+            if next == 0 {
+                suppressed = true;
+                continue;
+            }
+            if next != signal && task::blocked_signals() >> (next - 1) & 1 != 0 {
+                p.own.targets.send(task::current_tid(), next);
+                continue;
+            }
+            (signal, traced_info) = (next, told);
+        }
         let action = p.handlers[signal as usize];
         match action.handler {
             1 => continue,
             0 if super::sigfault::ignored_by_default(signal) => continue,
             0 => {
+                if signal != trace::SIGKILL {
+                    p.trace_exit(frame, 128 + signal as i32);
+                }
                 end(128 + signal as i32);
                 return true;
             }
             _ => {
-                let info = p.info_of(signal, directed);
+                let info = traced_info.unwrap_or_else(|| p.info_of(signal, directed));
                 // the handler returns to the system call instruction, with the call's number back in rax
                 if let Some(number) = after.restart.filter(|_| action.flags & SA_RESTART != 0) {
                     frame.saved[14] = number;
@@ -270,9 +291,15 @@ fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
                     end(139);
                     return true;
                 }
+                p.trace_handler_entered(frame);
                 return false;
             }
         }
+    }
+    // a call that gave up for a signal the tracer took away runs again, unless the tracer changed what it returns
+    if let Some(number) = after.restart.filter(|_| suppressed && frame.saved[14] as u32 == EINTR as u32) {
+        frame.saved[14] = number;
+        frame.rip = frame.rip.wrapping_sub(2);
     }
     if let Some(mask) = after.restore {
         task::set_blocked_signals(mask);

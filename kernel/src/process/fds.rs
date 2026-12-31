@@ -113,7 +113,8 @@ impl Special {
             Special::Dri(d) => d.ready(events),
             Special::Memory(_) => events & 5, // a regular file never blocks
             // signalfd needs the process: poll.rs
-            Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) => 0,
+            Special::Perf(p) => i16::from(p.readable()) & events,
+            Special::Epoll(_) | Special::Signal(_) => 0,
         }
     }
 }

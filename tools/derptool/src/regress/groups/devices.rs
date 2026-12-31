@@ -388,3 +388,17 @@ pub const DISPLAY_VIRTIO: Group = Group {
     ],
     run: g_display_virtio,
 };
+
+pub const DEBUG: Group = Group {
+    name: "debug",
+    needs: PROGS | COPY,
+    heavy: false,
+    weight: 45,
+    checks: &[
+        "ptrace: a 64 bit program debugs and traces others",
+        "ptrace: a 32 bit program traces its child",
+        "perf: samples in the mapped buffer, arch_prctl answers",
+        "perf: whole CPUs only with the paranoid level lowered",
+    ],
+    run: g_debug,
+};

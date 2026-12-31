@@ -24,6 +24,7 @@ mod evdev;
 mod events;
 mod extra;
 mod family;
+mod fault;
 mod fds;
 mod filemap;
 mod fileops;
@@ -44,6 +45,7 @@ mod named;
 mod native;
 mod own;
 mod perf;
+mod perf_map;
 mod pipe;
 mod poll;
 mod procdir;
@@ -65,11 +67,15 @@ mod syscalls;
 mod sysfs;
 mod thread_signals;
 mod threads;
+mod trace;
 mod tty;
 mod wait;
 mod win16;
 mod win32;
 mod winapi;
+
+pub use fault::fault;
+use fault::report_stop;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
 pub fn winapi_selftest() -> bool {
@@ -250,18 +256,20 @@ pub struct Process {
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
     own: Arc<Own>,
-    handlers: [SigAction; 65],           // by signal number
-    keys: u16,                           // the protection keys it has allocated
-    signal_stack: Option<(u64, u64)>,    // sigaltstack: start and size
-    cwd: String,                         // chdir: an absolute path, empty until the program changes directory
-    name: [u8; 16],                      // prctl PR_SET_NAME
-    command: Vec<u8>,                    // /proc/self/cmdline: the arguments, each ended by NUL
-    exe: String,                         // /proc/self/exe
-    cloexec: BTreeSet<u64>,              // the descriptors that execve closes
-    perf_mapped: Vec<Arc<perf::PerfFd>>, // events whose metadata page is mapped
+    handlers: [SigAction; 65],                              // by signal number
+    keys: u16,                                              // the protection keys it has allocated
+    guest_components: u64,                                  // optional XSAVE components its guests may use (arch_prctl)
+    shadow_locked: u64,                                     // ARCH_SHSTK_LOCK
+    signal_stack: Option<(u64, u64)>,                       // sigaltstack: start and size
+    cwd: String,            // chdir: an absolute path, empty until the program changes directory
+    name: [u8; 16],         // prctl PR_SET_NAME
+    command: Vec<u8>,       // /proc/self/cmdline: the arguments, each ended by NUL
+    exe: String,            // /proc/self/exe
+    cloexec: BTreeSet<u64>, // the descriptors that execve closes
+    perf_mapped: Vec<(Arc<perf::PerfFd>, Arc<task::Ring>)>, // events and buffers that are mapped
     passed: Option<sock::Passed>, // the descriptors the last read of a socket brought, until `recvmsg` takes them
     devices: Vec<devmap::Device>, // driver memory it has mapped (dri.rs)
-    screen: bool,                 // it was started in the foreground of a text console: it may set display modes
+    screen: bool,           // it was started in the foreground of a text console: it may set display modes
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -288,6 +296,7 @@ struct Shared {
     inet: Arc<sock::Count>,            // how many internet sockets this run holds
     console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll
     results: Lock<Results>,            // what a native program's tests reported (native.rs)
+    trace: trace::Table,               // the traced threads (trace/)
 }
 
 /// What belongs to one process (the first and the ones made by fork).
@@ -312,6 +321,11 @@ struct Own {
     gpu: Arc<AtomicU64>,        // bytes of GPU buffers and memfd files it made; they may outlive it
     address: AtomicUsize,       // where its `Process` lies: the `process` of its threads in `task::threads`
     about: Lock<procdir::About>, // for /proc (procdir.rs)
+    traced: AtomicU32,          // how many of its threads have a record in `Shared::trace`
+    ptracer: AtomicU32,         // PR_SET_PTRACER: who else may attach
+    undumpable: AtomicBool,     // PR_SET_DUMPABLE 0: nobody attaches
+    windows: AtomicBool,        // a Windows program: not to be traced
+    compat: AtomicBool,         // a 32 bit program
 }
 
 /// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
@@ -358,7 +372,6 @@ const ETIMEDOUT: i64 = -110;
 
 impl Process {
     fn new() -> Result<Box<Process>, &'static str> {
-        static NEXT: AtomicU32 = AtomicU32::new(1);
         let mut p = Box::new(Process {
             root: 0,
             low: false,
@@ -378,7 +391,7 @@ impl Process {
             win_names: Vec::new(),
             winx: winapi::State::default(),
             aux: [0; 5],
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: task::reserve_tid(), // process and thread ids are one space, as on Linux
             output_terminal: console::NO_TERMINAL,
             files: Vec::new(),
             stdio: [None, None, None],
@@ -386,6 +399,8 @@ impl Process {
             own: Arc::default(),
             handlers: [SigAction::default(); 65],
             keys: 0,
+            guest_components: 0,
+            shadow_locked: 0,
             signal_stack: None,
             cwd: String::new(),
             name: extra::DEFAULT_NAME,
@@ -434,53 +449,9 @@ fn end(code: i32) {
     task::exit_user();
 }
 
-/// A CPU exception in user mode: a Windows program gets it as a structured exception, a Linux program with a handler
-/// as a signal (false: the thread goes on there); else it ends the program, not the system (true: the thread has
-/// ended).
-pub fn fault(frame: &mut Frame, address: u64) -> bool {
-    if let Some(ended) = win16::dos_call(frame) {
-        return ended;
-    }
-    let mut code = 139;
-    if let Some(p) = current() {
-        if let Some(handled) = perf::fault(p, frame) {
-            return handled;
-        }
-        if !p.windows && p.win16.is_none() {
-            code = exit_code_of(frame.vector, frame.error);
-        }
-        cpu::sti();
-        p.own.lock();
-        // a page fault below the stack of a Linux program is the stack growing
-        let grown = !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
-        let delivered = grown
-            || if p.win32.is_some() {
-                p.deliver_fault32(frame, address)
-            } else if p.windows {
-                p.deliver_fault(frame, address)
-            } else {
-                p.fault_signal(frame, address)
-            };
-        p.own.unlock();
-        cpu::cli();
-        if grown {
-            frame.error = 0; // the way back takes this slot for a flag to clear
-        }
-        if delivered {
-            return false;
-        }
-    }
-    report_stop(frame.vector, frame.error, frame.rip, address);
-    end(code);
-    true
-}
-
-/// What a program that a CPU exception ended says.
-fn report_stop(vector: u64, error: u64, rip: u64, address: u64) {
-    println!("program stopped: CPU exception {vector}, error {error:x}, RIP {rip:x}, address {address:x}");
-    if let Some(place) = current().and_then(|p| p.dll_at(rip)) {
-        println!("in {place}");
-    }
+/// The id of the running thread's process, 0 for a kernel thread.
+pub fn current_id() -> u32 {
+    current().map_or(0, |p| p.id)
 }
 
 /// Called before returning to user mode: true if the thread was ended instead.
