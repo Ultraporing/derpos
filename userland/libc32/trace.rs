@@ -17,6 +17,36 @@ const EIO: c_int = 5;
 
 static mut VALUE: u32 = 0x1111_2222;
 
+/// `process_vm_readv` of four bytes, and 200 sleeps of a millisecond that last that long.
+unsafe fn others() {
+    unsafe {
+        let pid = fork();
+        if pid == 0 {
+            let wait = [2u32, 0];
+            syscall(162, &raw const wait, 0usize);
+            _exit(0)
+        }
+        let mut got = 0u32;
+        let local = [(&raw mut got) as u32, 4];
+        let remote = [(&raw const VALUE) as u32, 4];
+        let read = syscall(347, pid, local.as_ptr(), 1, remote.as_ptr(), 1, 0) == 4 && got == 0x1111_2222;
+        kill(pid, 9);
+        let mut status = 0;
+        waitpid(pid, &mut status, 0);
+        printf(c"libc: ptrace process_vm %s\n".as_ptr(), word(read));
+        let (mut before, mut after) = ([0u32; 2], [0u32; 2]);
+        let millisecond = [0u32, 1_000_000];
+        syscall(265, 1, &raw mut before);
+        for _ in 0..200 {
+            syscall(162, &raw const millisecond, 0usize);
+        }
+        syscall(265, 1, &raw mut after);
+        let took = |t: [u32; 2]| u64::from(t[0]) * 1000 + u64::from(t[1]) / 1_000_000;
+        let slept = (195..1500).contains(&(took(after) - took(before)));
+        printf(c"libc: ptrace short sleep %s\n".as_ptr(), word(slept));
+    }
+}
+
 /// `user_regs_struct` of i386.
 #[repr(C)]
 #[derive(Default)]
@@ -64,6 +94,7 @@ unsafe fn child() -> ! {
 
 pub unsafe fn run() {
     unsafe {
+        others();
         let pid = fork();
         if pid == 0 {
             child();

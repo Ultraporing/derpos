@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::cpu::Frame;
+use crate::process::job;
+use crate::process::signals::After;
 use crate::process::signals::Info;
 
 const TRAP_FLAG: u64 = 1 << 8;
@@ -23,6 +25,7 @@ pub(super) struct Report {
     pub orig_rax: u64,
     pub call: u8,
     pub message: u64,
+    pub signal: bool,
 }
 
 /// The status `wait4` gives for a stop with `signal`, and for an event.
@@ -77,8 +80,9 @@ impl Process {
                 result: frame.saved[14],
                 args: arguments(frame, compat),
                 number: report.orig_rax,
+                signal: report.signal,
             });
-            (state.reported, state.resume, state.new_info) = (false, None, false);
+            (state.reported, state.resume, state.new_info, state.listening) = (false, None, false, false);
             state.message = report.message;
             state.tracer
         };
@@ -91,6 +95,7 @@ impl Process {
             if self.dying() {
                 break None;
             }
+            self.listen_on(&record, tracer);
             task::wait(key(&**record), 2);
         };
         // the tracer reads this thread's memory and registers under this lock
@@ -124,6 +129,22 @@ impl Process {
         resumed.unwrap_or(0)
     }
 
+    /// A thread that lies in `PTRACE_LISTEN` reports again when `SIGCONT` comes or the tracer interrupts it.
+    fn listen_on(&self, record: &Arc<Tracee>, tracer: u32) {
+        let going_on = self.own.stopped.load(Ordering::Acquire) == 0;
+        {
+            let mut state = record.state.lock();
+            if !state.listening || !(going_on || state.interrupt) {
+                return;
+            }
+            (state.listening, state.interrupt, state.reported) = (false, false, false);
+            if let Some(stop) = state.stop.as_mut() {
+                stop.status = event_status(EVENT_STOP, SIGTRAP);
+            }
+        }
+        self.tell_tracer(tracer);
+    }
+
     /// Must a stopped thread go: the program is killed or ends, another thread replaces it, or SIGKILL is there.
     fn dying(&self) -> bool {
         let killed = (self.own.pending.load(Ordering::Acquire) | self.own.targets.of(task::current_tid()))
@@ -145,12 +166,13 @@ impl Process {
     }
 
     /// A signal is about to act on a traced thread. Returns the signal that does (0: the tracer took it away) and
-    /// what it says if the tracer changed that.
+    /// what it says if the tracer changed that. A call that was to start again does not if the tracer moved the
+    /// thread or changed what the call returns; it starts the call of `orig_rax`, or none for -1.
     pub(in crate::process) fn trace_signal(
         &mut self,
         frame: &mut Frame,
         info: &Info,
-        orig_rax: Option<u64>,
+        after: &mut After,
     ) -> (u64, Option<Info>) {
         let Some(record) = mine(self) else { return (info.signal, None) };
         let signal = info.signal;
@@ -159,9 +181,26 @@ impl Process {
         }
         let interrupted = signal == SIGSTOP && core::mem::take(&mut record.state.lock().interrupt);
         let status = if interrupted { event_status(EVENT_STOP, SIGTRAP) } else { stopped_with(signal) };
-        let orig_rax = orig_rax.unwrap_or(u64::MAX);
-        let report = Report { status, info: info.bytes(true), orig_rax, call: 0, message: 0 };
+        let orig_rax = after.restart.or(after.quiet).unwrap_or(u64::MAX);
+        let (ip, result) = (frame.rip, frame.saved[14]);
+        if signal == SIGSTOP {
+            record.state.lock().attaching = false;
+        }
+        let report = Report { status, info: info.bytes(true), orig_rax, call: 0, message: 0, signal: !interrupted };
         let next = self.trace_stop(&record, frame, report);
+        if orig_rax != u64::MAX {
+            let (chosen, gone) = {
+                let state = record.state.lock();
+                (state.chosen, state.detached)
+            };
+            let none = if record.compat { chosen as u32 == u32::MAX } else { chosen == u64::MAX };
+            if frame.rip != ip || frame.saved[14] != result || !gone && none {
+                (after.restart, after.quiet) = (None, None);
+            } else if !gone {
+                after.restart = after.restart.map(|_| chosen);
+                after.quiet = after.quiet.map(|_| chosen);
+            }
+        }
         if interrupted || next > 64 {
             return (0, None);
         }
@@ -171,11 +210,29 @@ impl Process {
             let state = record.state.lock();
             state.new_info.then(|| from_bytes(signal, &state.told))
         };
-        // a stop signal does nothing more: there is no job control to stop for
-        if matches!(next, 19..=22) {
-            return (0, None);
-        }
         (next, replaced)
+    }
+
+    /// The stop of a traced thread whose program a stop signal stopped. A tracer that took the thread with
+    /// `PTRACE_SEIZE` may leave it lying with `PTRACE_LISTEN`; what it resumes it with counts for nothing.
+    pub(in crate::process) fn trace_group_stop(&mut self, frame: &mut Frame, signal: u64) {
+        let Some(record) = mine(self) else { return };
+        let stops = self.own.stops.load(Ordering::Acquire);
+        let seized = {
+            let mut state = record.state.lock();
+            if core::mem::replace(&mut state.stops, stops) == stops {
+                return;
+            }
+            state.seized
+        };
+        // a tracer that attached the old way tells this stop from the signal's by GETSIGINFO failing
+        let (status, info) = if seized {
+            (event_status(EVENT_STOP, signal), trap_info(SIGTRAP, (EVENT_STOP << 8 | SIGTRAP as u32) as i32))
+        } else {
+            (stopped_with(signal), [0; 128])
+        };
+        let report = Report { status, info, orig_rax: u64::MAX, call: 0, message: 0, signal: false };
+        self.trace_stop(&record, frame, report);
     }
 
     /// A thread that was sent into its handler while being stepped stops at the handler's first instruction.
@@ -188,7 +245,7 @@ impl Process {
 
     fn trace_trap(&mut self, record: &Arc<Tracee>, frame: &mut Frame, code: i32, orig_rax: u64) {
         let status = stopped_with(SIGTRAP);
-        let report = Report { status, info: trap_info(SIGTRAP, code), orig_rax, call: 0, message: 0 };
+        let report = Report { status, info: trap_info(SIGTRAP, code), orig_rax, call: 0, message: 0, signal: false };
         let next = self.trace_stop(record, frame, report);
         if next != 0 && next <= 64 {
             self.own.targets.send(record.tid, next);
@@ -198,7 +255,8 @@ impl Process {
     /// An event stop; the thread goes on with whatever signal the tracer gives.
     pub(super) fn trace_event(&mut self, record: &Arc<Tracee>, frame: &mut Frame, event: u32, message: u64, nr: u64) {
         let info = trap_info(SIGTRAP, (event << 8 | SIGTRAP as u32) as i32);
-        let report = Report { status: event_status(event, SIGTRAP), info, orig_rax: nr, call: 0, message };
+        let report =
+            Report { status: event_status(event, SIGTRAP), info, orig_rax: nr, call: 0, message, signal: false };
         let next = self.trace_stop(record, frame, report);
         if next != 0 && next <= 64 {
             self.own.targets.send(record.tid, next);
@@ -228,7 +286,8 @@ impl Process {
             Mode::Syscall => {
                 let signal = SIGTRAP | if options & SYSGOOD != 0 { 0x80 } else { 0 };
                 let info = trap_info(SIGTRAP, signal as i32);
-                let report = Report { status: stopped_with(signal), info, orig_rax: number, call: 2, message: 0 };
+                let report =
+                    Report { status: stopped_with(signal), info, orig_rax: number, call: 2, message: 0, signal: false };
                 let next = self.trace_stop(&record, frame, report);
                 if next != 0 && next <= 64 {
                     self.own.targets.send(record.tid, next);
@@ -252,12 +311,17 @@ impl Process {
             self.own.lock(); // until its maker has finished
             self.own.unlock();
             (frame.rip, frame.error) = (start, 0);
+            if record.state.lock().detached {
+                forget(&self.shared, &record);
+                return Some(false);
+            }
             let seized = record.state.lock().seized;
             let (status, signal) =
                 if seized { (event_status(EVENT_STOP, SIGTRAP), SIGTRAP) } else { (stopped_with(SIGSTOP), SIGSTOP) };
-            let report = Report { status, info: trap_info(signal, 0), orig_rax: u64::MAX, call: 0, message: 0 };
+            let report =
+                Report { status, info: trap_info(signal, 0), orig_rax: u64::MAX, call: 0, message: 0, signal: false };
             let next = self.trace_stop(&record, frame, report);
-            if next != 0 && next <= 64 && !matches!(next, 19..=22) {
+            if next != 0 && next <= 64 && !job::stops(next) {
                 self.own.targets.send(record.tid, next);
             }
             return Some(false);
@@ -277,14 +341,20 @@ impl Process {
         let trap = [frame.vector, frame.error, if frame.vector == 14 { address } else { 0 }];
         let info = Info { signal, code, address: at, fault, trap, ..Info::default() };
         frame.error = 0; // the way back takes this slot for a flag to clear
-        let report =
-            Report { status: stopped_with(signal), info: info.bytes(true), orig_rax: u64::MAX, call: 0, message: 0 };
+        let report = Report {
+            status: stopped_with(signal),
+            info: info.bytes(true),
+            orig_rax: u64::MAX,
+            call: 0,
+            message: 0,
+            signal: false,
+        };
         let next = self.trace_stop(&record, frame, report);
         if next == signal {
             frame.error = trap[1];
             return None;
         }
-        if next != 0 && next <= 64 && !matches!(next, 19..=22) {
+        if next != 0 && next <= 64 && !job::stops(next) {
             self.own.targets.send(record.tid, next);
         }
         Some(false)
@@ -316,8 +386,10 @@ pub fn syscall_enter(p: &mut Process, frame: &mut Frame, compat: bool) -> bool {
     }
     let signal = SIGTRAP | if options & SYSGOOD != 0 { 0x80 } else { 0 };
     frame.saved[14] = if compat { -38i64 as u32 as u64 } else { -38i64 as u64 }; // ENOSYS, as Linux shows it
+    record.state.lock().chosen = number; // until a stop has been: the tracer may be gone before it
     let info = trap_info(SIGTRAP, signal as i32);
-    let report = Report { status: stopped_with(signal), info, orig_rax: number, call: 1, message: 0 };
+    let status = stopped_with(signal);
+    let report = Report { status, info, orig_rax: number, call: 1, message: 0, signal: false };
     let next = p.trace_stop(&record, frame, report);
     if next != 0 && next <= 64 {
         p.own.targets.send(record.tid, next);
@@ -325,15 +397,18 @@ pub fn syscall_enter(p: &mut Process, frame: &mut Frame, compat: bool) -> bool {
     if p.dying() {
         return true;
     }
-    // the tracer may have changed the number
-    let chosen = record.state.lock().chosen;
-    if emulate {
+    // the tracer may have changed the number; one that is gone emulates nothing
+    let (chosen, gone) = {
+        let state = record.state.lock();
+        (state.chosen, state.detached)
+    };
+    if emulate && !gone {
         record.state.lock().in_call = None;
         return true;
     }
-    record.state.lock().in_call = Some(chosen);
+    record.state.lock().in_call = (!gone).then_some(chosen);
     if chosen as u32 == u32::MAX {
-        return true;
+        return true; // skipped: what the tracer left in the result register
     }
     frame.saved[14] = chosen;
     false

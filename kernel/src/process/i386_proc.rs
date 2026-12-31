@@ -3,6 +3,7 @@
 //! has to start with) and move every user pointer to where the kernel sees it, null staying null.
 
 use super::sigfault::restartable32;
+use super::sigfault::restarts_unhandled32;
 use super::signals::{After, killed_for};
 use super::threads::futex_deadline;
 use super::*;
@@ -57,6 +58,8 @@ pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool
     let mut after = After::default();
     if result == EINTR && restartable32(number, a[3]) {
         after.restart = Some(number as u64);
+    } else if result == EINTR && restarts_unhandled32(number) {
+        after.quiet = Some(number as u64);
     }
     Some(killed_for(current(), frame, after))
 }

@@ -65,6 +65,8 @@ pub(super) struct Stop {
     pub result: u64,
     pub args: [u64; 6],
     pub number: u64,
+    /// A signal is about to act on the thread.
+    pub signal: bool,
 }
 
 pub(super) struct State {
@@ -92,6 +94,9 @@ pub(super) struct State {
     pub message: u64,
     /// `PTRACE_INTERRUPT` asked for a stop.
     pub interrupt: bool,
+    pub attaching: bool, // the SIGSTOP of `PTRACE_ATTACH` is on its way
+    pub listening: bool, // PTRACE_LISTEN: lies still until the next change
+    pub stops: u32,      // the stops of its program it has seen
     /// The thread has ended: the status for the tracer's `wait4`.
     pub exited: Option<u32>,
 }
@@ -115,6 +120,9 @@ impl State {
             event: None,
             message: 0,
             interrupt: false,
+            listening: false,
+            attaching: false,
+            stops: 0,
             exited: None,
         }
     }
@@ -148,13 +156,26 @@ pub(super) fn mine(p: &Process) -> Option<Arc<Tracee>> {
     p.shared.trace.lock().iter().find(|t| t.tid == tid && t.state.lock().exited.is_none()).cloned()
 }
 
-/// Enters a new record; false if the thread is traced already.
+/// Enters a new record; false if the thread is traced already or the tracer is gone. A new thread's record (with
+/// where it is to start) is entered in that case too, as one that nobody traces.
 pub(super) fn enter(shared: &Shared, record: Tracee) -> bool {
     let tid = record.tid;
     let record = Arc::new(record);
     let mut list = shared.trace.lock();
     if list.iter().any(|t| t.tid == tid && t.state.lock().exited.is_none()) {
         return false;
+    }
+    {
+        let mut state = record.state.lock();
+        // looked at under the list's lock: a tracer that ends later finds the record here (`thread_gone`)
+        let table = shared.table.lock();
+        let ending = |own: &Own| own.exiting.load(Ordering::Acquire) || own.ended.load(Ordering::Acquire);
+        if !table.iter().any(|(id, own)| *id == state.tracer && !ending(own)) {
+            if state.start.is_none() {
+                return false;
+            }
+            (state.tracer, state.detached) = (0, true);
+        }
     }
     record.own.traced.fetch_add(1, Ordering::AcqRel);
     list.push(record);
@@ -170,15 +191,31 @@ pub(super) fn forget(shared: &Shared, record: &Arc<Tracee>) {
     }
 }
 
-/// Lets a tracee go: it runs on, untraced.
+/// Lets a tracee go: it runs on, untraced, with `signal`. One that has not reached its first instruction keeps its
+/// record until it has (`trace_fault`).
 pub(super) fn release(shared: &Shared, record: &Arc<Tracee>, signal: u64) {
-    {
+    let starting = {
         let mut state = record.state.lock();
         (state.detached, state.resume) = (true, Some(signal));
-        state.mode = Mode::Run;
+        (state.mode, state.tracer) = (Mode::Run, 0);
+        state.start.is_some()
+    };
+    if !starting {
+        forget(shared, record);
     }
-    forget(shared, record);
     task::wake(key(&**record));
+}
+
+/// The signal a tracee goes on with when its tracer ends: the one that was on its way, but not those that only
+/// tracing made (the SIGSTOP of attaching, traps).
+fn left_over(record: &Tracee) -> u64 {
+    let state = record.state.lock();
+    match state.stop {
+        Some(stop) if stop.signal && !matches!(u64::from(stop.status >> 8 & 0x7F), SIGSTOP | SIGTRAP) => {
+            u64::from(stop.status >> 8 & 0x7F)
+        }
+        _ => 0,
+    }
 }
 
 /// The running thread ends (`thread_exit`, with `code` as the program's): the tracer is told, and if this is the last
@@ -208,6 +245,11 @@ pub(super) fn thread_gone(p: &Process, last: bool, code: i32) {
         if record.state.lock().options & EXIT_KILL != 0 {
             record.own.targets.send(record.tid, SIGKILL);
         }
-        release(&p.shared, &record, 0);
+        // one that leaves before its own SIGSTOP has arrived takes it back (Linux would leave the program stopped)
+        if core::mem::take(&mut record.state.lock().attaching) {
+            record.own.targets.drop_signal(record.tid, SIGSTOP);
+        }
+        let signal = left_over(&record);
+        release(&p.shared, &record, signal);
     }
 }

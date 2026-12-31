@@ -3,6 +3,8 @@
 
 mod basics;
 mod hostile;
+mod memory;
+mod stops;
 mod tree;
 
 use std::ffi::{c_int, c_long};
@@ -177,5 +179,7 @@ pub fn run() {
     basics::run();
     tree::run();
     hostile::run();
+    stops::run();
+    memory::run();
     println!("trace: done");
 }

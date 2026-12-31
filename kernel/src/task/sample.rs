@@ -79,7 +79,9 @@ fn chain(record: &mut Record, frame: &Frame) {
         if !readable(pointer) || !readable(pointer.wrapping_add(8)) {
             break;
         }
-        let [next, back] = crate::usercopy::read::<[u64; 2]>(pointer);
+        // the page may go while this is read: another thread unmaps it
+        let words = (crate::usercopy::try_read(pointer), crate::usercopy::try_read(pointer.wrapping_add(8)));
+        let (Some(next), Some(back)) = words else { break };
         if back == 0 {
             break;
         }

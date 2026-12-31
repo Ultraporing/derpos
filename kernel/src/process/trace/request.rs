@@ -84,7 +84,7 @@ impl Process {
     }
 
     /// May this process start to trace the process `pid` (`own`)? Linux with Yama's `ptrace_scope` 1.
-    fn may_trace(&self, pid: u32, own: &Own) -> bool {
+    pub(in crate::process) fn may_trace(&self, pid: u32, own: &Own) -> bool {
         let allowed = own.ptracer.load(Ordering::Acquire);
         pid != self.id
             && !own.windows.load(Ordering::Acquire)
@@ -94,13 +94,15 @@ impl Process {
 
     fn trace_attach(&mut self, pid: i64, seize: bool, options: u64) -> i64 {
         let Some((tid, group, own)) = self.trace_target(pid) else { return ESRCH };
-        if !self.may_trace(group, &own) {
+        // a thread that has ended (a zombie) is refused like one the caller may not trace
+        if !self.may_trace(group, &own) || !own.targets.send(tid, 0) {
             return EPERM;
         }
         if seize && options & !u64::from(OPTIONS) != 0 {
             return EIO;
         }
-        let state = State::new(self.id, if seize { options as u32 } else { 0 }, seize);
+        let mut state = State::new(self.id, if seize { options as u32 } else { 0 }, seize);
+        state.attaching = !seize;
         let compat = own.compat.load(Ordering::Acquire);
         if !enter(&self.shared, Tracee { tid, pid: group, own: own.clone(), compat, state: Lock::new(state) }) {
             return EPERM;
@@ -145,7 +147,9 @@ impl Process {
             if !state.seized || state.exited.is_some() {
                 return EIO;
             }
-            if state.stop.is_none() || state.resume.is_some() {
+            if state.listening {
+                state.interrupt = true;
+            } else if state.stop.is_none() || state.resume.is_some() {
                 state.interrupt = true;
                 drop(state);
                 record.own.targets.send(record.tid, SIGSTOP);
@@ -181,8 +185,10 @@ impl Process {
                 release(&self.shared, &record, data);
                 0
             }
-            // there is no group stop to listen in
-            LISTEN if record.state.lock().seized => 0,
+            LISTEN if record.state.lock().seized => {
+                record.state.lock().listening = true;
+                0
+            }
             SETOPTIONS if data & !u64::from(OPTIONS) != 0 => EINVAL,
             SETOPTIONS => {
                 record.state.lock().options = data as u32;
@@ -192,6 +198,8 @@ impl Process {
                 let message = record.state.lock().message;
                 self.put_word(data, message, narrow)
             }
+            // none in the stop of a program that a signal stopped, for one attached the old way
+            GETSIGINFO if stop.info[..4] == [0; 4] => EINVAL,
             GETSIGINFO => {
                 let bytes = match narrow {
                     false => stop.info,

@@ -130,6 +130,48 @@ unsafe fn cross(from: *const u8, to: *mut u8, length: usize) {
     }
 }
 
+core::arch::global_asm!(
+    ".global usercopy_probe",
+    "usercopy_probe:", // rdi from, rsi to; eax 0, or 1 if the load faulted
+    ".global usercopy_probe_load",
+    "usercopy_probe_load:",
+    "mov rax, [rdi]",
+    "mov [rsi], rax",
+    "xor eax, eax",
+    "ret",
+    ".global usercopy_probe_failed",
+    "usercopy_probe_failed:",
+    "mov eax, 1",
+    "ret",
+);
+
+unsafe extern "sysv64" {
+    fn usercopy_probe(from: u64, to: *mut u64) -> u32;
+    static usercopy_probe_load: u8;
+    static usercopy_probe_failed: u8;
+}
+
+/// Where the kernel goes on after a page fault at `rip`, if that was the load of `try_read`.
+pub fn fixup(rip: u64) -> Option<u64> {
+    // only the addresses of the two labels are taken
+    let (load, failed) = (&raw const usercopy_probe_load, &raw const usercopy_probe_failed);
+    (rip == load as u64).then_some(failed as u64)
+}
+
+/// A word of the program's memory that may go away while it is read (another CPU unmaps it, and the caller, in an
+/// interrupt, cannot wait for that): None if it is not there.
+pub fn try_read(address: u64) -> Option<u64> {
+    if !crate::process::user_range(address, 8) {
+        return None;
+    }
+    let mut value = 0;
+    let keys = open();
+    // SAFETY: a range of a program; a fault of the load is caught (`fixup`)
+    let failed = unsafe { usercopy_probe(address, &mut value) };
+    close(keys);
+    (failed == 0).then_some(value)
+}
+
 /// Fills `out` with the program's memory at `address`.
 pub fn read_slice<T: Plain>(address: u64, out: &mut [T]) {
     let length = size_of_val(out);

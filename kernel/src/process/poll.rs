@@ -67,12 +67,17 @@ impl Process {
         deadline: Option<u64>,
         mut check: impl FnMut(&mut Process) -> i64,
     ) -> i64 {
+        // a wait that starts again after a signal ends when it would have (sleep.rs)
+        let deadline = deadline.map(|d| self.left_over().unwrap_or(d));
         loop {
             let found = check(self);
             if found != 0 || immediate || deadline.is_some_and(|d| cpu::ticks() >= d) {
                 return found;
             }
             if self.interrupted() {
+                if let Some(until) = deadline {
+                    self.keep_wait(until);
+                }
                 return EINTR;
             }
             self.sleep_unlocked(key(&*self.shared.events));
@@ -115,11 +120,11 @@ impl Process {
             let ticks = (ms.max(0) as u64 * cpu::TIMER_HZ).div_ceil(1000);
             (ms == 0, (ms > 0).then(|| cpu::ticks() + ticks))
         };
-        if !self.accessible(entries, count * 8, true) {
+        if count > 0 && !self.accessible(entries, count * 8, true) {
             return EFAULT;
         }
         self.block_until(never, deadline, |p| {
-            if !p.accessible(entries, count * 8, true) {
+            if count > 0 && !p.accessible(entries, count * 8, true) {
                 return EFAULT;
             }
             let mut ready = 0;

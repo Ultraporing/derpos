@@ -47,6 +47,7 @@ impl Process {
             own.gpu = self.own.gpu.clone();
         }
         child.publish(self.id);
+        child.own.undumpable.store(self.own.undumpable.load(Ordering::Acquire), Ordering::Release);
         child.own.live.store(1, Ordering::Release);
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;
@@ -134,6 +135,8 @@ impl Process {
         self.publish(parent);
         (self.signal_stack, self.keys) = (None, 0); // the new program's memory is elsewhere
         (self.guest_components, self.shadow_locked) = (0, 0);
+        self.own.undumpable.store(false, Ordering::Release);
+        self.own.images.fetch_add(1, Ordering::AcqRel);
         self.name = super::extra::DEFAULT_NAME; // the name is the new program's
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
@@ -188,10 +191,24 @@ impl Process {
         let over = |c: &Child| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished());
         let gone: Vec<Child> = {
             let mut family = self.shared.family.lock();
+            // nobody waits for a child whose parent has ended: it counts as collected, as init would (Linux)
+            for c in family.iter_mut().filter(|c| !c.reaped && c.own.ended.load(Ordering::Acquire)) {
+                let parent = c.own.parent.upgrade();
+                if parent.is_none_or(|p| p.ended.load(Ordering::Acquire)) {
+                    c.reaped = true;
+                    self.shared.table.lock().retain(|p| p.0 != c.id);
+                }
+            }
             let (gone, kept) = core::mem::take(&mut *family).into_iter().partition(|c| c.reaped && over(c));
             *family = kept;
             gone
         };
+        // another thread may be in one's memory (procmem.rs), which it is under this lock
+        for child in &gone {
+            child.own.lock();
+            child.own.address.store(0, Ordering::Release);
+            child.own.unlock();
+        }
         drop(gone); // freed outside the lock
     }
 }

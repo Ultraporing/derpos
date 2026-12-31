@@ -1,6 +1,7 @@
 //! The Linux system call dispatcher.
 
 use super::sigfault::restartable;
+use super::sigfault::restarts_unhandled;
 use super::signals::After;
 use super::*;
 
@@ -262,26 +263,20 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // nanosleep, and clock_nanosleep for a relative time
         35 | 230 if number == 35 || b == 0 => {
             let at = if number == 35 { a } else { c };
+            let remaining = if number == 35 { b } else { d };
             if process.accessible(at, 16, false) {
                 let [seconds, nanoseconds] = usercopy::read::<[u64; 2]>(at);
-                let ticks =
-                    seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
-                let until = cpu::ticks() + ticks;
-                while cpu::ticks() < until && !process.interrupted() {
-                    task::sleep(1);
-                }
-                let left = until.saturating_sub(cpu::ticks());
-                let remaining = if number == 35 { b } else { d };
-                if !process.interrupted() {
-                    0
-                } else if remaining == 0 {
-                    EINTR
+                if seconds > i64::MAX as u64 || nanoseconds >= 1_000_000_000 {
+                    EINVAL
                 } else {
-                    // what was not slept, the part beyond the hour included
-                    let whole = left / cpu::TIMER_HZ + seconds.saturating_sub(3600);
-                    let part = left % cpu::TIMER_HZ * (1_000_000_000 / cpu::TIMER_HZ);
-                    let out = [whole, part].map(u64::to_le_bytes);
-                    if process.put(remaining, out.as_flattened()) != 0 { EFAULT } else { EINTR }
+                    match process.nap(seconds, nanoseconds) {
+                        Ok(()) => 0,
+                        Err(_) if remaining == 0 => EINTR,
+                        Err((whole, part)) => {
+                            let out = [whole, part].map(u64::to_le_bytes);
+                            if process.put(remaining, out.as_flattened()) != 0 { EFAULT } else { EINTR }
+                        }
+                    }
                 }
             } else {
                 EFAULT
@@ -311,6 +306,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             usercopy::write(c, if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 });
             8
         }
+        310 | 311 => process.vm_transfer([a, b, c, d, e, f], number == 311, false),
         101 => process.ptrace(a, b as i32 as i64, c, d, false),
         158 => process.arch_prctl(a, b),
         329 => process.pkey_mprotect(a, b, c, d),
@@ -319,6 +315,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         _ => process.extra_syscall(number, [a, b, c, d, e], frame.rsp),
     };
     let restart = result == EINTR && restartable(number, d) && !process.has_receive_timeout(number, a);
+    let quiet = result == EINTR && !restart && restarts_unhandled(number);
     if !free {
         own.unlock();
     }
@@ -328,6 +325,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
     if restart {
         after.restart = Some(number);
     }
+    after.quiet = quiet.then_some(number);
     // a 32 bit program's call: `syscall32` delivers once its registers are back
     frame.cs != cpu::USER32_CODE && killed_for(Some(process), frame, after)
 }

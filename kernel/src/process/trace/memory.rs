@@ -7,7 +7,12 @@ use super::*;
 impl Process {
     /// Copies between `buffer` and the tracee's memory at `address`; false if any of it is not there. The caller
     /// holds the tracee's process lock and has seen it stopped.
-    pub(super) fn trace_copy(tracee: &mut Process, mut address: u64, buffer: &mut [u8], write: bool) -> bool {
+    pub(in crate::process) fn trace_copy(
+        tracee: &mut Process,
+        mut address: u64,
+        buffer: &mut [u8],
+        write: bool,
+    ) -> bool {
         if tracee.compat_root != 0 {
             if address >= elf32::WINDOW32 {
                 return false;

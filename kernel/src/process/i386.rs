@@ -3,6 +3,7 @@
 //! on; what is not listed answers ENOSYS, which a C library takes as "use the older call".
 
 use super::sigfault::restartable32;
+use super::sigfault::restarts_unhandled32;
 use super::signals::{After, killed_for};
 use super::*;
 use crate::cpu::UserDesc;
@@ -126,6 +127,8 @@ pub fn syscall32(frame: &mut Frame) -> bool {
         let mut after = After::default();
         if result == EINTR && super::i386_sock::covers(number) && super::i386_sock::restarts(number, raw) {
             after.restart = Some(number as u64);
+        } else if result == EINTR && restarts_unhandled32(number) {
+            after.quiet = Some(number as u64);
         }
         return killed_for(current(), frame, after);
     }
@@ -133,6 +136,7 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     let answer = match number {
         243 => Some(set_thread_area(a[0])),
         311 => Some(0), // set_robust_list: accepted
+        347 | 348 => Some(vm_transfer32(a, number == 348)),
         _ => None,
     };
     let call = CALLS.iter().find(|c| c.0 == number);
@@ -175,12 +179,29 @@ pub fn syscall32(frame: &mut Frame) -> bool {
         frame.saved = saved;
         frame.saved[14] = result;
         let timed = matches!(number, 3 | 145) && timed_receive(raw[0]);
-        if result as u32 as i32 as i64 == EINTR && restartable32(number, saved[10] as u32 as u64) && !timed {
+        let interrupted = result as u32 as i32 as i64 == EINTR;
+        if interrupted && restartable32(number, saved[10] as u32 as u64) && !timed {
             after.restart = Some(number as u64);
+        } else if interrupted && restarts_unhandled32(number) {
+            after.quiet = Some(number as u64);
         }
     }
     // signals only now: `syscall` leaves them to this, a handler must not see the translated registers
     ended || killed_for(current(), frame, after)
+}
+
+/// `process_vm_readv` and `writev` of a 32 bit program.
+fn vm_transfer32(a: [u64; 6], write: bool) -> i64 {
+    let Some(process) = current() else { return ENOSYS };
+    // SAFETY: the process outlives the call (`run` waits for its threads), as in `syscall`
+    let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
+    cpu::sti();
+    own.lock();
+    let at = |value: u64| if value == 0 { 0 } else { BASE + value };
+    let result = process.vm_transfer([a[0], at(a[1]), a[2], at(a[3]), a[4], a[5]], write, true);
+    own.unlock();
+    cpu::cli();
+    result
 }
 
 /// Is `descriptor` a socket with a receive timeout, whose `read` does not start again?

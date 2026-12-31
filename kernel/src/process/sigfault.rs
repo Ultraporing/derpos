@@ -135,6 +135,17 @@ pub(super) fn ignored_by_default(signal: u64) -> bool {
     matches!(signal, 17 | 18 | 23 | 28)
 }
 
+/// The waits with a time or a mask of their own, which start again only where no handler runs: poll, select, pause,
+/// nanosleep, rt_sigsuspend, a futex wait, clock_nanosleep, pselect6, ppoll.
+pub(super) fn restarts_unhandled(number: u64) -> bool {
+    matches!(number, 7 | 23 | 34 | 35 | 130 | 202 | 230 | 270 | 271)
+}
+
+/// The same calls of a 32 bit program.
+pub(super) fn restarts_unhandled32(number: u32) -> bool {
+    matches!(number, 29 | 72 | 142 | 162 | 168 | 179 | 240 | 267 | 308 | 309 | 407 | 413 | 414 | 422)
+}
+
 /// The 64 bit calls that start again after a handler with `SA_RESTART`: read, write, ioctl, readv, writev, wait4,
 /// waitid, accept, recvfrom, recvmsg and a futex wait without a timeout. Calls with a timeout or a mask of their own
 /// never do (for a socket with SO_RCVTIMEO: `has_receive_timeout`).

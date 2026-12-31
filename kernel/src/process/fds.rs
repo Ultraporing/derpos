@@ -71,6 +71,8 @@ pub(super) enum Special {
     Perf(Arc<perf::PerfFd>),
     Dri(Arc<dri::DriFile>),
     Memory(Arc<memfd::MemFd>),
+    /// `/proc/<pid>/mem`.
+    Mem(Arc<procmem::ProcMem>),
 }
 
 impl Special {
@@ -81,7 +83,7 @@ impl Special {
             Special::Signal(s) => Some(&s.nonblock),
             Special::Socket(s) => Some(s.nonblock()),
             Special::Dri(d) => Some(&d.nonblock),
-            Special::Epoll(_) | Special::Perf(_) | Special::Memory(_) => None,
+            Special::Epoll(_) | Special::Perf(_) | Special::Memory(_) | Special::Mem(_) => None,
         }
     }
 
@@ -91,13 +93,14 @@ impl Special {
             Special::Event(e) => Some(e.written.load(Ordering::Acquire)),
             Special::Timer(t) => Some(t.state.lock().latest(cpu::ticks())),
             Special::Socket(s) => Some(s.activity()),
-            Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) | Special::Dri(_) | Special::Memory(_) => None,
+            _ => None,
         }
     }
 
     /// Which of the poll `events` hold.
     pub(super) fn ready(&self, events: i16) -> i16 {
         match self {
+            Special::Mem(_) => events & 5,
             Special::Event(e) => {
                 let count = *e.count.lock();
                 (if count > 0 { events & 1 } else { 0 }) | (if count < u64::MAX - 1 { events & 4 } else { 0 })
@@ -276,6 +279,9 @@ impl Process {
         if let Special::Dri(file) = special {
             return self.dri_read(file, address, length);
         }
+        if let Special::Mem(mem) = special {
+            return self.mem_io(mem, address, length, None, false);
+        }
         if length < 8 {
             return EINVAL;
         }
@@ -292,7 +298,7 @@ impl Process {
                 }
                 Special::Timer(t) => t.state.lock().take(cpu::ticks()),
                 Special::Signal(s) => return self.read_signals(s, address, length),
-                Special::Epoll(_) | Special::Socket(_) | Special::Perf(_) | Special::Dri(_) | Special::Memory(_) => {
+                _ => {
                     return EINVAL;
                 }
             };
@@ -317,6 +323,9 @@ impl Process {
 
     /// write on an eventfd: adds an 8 byte number to the counter.
     pub(super) fn write_special(&mut self, special: &Special, address: u64, length: u64) -> i64 {
+        if let Special::Mem(mem) = special {
+            return self.mem_io(mem, address, length, None, true);
+        }
         let Special::Event(e) = special else { return EINVAL };
         if length < 8 {
             return EINVAL;

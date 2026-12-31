@@ -7,6 +7,8 @@ const WSTOPPED: u64 = 2;
 const WEXITED: u64 = 4;
 const WCONTINUED: u64 = 8;
 const WNOWAIT: u64 = 0x0100_0000;
+/// Not the program's: the call is `wait4`.
+const FOR_WAIT4: u64 = 1 << 40;
 /// Those above and __WNOTHREAD, __WALL, __WCLONE.
 const WAITID_OPTIONS: u64 = WNOHANG | WSTOPPED | WEXITED | WCONTINUED | WNOWAIT | 0xE000_0000;
 const SIGCHLD: u32 = 17;
@@ -18,13 +20,15 @@ const CLD_TRAPPED: u32 = 4;
 enum Found {
     Ended(i32),
     Traced(u32),
+    /// A child stopped or goes on.
+    Job(u32),
 }
 
 impl Found {
     fn status(&self) -> u32 {
         match *self {
             Found::Ended(code) => ended_by(code).unwrap_or((code as u32 & 0xFF) << 8),
-            Found::Traced(status) => status,
+            Found::Traced(status) | Found::Job(status) => status,
         }
     }
 }
@@ -38,8 +42,13 @@ impl Process {
     /// Waits for a child that has ended or a tracee with news (`pid` <= 0: any) and returns its id and what it has.
     /// `None`: none has ended and WNOHANG says not to wait. Unless `keep`, it is collected.
     fn ended_child(&mut self, pid: i64, options: u64, keep: bool) -> Result<Option<(u32, Found)>, i64> {
+        // `wait4` always waits for ends; `waitid` only where it is asked to
+        let ends = options & (WEXITED | FOR_WAIT4) != 0;
+        let wants = |status: u32| {
+            status == job::CONTINUED && options & WCONTINUED != 0 || status != job::CONTINUED && options & WSTOPPED != 0
+        };
         loop {
-            if let Some((id, status)) = self.traced_report(pid, keep) {
+            if let Some((id, status)) = self.traced_report(pid, keep, ends) {
                 return Ok(Some((id, Found::Traced(status))));
             }
             let (found, any) = {
@@ -49,9 +58,18 @@ impl Process {
                 for c in
                     family.iter_mut().filter(|c| !c.reaped && c.parent == self.id && (pid <= 0 || c.id as i64 == pid))
                 {
-                    any = true;
+                    // for `waitid` without `WEXITED` an ended child is none that could still report
+                    any |= ends || !c.own.ended.load(Ordering::Acquire);
                     // not `live`: it is 0 before the last thread closed the files and put the exit code in place
-                    if c.own.ended.load(Ordering::Acquire) {
+                    let change = c.own.change.load(Ordering::Acquire);
+                    if change != 0 && wants(change) && !c.own.ended.load(Ordering::Acquire) {
+                        if !keep {
+                            c.own.change.store(0, Ordering::Release);
+                        }
+                        found = Some((c.id, Found::Job(change)));
+                        break;
+                    }
+                    if ends && c.own.ended.load(Ordering::Acquire) {
                         c.reaped = !keep;
                         found = Some((c.id, Found::Ended(c.own.exit_code.load(Ordering::Acquire))));
                         break;
@@ -61,7 +79,8 @@ impl Process {
             };
             if found.is_some() {
                 // a collected child is gone for /proc and kill too, also after the sweep has forgotten it
-                if let Some(&(id, _)) = found.as_ref().filter(|_| !keep) {
+                let ended = found.as_ref().filter(|f| !keep && matches!(f.1, Found::Ended(_)));
+                if let Some(&(id, _)) = ended {
                     self.shared.table.lock().retain(|p| p.0 != id);
                 }
                 self.sweep();
@@ -82,7 +101,7 @@ impl Process {
 
     /// wait4.
     pub(super) fn wait(&mut self, pid: u64, status: u64, options: u64) -> i64 {
-        match self.ended_child(pid as i64 as i32 as i64, options, false) {
+        match self.ended_child(pid as i64 as i32 as i64, options & 0xFFFF_FFFF | FOR_WAIT4, false) {
             Ok(Some((id, found))) => {
                 if status != 0 && self.accessible(status, 4, true) {
                     // SAFETY: checked above
@@ -96,7 +115,7 @@ impl Process {
     }
 
     /// waitid: `info` gets a `siginfo_t` (zeros if no child has ended yet), `usage` zeros; `narrow` picks the layout
-    /// of a 32 bit program. Stopped and continued children do not exist.
+    /// of a 32 bit program.
     pub(super) fn waitid(&mut self, kind: i64, id: i64, info: u64, options: u64, usage: u64, narrow: bool) -> i64 {
         let options = options & 0xFFFF_FFFF;
         if options & !WAITID_OPTIONS != 0 || options & (WSTOPPED | WEXITED | WCONTINUED) == 0 {
@@ -112,21 +131,16 @@ impl Process {
         if info != 0 && !self.accessible(info, 128, true) || usage != 0 && !self.accessible(usage, usage_size, true) {
             return EFAULT;
         }
-        // a tracee's stops are reported for WSTOPPED too
-        let found = if options & WEXITED != 0 || self.traces(pid) {
-            match self.ended_child(pid, options, options & WNOWAIT != 0) {
-                Ok(found) => found,
-                Err(e) => return e,
-            }
-        } else if options & WNOHANG != 0 {
-            None
-        } else {
-            return EINVAL; // it would wait for what never happens
+        let found = match self.ended_child(pid, options, options & WNOWAIT != 0) {
+            Ok(found) => found,
+            Err(e) => return e,
         };
         let mut bytes = [0u8; 128];
         if let Some((child, found)) = found {
             let raw = found.status();
             let (why, status) = match (raw & 0x7F, raw & 0xFF) {
+                _ if matches!(found, Found::Job(job::CONTINUED)) => (job::CLD_CONTINUED as u32, 18),
+                _ if matches!(found, Found::Job(_)) => (job::CLD_STOPPED as u32, raw >> 8),
                 (_, 0x7F) => (CLD_TRAPPED, raw >> 8),
                 (0, _) => (CLD_EXITED, raw >> 8),
                 (signal, _) => (CLD_KILLED, signal),

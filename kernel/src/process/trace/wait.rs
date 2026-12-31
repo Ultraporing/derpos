@@ -14,7 +14,7 @@ pub(super) fn ended_status(code: i32) -> u32 {
 impl Process {
     /// The next report of a tracee that `pid` means (<= 0: any): its thread id and the status. Unless `keep`, it is
     /// told once.
-    pub(in crate::process) fn traced_report(&self, pid: i64, keep: bool) -> Option<(u32, u32)> {
+    pub(in crate::process) fn traced_report(&self, pid: i64, keep: bool, ends: bool) -> Option<(u32, u32)> {
         let list: Vec<Arc<Tracee>> = self.shared.trace.lock().clone();
         for record in list {
             if pid > 0 && !record.is(pid) {
@@ -24,7 +24,7 @@ impl Process {
             if state.tracer != self.id {
                 continue;
             }
-            if let Some(status) = state.exited {
+            if let Some(status) = state.exited.filter(|_| ends) {
                 drop(state);
                 if !keep {
                     forget(&self.shared, &record);

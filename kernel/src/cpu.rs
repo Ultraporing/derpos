@@ -248,6 +248,15 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if vector == 13 && !from_user && pmu::recover(unsafe { &mut *pointer }) {
         return pointer;
     }
+    // a read that may miss (`usercopy::try_read`)
+    if vector == 14
+        && !from_user
+        && let Some(next) = usercopy::fixup(frame.rip)
+    {
+        // SAFETY: the frame of this exception, sent on to the routine's failure path; the error slot as below
+        unsafe { ((*pointer).rip, (*pointer).error) = (next, 0) };
+        return pointer;
+    }
     // the kernel wrote to a page a program had made read only after the pointer was checked (another thread did it).
     // With SMAP only a write through `usercopy` (AC set): any other is a missed access and must not be let through.
     let through_door = !usercopy::smap() || frame.rflags & ALIGNMENT_CHECK != 0;

@@ -345,6 +345,9 @@ impl Process {
 
     /// pwrite64: writes at an offset and leaves the position where it was.
     fn pwrite(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        if let Some(fds::Special::Mem(mem)) = self.special_of(descriptor) {
+            return self.mem_io(&mem, address, length, Some(offset), true);
+        }
         if let Some(file) = self.memfd_of(descriptor) {
             return if offset > i64::MAX as u64 { EINVAL } else { self.memfd_write(&file, address, length, offset) };
         }

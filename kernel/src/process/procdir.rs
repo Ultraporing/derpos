@@ -19,7 +19,7 @@ impl About {
 }
 
 /// The files of a process folder.
-const FILES: [&str; 5] = ["cmdline", "comm", "mounts", "stat", "status"];
+const FILES: [&str; 7] = ["cmdline", "comm", "maps", "mem", "mounts", "stat", "status"];
 
 impl Process {
     /// Notes what the program is now (at its start, after fork and execve).
@@ -102,6 +102,7 @@ impl Process {
         let threads = own.live.load(Ordering::Relaxed);
         Some(match name {
             "cmdline" => about.command.clone(),
+            "maps" | "mem" => Vec::new(), // procmem.rs makes what is in them
             "comm" => format!("{program}\n").into_bytes(),
             "status" => format!(
                 "Name:\t{program}\nState:\t{state}\nTgid:\t{id}\nPid:\t{id}\nPPid:\t{parent}\nUid:\t0\t0\t0\t0\n\

@@ -69,7 +69,7 @@ impl Process {
         self.put(address, &[(seconds as u32).to_le_bytes(), nanoseconds.to_le_bytes()].concat())
     }
 
-    /// nanosleep with two 32 bit fields, for at most an hour; ends early (EINTR) on a signal.
+    /// nanosleep with two 32 bit fields; ends early (EINTR) on a signal.
     fn sleep32(&mut self, address: u64, remaining: u64) -> i64 {
         let Some(request) = self.take::<8>(address) else { return EFAULT };
         let seconds = u32::from_le_bytes([request[0], request[1], request[2], request[3]]) as u64;
@@ -77,18 +77,10 @@ impl Process {
         if nanoseconds >= 1_000_000_000 {
             return EINVAL;
         }
-        let until = cpu::ticks() + seconds.min(3600) * cpu::TIMER_HZ + nanoseconds / (1_000_000_000 / cpu::TIMER_HZ);
-        while cpu::ticks() < until && !self.interrupted() {
-            task::sleep(1);
-        }
-        if !self.interrupted() {
-            return 0;
-        }
+        let Err((whole, part)) = self.nap(seconds, nanoseconds) else { return 0 };
         if remaining != 0 {
-            let left = until.saturating_sub(cpu::ticks());
-            let whole = (left / cpu::TIMER_HZ + seconds.saturating_sub(3600)) as u32;
-            let part = (left % cpu::TIMER_HZ * (1_000_000_000 / cpu::TIMER_HZ)) as u32;
-            if self.put(remaining, [whole, part].map(u32::to_le_bytes).as_flattened()) != 0 {
+            let left = [whole as u32, part as u32].map(u32::to_le_bytes);
+            if self.put(remaining, left.as_flattened()) != 0 {
                 return EFAULT;
             }
         }

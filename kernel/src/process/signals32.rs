@@ -5,6 +5,7 @@
 
 use super::fsave;
 use super::sigfault::restartable32;
+use super::sigfault::restarts_unhandled32;
 use super::signals::{After, HANDLER_CLEARS, Info, USER_FLAGS, killed_for};
 use super::*;
 use crate::cpu::{USER_DATA, USER32_CODE};
@@ -193,6 +194,7 @@ impl Process {
         }
         if let Some(action) = action {
             self.handlers[signal as usize] = action;
+            self.note_child_stops(signal);
         }
         0
     }
@@ -305,12 +307,15 @@ pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool
         good = process.sigreturn32(frame, number == 173);
     } else if let Some((result, old)) = process.suspend32(number, a) {
         after.restore = old;
+        after.quiet = (result == EINTR).then_some(number as u64);
         frame.saved[14] = result as u32 as u64;
     } else {
         let stack = frame.rsp;
         let result = process.signal_call32(number, a, stack);
         if result == EINTR && restartable32(number, 0) {
             after.restart = Some(number as u64);
+        } else if result == EINTR && restarts_unhandled32(number) {
+            after.quiet = Some(number as u64);
         }
         frame.saved[14] = result as u32 as u64;
     }

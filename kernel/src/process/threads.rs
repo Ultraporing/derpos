@@ -141,6 +141,7 @@ impl Process {
             }
             waiters.push(Waiter { key, ticket, woken: false, memory });
         }
+        let deadline = deadline.map(|d| self.left_over().unwrap_or(d));
         let mut spins = 0;
         let mut channel = key.address as usize;
         let result = loop {
@@ -157,6 +158,9 @@ impl Process {
                 _ => break 0,
             }
             if self.interrupted() {
+                if let Some(until) = deadline {
+                    self.keep_wait(until);
+                }
                 break EINTR;
             }
             if deadline.is_some_and(|d| cpu::ticks() >= d) {

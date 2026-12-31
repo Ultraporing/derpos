@@ -36,6 +36,7 @@ mod i386_calls;
 mod i386_proc;
 mod i386_sock;
 mod io;
+mod job;
 mod jobs;
 mod loader;
 mod maphint;
@@ -49,6 +50,7 @@ mod perf_map;
 mod pipe;
 mod poll;
 mod procdir;
+mod procmem;
 mod request;
 mod run;
 mod sendfile;
@@ -57,6 +59,7 @@ mod sigframe;
 mod signalfd;
 mod signals;
 mod signals32;
+mod sleep;
 mod sock;
 mod socketpair;
 mod space;
@@ -260,16 +263,17 @@ pub struct Process {
     keys: u16,                                              // the protection keys it has allocated
     guest_components: u64,                                  // optional XSAVE components its guests may use (arch_prctl)
     shadow_locked: u64,                                     // ARCH_SHSTK_LOCK
-    signal_stack: Option<(u64, u64)>,                       // sigaltstack: start and size
-    cwd: String,            // chdir: an absolute path, empty until the program changes directory
-    name: [u8; 16],         // prctl PR_SET_NAME
-    command: Vec<u8>,       // /proc/self/cmdline: the arguments, each ended by NUL
-    exe: String,            // /proc/self/exe
-    cloexec: BTreeSet<u64>, // the descriptors that execve closes
+    waits: Lock<Vec<(u32, u64)>>, // of threads: when an interrupted timed wait ends (sleep.rs)
+    signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
+    cwd: String,                  // chdir: an absolute path, empty until the program changes directory
+    name: [u8; 16],               // prctl PR_SET_NAME
+    command: Vec<u8>,             // /proc/self/cmdline: the arguments, each ended by NUL
+    exe: String,                  // /proc/self/exe
+    cloexec: BTreeSet<u64>,       // the descriptors that execve closes
     perf_mapped: Vec<(Arc<perf::PerfFd>, Arc<task::Ring>)>, // events and buffers that are mapped
     passed: Option<sock::Passed>, // the descriptors the last read of a socket brought, until `recvmsg` takes them
     devices: Vec<devmap::Device>, // driver memory it has mapped (dri.rs)
-    screen: bool,           // it was started in the foreground of a text console: it may set display modes
+    screen: bool,                 // it was started in the foreground of a text console: it may set display modes
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -326,6 +330,11 @@ struct Own {
     undumpable: AtomicBool,     // PR_SET_DUMPABLE 0: nobody attaches
     windows: AtomicBool,        // a Windows program: not to be traced
     compat: AtomicBool,         // a 32 bit program
+    images: AtomicU32,          // how often `execve` has replaced it (/proc/<pid>/mem)
+    stopped: AtomicU32,         // the signal that stopped it (job.rs), 0 while it runs
+    stops: AtomicU32,           // how many stops there have been
+    change: AtomicU32,          // the status `wait4` has to tell the parent of a stop or of going on
+    no_child_stop: AtomicBool,  // SA_NOCLDSTOP on SIGCHLD
 }
 
 /// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
@@ -401,6 +410,7 @@ impl Process {
             keys: 0,
             guest_components: 0,
             shadow_locked: 0,
+            waits: Lock::default(),
             signal_stack: None,
             cwd: String::new(),
             name: extra::DEFAULT_NAME,

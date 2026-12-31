@@ -54,6 +54,8 @@ impl Info {
 #[derive(Default, Clone, Copy)]
 pub(super) struct After {
     pub restart: Option<u64>, // the call gave up for a signal and may start again: its number
+    /// The same for a call that starts again only if no handler runs (a wait with a time or a mask of its own).
+    pub quiet: Option<u64>,
     pub restore: Option<u64>, // the mask that `rt_sigsuspend` replaced
 }
 
@@ -97,6 +99,14 @@ impl Process {
         execing != 0 && execing != task::current_tid()
     }
 
+    /// `SA_NOCLDSTOP`: no SIGCHLD for children that stop or go on.
+    pub(super) fn note_child_stops(&self, signal: u64) {
+        if signal == sigfault::SIGCHLD {
+            let quiet = self.handlers[signal as usize].flags & 1 != 0;
+            self.own.no_child_stop.store(quiet, Ordering::Release);
+        }
+    }
+
     /// rt_sigaction.
     pub(super) fn sigaction(&mut self, signal: u64, new: u64, old: u64) -> i64 {
         if !(1..=64).contains(&signal) || (new != 0 && UNCATCHABLE >> (signal - 1) & 1 != 0) {
@@ -114,6 +124,7 @@ impl Process {
                 return EFAULT;
             }
             self.handlers[signal as usize] = usercopy::read(new);
+            self.note_child_stops(signal);
         }
         0
     }
@@ -159,6 +170,10 @@ impl Process {
         match self.process_of(if pid <= 0 { self.id as i64 } else { pid }) {
             Some(own) if own.live.load(Ordering::Acquire) != 0 => {
                 if signal != 0 {
+                    if own.job_signal(signal) {
+                        own.report_change(pid.max(0) as u32, job::CONTINUED);
+                        task::wake(key(&self.shared.family));
+                    }
                     own.pending.fetch_or(1 << (signal - 1), Ordering::AcqRel);
                 }
                 0
@@ -173,13 +188,21 @@ impl Process {
             return EINVAL;
         }
         let Ok(tid) = u32::try_from(tid) else { return ESRCH };
+        let owner = |own: &Arc<Own>| own.targets.send(tid, 0).then(|| own.clone());
         let found = match tgid {
-            Some(pid) => self.process_of(pid).is_some_and(|own| own.targets.send(tid, signal)),
+            Some(pid) => self.process_of(pid).and_then(|own| owner(&own).map(|own| (pid as u32, own))),
             None => {
-                self.own.targets.send(tid, signal)
-                    || self.shared.table.lock().iter().any(|(_, own)| own.targets.send(tid, signal))
+                let table = self.shared.table.lock();
+                table.iter().find_map(|(id, own)| owner(own).map(|own| (*id, own)))
             }
         };
+        let found = found.is_some_and(|(id, own)| {
+            if signal != 0 && own.job_signal(signal) {
+                own.report_change(id, job::CONTINUED);
+                task::wake(key(&self.shared.family));
+            }
+            own.targets.send(tid, signal)
+        });
         if found { 0 } else { ESRCH }
     }
 
@@ -190,10 +213,14 @@ impl Process {
             let child = self.own.child_gone.load(Ordering::Acquire);
             let code = child as u32 as i32;
             info.pid = (child >> 32) as u32;
-            (info.code, info.status) = match super::wait::ended_by(code) {
-                Some(signal) => (2, signal),     // CLD_KILLED
-                None => (1, code as u32 & 0xFF), // CLD_EXITED
-            };
+            if (-0x1_0000..0).contains(&code) {
+                job::told(&mut info, code);
+            } else {
+                (info.code, info.status) = match super::wait::ended_by(code) {
+                    Some(signal) => (2, signal),     // CLD_KILLED
+                    None => (1, code as u32 & 0xFF), // CLD_EXITED
+                };
+            }
         } else if directed {
             (info.code, info.pid) = (SI_TKILL, self.id);
         }
@@ -241,12 +268,12 @@ pub(super) fn killed_for(process: Option<&mut Process>, frame: &mut Frame, after
         task::exit_user();
         return true;
     }
+    p.hold_while_stopped(frame);
     deliver(p, frame, after)
 }
 
 /// Runs the first waiting signal: ignores it, ends the program, or sends the thread into its handler.
-fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
-    let mut suppressed = false;
+fn deliver(p: &mut Process, frame: &mut Frame, mut after: After) -> bool {
     loop {
         let ready = p.ready_signals();
         if ready == 0 {
@@ -257,9 +284,8 @@ fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
         let mut traced_info = None;
         if p.own.traced.load(Ordering::Acquire) != 0 {
             // a traced thread stops; the tracer takes the signal away, lets it through or gives another one
-            let (next, told) = p.trace_signal(frame, &p.info_of(signal, directed), after.restart);
+            let (next, told) = p.trace_signal(frame, &p.info_of(signal, directed), &mut after);
             if next == 0 {
-                suppressed = true;
                 continue;
             }
             if next != signal && task::blocked_signals() >> (next - 1) & 1 != 0 {
@@ -272,6 +298,11 @@ fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
         match action.handler {
             1 => continue,
             0 if super::sigfault::ignored_by_default(signal) => continue,
+            // a traced thread reports the stop to its tracer there
+            0 if job::stops(signal) => {
+                p.stop_program(signal);
+                p.hold_while_stopped(frame);
+            }
             0 => {
                 if signal != trace::SIGKILL {
                     p.trace_exit(frame, 128 + signal as i32);
@@ -286,6 +317,7 @@ fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
                     frame.saved[14] = number;
                     frame.rip = frame.rip.wrapping_sub(2); // `syscall` and `int 0x80`
                 }
+                p.left_over(); // the call is over: its wait is not taken up again
                 let mask = after.restore.unwrap_or_else(task::blocked_signals);
                 if !p.raise(frame, &info, action, mask) {
                     end(139);
@@ -296,10 +328,15 @@ fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
             }
         }
     }
-    // a call that gave up for a signal the tracer took away runs again, unless the tracer changed what it returns
-    if let Some(number) = after.restart.filter(|_| suppressed && frame.saved[14] as u32 == EINTR as u32) {
-        frame.saved[14] = number;
-        frame.rip = frame.rip.wrapping_sub(2);
+    // no handler ran (the signal was ignored, only stopped the program, or a tracer took it): the call starts again
+    match after.restart.or(after.quiet).filter(|_| frame.saved[14] as u32 == EINTR as u32) {
+        Some(number) => {
+            frame.saved[14] = number;
+            frame.rip = frame.rip.wrapping_sub(2);
+        }
+        None => {
+            p.left_over();
+        }
     }
     if let Some(mask) = after.restore {
         task::set_blocked_signals(mask);
