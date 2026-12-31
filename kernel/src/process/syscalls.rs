@@ -251,7 +251,19 @@ pub fn syscall(frame: &mut Frame) -> bool {
                 while cpu::ticks() < until && !process.interrupted() {
                     task::sleep(1);
                 }
-                if process.interrupted() { EINTR } else { 0 }
+                let left = until.saturating_sub(cpu::ticks());
+                let remaining = if number == 35 { b } else { d };
+                if !process.interrupted() {
+                    0
+                } else if remaining == 0 {
+                    EINTR
+                } else {
+                    // what was not slept, the part beyond the hour included
+                    let whole = left / cpu::TIMER_HZ + seconds.saturating_sub(3600);
+                    let part = left % cpu::TIMER_HZ * (1_000_000_000 / cpu::TIMER_HZ);
+                    let out = [whole, part].map(u64::to_le_bytes);
+                    if process.put(remaining, out.as_flattened()) != 0 { EFAULT } else { EINTR }
+                }
             } else {
                 EFAULT
             }
@@ -285,12 +297,13 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         _ => process.extra_syscall(number, [a, b, c, d, e], frame.rsp),
     };
+    let restart = result == EINTR && restartable(number, d) && !process.has_receive_timeout(number, a);
     if !free {
         own.unlock();
     }
     cpu::cli();
     frame.saved[14] = result as u64;
-    if result == EINTR && restartable(number, d) {
+    if restart {
         after.restart = Some(number);
     }
     // a 32 bit program's call: `syscall32` delivers once its registers are back

@@ -126,6 +126,7 @@ fn use_cards(slot: &mut Option<Net>, mut cards: Vec<Card>) {
         gateway: [10, 0, 2, 2],
         arp: Vec::new(),
         replies: Vec::new(),
+        pings: Vec::new(),
         next_id: 1,
         dns: [10, 0, 2, 3],
         dhcp: false,

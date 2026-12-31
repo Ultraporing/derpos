@@ -51,6 +51,32 @@ pub(super) fn translated(number: u32, a: [u64; 6]) -> Option<i64> {
     Some(result)
 }
 
+/// Does the socket call `number` (arguments as the program gave them) start again after a handler with `SA_RESTART`?
+/// accept, recv, recvfrom and recvmsg do, unless the socket has a receive timeout.
+pub(super) fn restarts(number: u32, a: [u64; 6]) -> bool {
+    let Some(process) = current() else { return false };
+    cpu::sti();
+    // SAFETY: the process outlives the call (`run` waits for its threads), as in `syscall`
+    let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
+    own.lock();
+    let call = if number == SOCKETCALL {
+        CALLS.iter().find(|c| c.1 != 0 && c.1 == a[0])
+    } else {
+        CALLS.iter().find(|c| c.0 != 0 && c.0 == number)
+    };
+    let descriptor = match number {
+        SOCKETCALL => process.take::<4>(BASE + a[1]).map(|w| u32::from_le_bytes(w) as u64),
+        _ => Some(a[0]),
+    };
+    let restart = match (call, descriptor) {
+        (Some(&(_, _, native @ (43 | 45 | 47 | 288), ..)), Some(fd)) => !process.has_receive_timeout(native, fd),
+        _ => false,
+    };
+    own.unlock();
+    cpu::cli();
+    restart
+}
+
 impl Process {
     fn socket32(&mut self, number: u32, mut a: [u64; 6]) -> i64 {
         let call = if number == SOCKETCALL {

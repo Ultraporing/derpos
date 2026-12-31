@@ -51,6 +51,48 @@ impl Process {
         pid == 0 || pid == self.id as u64
     }
 
+    /// 0 (or -1, "unchanged") names root; anything else is refused rather than pretended.
+    fn stays_root(ids: &[u64]) -> i64 {
+        if ids.iter().all(|&id| id as u32 == 0 || id as u32 == u32::MAX) { 0 } else { EPERM }
+    }
+
+    /// The words of the capability data that belongs to the header at `header`: None if its version is not known.
+    fn capability_words(&mut self, header: u64) -> Result<Option<usize>, i64> {
+        let version = u32::from_le_bytes(self.take::<4>(header).ok_or(EFAULT)?);
+        match version {
+            0x1998_0330 => Ok(Some(3)),
+            0x2007_1026 | 0x2008_0522 => Ok(Some(6)),
+            // the answer names the version to use
+            _ if self.put(header, &0x2008_0522u32.to_le_bytes()) != 0 => Err(EFAULT),
+            _ => Ok(None),
+        }
+    }
+
+    /// Root has every capability (effective and permitted), none is inherited.
+    fn capget(&mut self, header: u64, data: u64) -> i64 {
+        let words = match self.capability_words(header) {
+            Ok(Some(words)) => words,
+            Ok(None) => return if data == 0 { 0 } else { EINVAL },
+            Err(e) => return e,
+        };
+        if data == 0 {
+            return 0;
+        }
+        // (effective, permitted, inheritable) of the low and then the high 32 capabilities (41 are known)
+        let all = [u32::MAX, u32::MAX, 0, 0x1FF, 0x1FF, 0];
+        self.put(data, &all.map(u32::to_le_bytes).as_flattened()[..words * 4])
+    }
+
+    /// Accepted and not kept: nothing here is guarded by a capability.
+    fn capset(&mut self, header: u64, data: u64) -> i64 {
+        match self.capability_words(header) {
+            Ok(Some(words)) if self.accessible(data, words as u64 * 4, false) => 0,
+            Ok(Some(_)) => EFAULT,
+            Ok(None) => EINVAL,
+            Err(e) => e,
+        }
+    }
+
     /// Tries the calls that are not in the main table. `ENOSYS` if the number is not one of them.
     pub(super) fn extra_syscall(&mut self, number: u64, [a, b, c, d, _]: [u64; 5], rsp: u64) -> i64 {
         match number {
@@ -125,6 +167,15 @@ impl Process {
                     ESRCH
                 }
             }
+            // setuid, setgid, setreuid, setregid, setresuid, setresgid: programs that drop privileges ask for the ids
+            // they have, which is root's. No other id is there to change to.
+            105 | 106 if a as u32 == u32::MAX => EINVAL, // -1 is "unchanged" only where there are two ids
+            105 | 106 => Self::stays_root(&[a]),
+            113 | 114 => Self::stays_root(&[a, b]),
+            117 | 119 => Self::stays_root(&[a, b, c]),
+            // capget, capset (ping programs stop without them)
+            125 => self.capget(a, b),
+            126 => self.capset(a, b),
             // no supplementary groups
             115 if (a as i32) >= 0 => 0,
             115 => EINVAL,
@@ -167,6 +218,10 @@ impl Process {
             // extended attributes: the volumes here keep none
             191..=199 => -95,
             18 => self.pwrite(a, b, c, d),
+            // getitimer, alarm, setitimer (alarm.rs)
+            36 => self.itimer(a, None, b, true),
+            37 => self.alarm(a),
+            38 => self.itimer(a, Some(b), c, true),
             25 => self.mremap(a, b, c, d),
             _ => ENOSYS,
         }

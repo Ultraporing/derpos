@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Linux programs: `ping` works (ICMP and ICMPv6 ping sockets, datagram and raw; only echo requests leave the machine), `alarm`, `setitimer` and `getitimer` send `SIGALRM`, `setuid`/`setgid`/`capget` answer, and 32-bit programs get an environment and as many arguments as 64-bit ones (#254).
 - Hardening (#234, part): the identity map of all memory is out of every program's page tables and out of the kernel's own; only firmware calls, Linux driver modules and the start of the other processors run with it. Programs that are not position independent can now use 2 MiB to 1 GiB on every machine (no memory is set aside for them any more, and `memmap` no longer reports a range). The kernel image's pages have their section's rights (none writable and executable). A Windows program could make the loader write through the kernel's huge pages with a forged TLS index; that is refused. `security` shows the state.
 - 32-bit Windows programs can start child processes (`CreateProcess`, wait, exit codes, inherited handles and pipes,
   `TerminateProcess`), and 32 and 64 bit programs start each other. A child left suspended ends with the program that

@@ -116,6 +116,9 @@ impl Net {
                     return;
                 }
                 if body[9] == 1 && payload.len() >= 8 && checksum(payload) == 0 {
+                    if payload[0] == 0 && super::echo::echo_arrived(&mut self.pings, &body[..total], header) {
+                        return;
+                    }
                     match payload[0] {
                         8 => {
                             // echo request: answer with the same data

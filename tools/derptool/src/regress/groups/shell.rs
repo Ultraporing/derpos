@@ -107,6 +107,7 @@ pub const STICK: Group = Group {
         "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg, passed descriptors",
         "32 bit Windows program with a DLL: exports, DllMain, thread local storage, GetProcAddress",
         "32 bit program: mmap follows address hints",
+        "32 bit program: environment, also across execv, alarm and setitimer",
         "32 bit Windows program whose DllMain fails does not start",
         "32 bit Windows program with threads: waits, critical sections, thread local storage, DllMain",
         "32 bit Windows program whose thread faults ends as a whole, the system goes on",

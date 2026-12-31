@@ -58,7 +58,7 @@ pub fn g_net(r: &mut R) {
     let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo}")]);
     let inbound = free_port();
     // on the port that the network is forwarded to: nothing from outside may arrive at a loopback listener
-    let local = p.add(steps!["mount d0p1", "dhcp", "run musl.elf loopback"]);
+    let local = p.add(steps!["mount d0p1", "dhcp", "run musl.elf loopback", "run musl.elf ping"]);
     let serve = p.add(steps!["mount d0p1", "run --listen musl.elf serve 8080"]);
     let closed = p.add(steps!["mount d0p1", "run musl.elf serve 8081"]);
     let asked = ask_server(inbound);
@@ -129,6 +129,14 @@ pub fn g_net(r: &mut R) {
     r.check("netlink: getifaddrs names lo and eth0 with their addresses", said(&["loop netlink ok"]));
     r.check("netlink: the default route and the card's network are told", said(&["loop routes ok"]));
     r.check("loopback and netlink: bad addresses and requests are refused", said(&["loop hostile ok"]));
+    let ping = &all.seg(local)[3];
+    let said = |words: &[&str]| words.iter().all(|w| ping.contains(w));
+    r.check("alarm and setitimer ring, also a program that only computes", said(&["ping timers ok"]));
+    r.check("ping sockets: this machine answers, IPv4 and IPv6", said(&["ping loopback ok"]));
+    r.check("ping sockets: the network's answers reach a datagram and a raw socket", said(&["ping network ok"]));
+    r.check("ping sockets: only echo requests to one machine leave", said(&["ping hostile ok"]));
+    r.check("setuid to root and capget answer, as ping programs need them", said(&["ping privileges ok"]));
+    r.check("signals, a waiting recv and nanosleep; poll and FIONREAD of a ping socket", said(&["ping signals ok"]));
     r.check("sockets of a Linux program: a server on :: is reached by IPv4 and IPv6", served.contains("dual ok"));
     r.check("sockets of a Linux program: a listening port is reached from the network", answered);
     r.check("sockets of a Linux program: accept names the peer and the port", served.contains("serve ok"));
