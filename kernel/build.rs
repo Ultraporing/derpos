@@ -33,10 +33,10 @@ const GPU_DRIVERS: &[&str] = &[
     "gpu-sched",
     "ttm",
     "drm_display_helper",
-    "derpttm",
     "drm_ttm_helper",
     "amdxcp",
     "amdgpu",
+    "derpttm",
 ];
 
 const DRIVERS: &[&str] = &[

@@ -10,6 +10,7 @@ use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// The sets of modules, each in the order they are loaded: each needs only the layer and those before it (lx/build.sh
 /// checks the order of the whole list, which both are parts of).
@@ -46,10 +47,10 @@ const AMD: &[&str] = &[
     "gpu-sched",
     "ttm",
     "drm_display_helper",
-    "derpttm",
     "drm_ttm_helper",
     "amdxcp",
     "amdgpu",
+    "derpttm",
 ];
 /// The virtio-gpu, as the start of its PCI name.
 pub const DEVICE: &str = "pci:v00001AF4d00001050";
@@ -168,8 +169,16 @@ fn kms() -> Option<Kms> {
     }
 }
 
+/// Set by `load_only`, never cleared: the set it loaded is not used to drive anything.
+static TEST_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Whether the AMD functions of this machine are kept from the drivers (`dk_pci_taken`).
+pub fn amd_withheld() -> bool {
+    TEST_ONLY.load(Ordering::Acquire)
+}
+
 /// Loads every module of the sets and runs their start functions without a device to take (`lxmod gpu`, a test of
-/// the layer): no PCI function fits them in a machine without such a card.
+/// the layer): the drivers are not shown a card that is in the machine.
 pub fn load_only(set: Set) -> Result<(), String> {
     let mut state = STATE.lock();
     if !matches!(*state, State::Unloaded) {
@@ -177,6 +186,7 @@ pub fn load_only(set: Set) -> Result<(), String> {
     }
     let (layer, symbols, modules) = prepare(set)?;
     *state = State::Failed; // the set is in memory: `display linux` would not load it again
+    TEST_ONLY.store(true, Ordering::Release);
     let _code = layer.code();
     start_modules(modules)?;
     let test = symbols.get("lx_gpu_selftest").ok_or("the self test is missing")?;

@@ -42,7 +42,7 @@ modules "$work/gpu" || exit 1
 gpu="lxgpu virtio_ring virtio virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci virtio_dma_buf
 drm_panel_orientation_quirks i2c-core drm drm_shmem_helper drm_kms_helper derpkms virtio-gpu
 drm_panel_backlight_quirks i2c-algo-bit backlight hwmon drm_buddy drm_exec drm_suballoc_helper gpu-sched ttm
-drm_display_helper derpttm drm_ttm_helper amdxcp amdgpu"
+drm_display_helper drm_ttm_helper amdxcp amdgpu derpttm"
 cp "$work/emul/emul.ko" "$work/probe/probe.ko" "$out/"
 for driver in $drivers; do
     cp "drivers/net/$driver.ko" "$out/" || exit 1

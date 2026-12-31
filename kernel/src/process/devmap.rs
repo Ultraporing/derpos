@@ -7,6 +7,19 @@ use super::*;
 
 pub(super) const DEVICE: u64 = 1 << 53; // a driver's frame, shared: never copied or freed with the program's
 pub(super) const DEVICE_RO: u64 = 1 << 54; // of those, one that may never become writable
+const CACHING: u64 = 1 << 3 | 1 << 4 | 1 << 7; // PWT, PCD, PAT of a 4 KiB page: `paging::caching_bits`
+
+/// What a leaf entry keeps when its rights change: whose frame it is, and how a driver's frame is cached.
+pub(super) fn kept_bits(entry: u64) -> u64 {
+    let caching = if entry & DEVICE != 0 { CACHING } else { 0 };
+    entry & (ALIAS | DEVICE | DEVICE_RO | caching)
+}
+
+pub(super) fn selftest() -> bool {
+    // write-back, write-combining (PAT), uncached (PCD | PWT); a page of the program's own keeps none of them
+    let kept = |mode: u64| kept_bits(DEVICE | mode | 1) == DEVICE | mode;
+    kept(0) && kept(1 << 7) && kept(1 << 3 | 1 << 4) && kept_bits(1 << 3 | 1 << 4 | 1) == 0
+}
 
 /// Mappings of driver memory one program may have, as Linux's `vm.max_map_count`.
 const MAPPINGS_MOST: usize = 65530;

@@ -178,7 +178,12 @@ static int show(unsigned int width, unsigned int height, struct lx_kms_mode *out
 		return PTR_ERR(buffer);
 	}
 	// held where it is before it is mapped: DerpOS writes to this address for as long as the picture lives
-	lx_buffer_hold(buffer->fb->obj[0], true);
+	error = lx_buffer_hold(buffer->fb->obj[0], true);
+	if (error) {
+		restore();
+		drm_client_buffer_delete(buffer); // not held: nothing to give back
+		return error;
+	}
 	error = drm_client_buffer_vmap(buffer, &map);
 	if (error)
 		goto fail;

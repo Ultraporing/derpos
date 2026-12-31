@@ -85,6 +85,9 @@ mod with {
                 } else if released {
                     console::use_firmware_framebuffer();
                     screen::resized();
+                    // no reset brings the card back to what the firmware set up
+                    println!("display: the AMD card did not come up. If the screen stays dark or garbled, restart");
+                    println!("display: the machine (`reboot`, or the power button).");
                 }
                 Err(e)
             }

@@ -68,7 +68,6 @@ LX(int, seq_release, (struct inode *inode, struct file *file)) { return 0; }
 LX(bool, pcie_relaxed_ordering_enabled, (struct pci_dev *dev)) { return false; }
 LX(int, pci_reenable_device, (struct pci_dev *dev)) { return 0; }
 LX(unsigned int, irq_get_nr_irqs, (void)) { return 16; }
-LX(void, devm_free_irq, (struct device *dev, unsigned int irq, void *dev_id)) { free_irq(irq, dev_id); }
 LX(void, ioread32_rep, (const void __iomem *port, void *buf, unsigned long count))
 {
 	u32 *out = buf;

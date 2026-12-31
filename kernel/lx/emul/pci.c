@@ -156,6 +156,8 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 			own = device_at(index, &found);
 			if (!own)
 				return -ENOMEM;
+			if (own->dev.driver)
+				break; // one driver a function: it stays with the one that has it
 			own->dev.driver = driver;
 			own->dev.dev.driver = &driver->driver;
 			driver->driver.name = name;

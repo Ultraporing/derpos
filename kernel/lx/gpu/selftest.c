@@ -2,6 +2,7 @@
 #include <linux/device.h>
 #include <linux/gfp.h>
 #include <linux/gpu_buddy.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kobject.h>
 #include <linux/kstrtox.h>
@@ -15,6 +16,7 @@
 #include <asm/fpu/api.h>
 #include <asm/processor.h>
 #include <asm/set_memory.h>
+#include "gpu.h"
 #include "selftest.h"
 #include "../emul/lx_shrink.h"
 
@@ -39,6 +41,17 @@ static void note(void *data)
 		order[ran++] = (long)data;
 }
 
+// a device nobody initialised, as usb.c makes them
+static void test_devres_raw(void)
+{
+	static struct device raw;
+	void *memory = devm_kmalloc(&raw, 16, GFP_KERNEL);
+
+	check(memory != NULL && !list_empty(&raw.devres_head), "devres of a zeroed device");
+	devm_kfree(&raw, memory);
+	check(list_empty(&raw.devres_head), "devres of a zeroed device given back");
+}
+
 static void test_devres(void)
 {
 	static struct device dev;
@@ -57,6 +70,7 @@ static void test_devres(void)
 	devm_release_action(&dev, note, (void *)'a');
 	devm_release_action(&dev, note, (void *)'d');
 	check(!strcmp(order, "cbad"), "devres release of one action");
+	test_devres_raw();
 }
 
 // ---- shrinkers
@@ -185,25 +199,77 @@ static void test_library(void)
 }
 
 // ---- PCI, on the network card of the test machine: the saved configuration comes back
+// on the host bridge, which DerpOS drives no part of: the network card of the machine may be in use
 static void test_pci(void)
 {
-	struct pci_dev *card = pci_get_class(PCI_CLASS_NETWORK_ETHERNET << 8, NULL);
+	struct pci_dev *bridge = pci_get_class(PCI_CLASS_BRIDGE_HOST << 8, NULL);
 	struct pci_saved_state *state;
 	u8 line = 0, now = 0;
 
-	if (!card) {
-		pr_info("gpu emulation: no network card, PCI state not tried\n");
+	if (!bridge) {
+		pr_info("gpu emulation: no host bridge, PCI state not tried\n");
 		return;
 	}
-	pci_read_config_byte(card, PCI_INTERRUPT_LINE, &line);
-	check(!pci_save_state(card), "PCI save");
-	state = pci_store_saved_state(card);
-	pci_write_config_byte(card, PCI_INTERRUPT_LINE, line ^ 0x55);
-	check(!pci_load_saved_state(card, state), "PCI load");
-	pci_restore_state(card);
-	pci_read_config_byte(card, PCI_INTERRUPT_LINE, &now);
+	pci_read_config_byte(bridge, PCI_INTERRUPT_LINE, &line);
+	check(!pci_save_state(bridge), "PCI save");
+	state = pci_store_saved_state(bridge);
+	pci_write_config_byte(bridge, PCI_INTERRUPT_LINE, line ^ 0x55);
+	check(!pci_load_saved_state(bridge, state), "PCI load");
+	pci_restore_state(bridge);
+	pci_read_config_byte(bridge, PCI_INTERRUPT_LINE, &now);
 	check(now == line, "PCI restore");
 	kfree(state);
+}
+
+// ---- drivers of one function (the host bridge), and the interrupt of a probe that failed
+static int probes;
+static unsigned int probed_irq;
+
+static irqreturn_t no_interrupt(int irq, void *data)
+{
+	return IRQ_NONE;
+}
+
+static int probe_fails(struct pci_dev *dev, const struct pci_device_id *id)
+{
+	probes++;
+	probed_irq = dev->irq;
+	if (devm_request_irq(&dev->dev, dev->irq, no_interrupt, IRQF_SHARED, "selftest", &probed_irq))
+		return -EBUSY;
+	return -ENODEV;
+}
+
+static int probe_takes(struct pci_dev *dev, const struct pci_device_id *id)
+{
+	probes++;
+	return 0;
+}
+
+static const struct pci_device_id bridges[] = { { PCI_DEVICE_CLASS(PCI_CLASS_BRIDGE_HOST << 8, 0xffff00) }, {} };
+static struct pci_driver refuses = { .name = "selftest-refuses", .id_table = bridges, .probe = probe_fails };
+static struct pci_driver takes = { .name = "selftest-takes", .id_table = bridges, .probe = probe_takes };
+static struct pci_driver late = { .name = "selftest-late", .id_table = bridges, .probe = probe_takes };
+
+static void test_binding(void)
+{
+	if (!pci_get_class(PCI_CLASS_BRIDGE_HOST << 8, NULL))
+		return;
+	check(!pci_register_driver(&refuses) && probes == 1, "PCI probe");
+	check(!free_irq(probed_irq, &probed_irq), "a failed probe's interrupt is freed");
+	check(!pci_register_driver(&takes) && probes == 2, "PCI probe after a failed one");
+	check(!pci_register_driver(&late) && probes == 2, "a bound PCI function is not probed again");
+}
+
+// ---- what a program may keep pinned
+static void test_pins(void)
+{
+	check(lx_pin_reserve(1, LX_PINS_MOST - PAGE_SIZE) && lx_pin_reserve(1, PAGE_SIZE), "pins up to the cap");
+	check(!lx_pin_reserve(1, PAGE_SIZE), "no pin beyond the cap");
+	check(lx_pin_reserve(2, PAGE_SIZE), "each program has its own cap");
+	lx_pin_release(1, PAGE_SIZE);
+	check(lx_pin_reserve(1, PAGE_SIZE), "a released pin makes room");
+	lx_pin_release(1, LX_PINS_MOST);
+	lx_pin_release(2, PAGE_SIZE);
 }
 
 void lx_gpu_selftest(void)
@@ -216,5 +282,7 @@ void lx_gpu_selftest(void)
 	test_fpu();
 	test_library();
 	test_pci();
+	test_binding();
+	test_pins();
 	pr_info("gpu emulation: %u of %u checks ok\n", checks - failures, checks);
 }

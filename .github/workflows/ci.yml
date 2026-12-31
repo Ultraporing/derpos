@@ -159,7 +159,7 @@ jobs:
       - name: Linux's amdgpu loads without a card, and what the layer gives it passes its self test
         run: |
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lxgpu" \
-            --net --mem 1024 'cmd:lxmod gpu' 'expect:gpu emulation: 32 of 32 checks ok' 'expect:lxmod: amdgpu is loaded'
+            --net --mem 1024 'cmd:lxmod gpu' 'expect:gpu emulation: 42 of 42 checks ok' 'expect:lxmod: amdgpu is loaded'
       - name: The e1000e and igb drivers of Linux carry the network (they go before DerpOS's own drivers)
         run: |
           for nic in e1000e igb; do

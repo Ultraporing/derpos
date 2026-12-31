@@ -189,7 +189,9 @@ extern "sysv64" fn dk_pci_msix(index: u32, entry: u32) -> i32 {
 extern "sysv64" fn dk_pci_taken(index: u32) -> i32 {
     // of the virtio devices only the GPU is for the Linux drivers: DerpOS drives the others
     let id = function(index).map_or(!0, |f| f.read(0));
-    i32::from(id & 0xFFFF == 0x1AF4 && id >> 16 != 0x1050)
+    // and `lxmod gpu` loads amdgpu only to test the layer: a card in the machine is left alone
+    let tested = id & 0xFFFF == 0x1002 && super::gpu::amd_withheld();
+    i32::from(tested || (id & 0xFFFF == 0x1AF4 && id >> 16 != 0x1050))
 }
 
 extern "sysv64" fn dk_msi_count(index: u32) -> u64 {

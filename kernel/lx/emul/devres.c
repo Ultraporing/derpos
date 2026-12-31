@@ -1,6 +1,7 @@
 // Managed resources (devres): what a driver allocated for a device, released in reverse order when its probe fails or
 // a group of them is released. No device goes away otherwise, so there is no removal.
 #include <linux/device.h>
+#include <linux/interrupt.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include "derp.h"
@@ -22,6 +23,14 @@ static void group_marker(struct device *dev, void *data)
 {
 }
 
+// Not every `struct device` here went through device_initialize (usb.c, usb_desc.c): an all zero list is an empty one.
+static struct list_head *head_of(struct device *dev)
+{
+	if (!dev->devres_head.next)
+		INIT_LIST_HEAD(&dev->devres_head);
+	return &dev->devres_head;
+}
+
 void *__devres_alloc_node(dr_release_t release, size_t size, gfp_t gfp, int nid, const char *name)
 {
 	struct devres *res = kzalloc(struct_size(res, data, size), gfp);
@@ -35,7 +44,7 @@ void *__devres_alloc_node(dr_release_t release, size_t size, gfp_t gfp, int nid,
 
 void devres_add(struct device *dev, void *data)
 {
-	list_add_tail(&container_of(data, struct devres, data)->list, &dev->devres_head);
+	list_add_tail(&container_of(data, struct devres, data)->list, head_of(dev));
 }
 
 void devres_free(void *data)
@@ -62,8 +71,7 @@ static void release_range(struct device *dev, struct list_head *after, struct li
 
 void lx_devres_release_all(struct device *dev)
 {
-	if (dev->devres_head.next)
-		release_range(dev, &dev->devres_head, &dev->devres_head);
+	release_range(dev, head_of(dev), head_of(dev));
 }
 
 static struct group *marker(struct device *dev, void *id, bool closes)
@@ -71,7 +79,7 @@ static struct group *marker(struct device *dev, void *id, bool closes)
 	struct devres *res;
 
 	// the newest first: without an id the latest open group is meant
-	list_for_each_entry_reverse(res, &dev->devres_head, list) {
+	list_for_each_entry_reverse(res, head_of(dev), list) {
 		struct group *group = (struct group *)res;
 
 		if (res->release != group_marker || group->closes != closes)
@@ -91,7 +99,7 @@ static struct group *new_marker(struct device *dev, void *id, bool closes, gfp_t
 	group->node.release = group_marker;
 	group->id = id ? id : group;
 	group->closes = closes;
-	list_add_tail(&group->node.list, &dev->devres_head);
+	list_add_tail(&group->node.list, head_of(dev));
 	return group;
 }
 
@@ -107,7 +115,7 @@ static struct group *open_group(struct device *dev, void *id)
 {
 	struct devres *res;
 
-	list_for_each_entry_reverse(res, &dev->devres_head, list) {
+	list_for_each_entry_reverse(res, head_of(dev), list) {
 		struct group *group = (struct group *)res;
 		struct group *end;
 
@@ -171,7 +179,7 @@ static struct devres *find_action(struct device *dev, void (*action)(void *), vo
 {
 	struct devres *res;
 
-	list_for_each_entry_reverse(res, &dev->devres_head, list) {
+	list_for_each_entry_reverse(res, head_of(dev), list) {
 		struct action *entry = (struct action *)res->data;
 
 		if (res->release == run_action && entry->run == action && entry->data == data)
@@ -215,10 +223,59 @@ int devres_release(struct device *dev, dr_release_t release, dr_match_t match, v
 {
 	struct devres *res;
 
-	list_for_each_entry_reverse(res, &dev->devres_head, list)
+	list_for_each_entry_reverse(res, head_of(dev), list)
 		if (res->release == release && (!match || match(dev, res->data, match_data))) {
 			run_and_free(dev, res);
 			return 0;
 		}
 	return -ENOENT;
+}
+
+// ---- interrupts of a device: freed with it, so that no handler stays behind a failed probe
+struct managed_irq {
+	unsigned int irq;
+	void *dev_id;
+};
+
+static void irq_release(struct device *dev, void *data)
+{
+	struct managed_irq *managed = data;
+
+	free_irq(managed->irq, managed->dev_id);
+}
+
+static int irq_matches(struct device *dev, void *data, void *wanted)
+{
+	const struct managed_irq *a = data, *b = wanted;
+
+	return a->irq == b->irq && a->dev_id == b->dev_id;
+}
+
+int derp_devm_request_threaded_irq(struct device *dev, unsigned int irq, irq_handler_t handler, irq_handler_t thread_fn,
+				   unsigned long flags, const char *name, void *dev_id) __asm__("devm_request_threaded_irq");
+int derp_devm_request_threaded_irq(struct device *dev, unsigned int irq, irq_handler_t handler, irq_handler_t thread_fn,
+				   unsigned long flags, const char *name, void *dev_id)
+{
+	struct managed_irq *managed = __devres_alloc_node(irq_release, sizeof(*managed), GFP_KERNEL, 0, "irq");
+	int error;
+
+	if (!managed)
+		return -ENOMEM;
+	error = request_threaded_irq(irq, handler, thread_fn, flags, name ? name : dev_name(dev), dev_id);
+	if (error) {
+		devres_free(managed);
+		return error;
+	}
+	managed->irq = irq;
+	managed->dev_id = dev_id;
+	devres_add(dev, managed);
+	return 0;
+}
+
+void derp_devm_free_irq(struct device *dev, unsigned int irq, void *dev_id) __asm__("devm_free_irq");
+void derp_devm_free_irq(struct device *dev, unsigned int irq, void *dev_id)
+{
+	struct managed_irq wanted = { irq, dev_id };
+
+	WARN_ON(devres_release(dev, irq_release, irq_matches, &wanted));
 }

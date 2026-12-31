@@ -86,6 +86,11 @@ pub fn winapi_selftest() -> bool {
     winapi::selftest() && win16::selftest()
 }
 
+/// mprotect of a driver's pages leaves their caching as it is (`selftest`).
+pub fn device_bits_selftest() -> bool {
+    devmap::selftest()
+}
+
 pub use binsh::program as builtin_shell;
 pub(crate) use dri::{screen_changing, screen_lost};
 #[cfg(feature = "linux-drivers")]

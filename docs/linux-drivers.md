@@ -326,11 +326,12 @@ them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`)
 `amdgpu` (with DC, TTM, `gpu-sched`, `drm_buddy`, the DRM display helpers, Linux's I2C, backlight and hwmon cores) is
 built unchanged and embedded like the other GPU drivers; every name it imports is there. **It has never run on a
 card**: QEMU has none. What is tested is that all modules load and start without one (`lxmod gpu`, in CI) and that
-what the layer gives them works.
+what the layer gives them works. `lxmod gpu` keeps every AMD function of the machine from the drivers: it takes no
+card, and `display linux` needs a restart after it.
 
 On a machine with an AMD card and no virtio-gpu: `firmware get amdgpu`, then `display linux`. DerpOS has no AMD
-driver of its own, so a failed start may leave the screen dark until the restart (the serial console and the log say
-why).
+driver of its own and nothing resets the card to the firmware's state, so a failed start may leave the screen dark
+until the restart; the message that asks for it is on the console and the serial port.
 
 What the layer adds for it:
 
@@ -338,15 +339,15 @@ What the layer adds for it:
 |---|---|
 | Caching attributes (`set_pages_array_wc/uc`, `ioremap_wc/cache`, `memremap`, `vmap`, mappings of programs) | `paging::set_caching` splits 2 MiB pages and sets PAT bits in the kernel's maps |
 | FPU for DC (`kernel_fpu_begin`) | `lx/hw.rs` saves the vector state, interrupts stay off until the end |
-| Buffers programs or DerpOS have mapped | pinned where they are (`gpu/derpttm.c`): DerpOS cannot take mappings back |
+| Buffers programs or DerpOS have mapped | pinned with `amdgpu_bo_pin` (`gpu/derpttm.c`): DerpOS cannot take mappings back; at most 512 MiB a program (`gpu/pins.c`) |
 | Devres with groups and actions, shrinkers, split pages, processor and memory facts | `emul/devres.c`, `shrink.c`, `cpu.c` |
 | PCI Express link, ROM BAR, saved configuration, the firmware's display card | `emul/pci_express.c` |
 | GPU buddy allocator, kobjects, CEC notifiers, UUIDs | Linux's own files, compiled into `lxgpu.ko` |
 
 Missing, and said to the driver as such: resizable BARs (the CPU sees only the part of video memory the firmware
 mapped), PCIe atomics, performance counters (`perf`), power management and suspend, ACPI, HSA/KFD (compute), user
-pointers, swap. A pinned mapped buffer cannot be evicted, so a program that maps much video memory can get `ENOMEM`
-where Linux would move buffers out. Not done: `/sys` for the card (Mesa's RADV needs it), more than one GPU,
+pointers, swap. A pinned mapped buffer cannot be evicted: beyond the cap, or with no video memory left to move, a
+mapping is `ENOMEM` where Linux would move buffers out. Not done: `/sys` for the card (Mesa's RADV needs it), more than one GPU,
 the HDMI audio function, 32-bit programs.
 
 ### `/dev/dri` for programs
