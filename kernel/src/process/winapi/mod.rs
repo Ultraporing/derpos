@@ -162,6 +162,7 @@ mod namedpipes;
 mod notifycalls;
 mod ntpipes;
 pub(super) mod ordinals;
+mod ovblock;
 mod overlapped;
 mod pathinfo;
 pub(super) mod paths;
