@@ -204,6 +204,9 @@ removed. Two things differ:
 
 ## Writing btrfs
 
+Reading a file in pieces looks up only the extents around each piece, so also very fragmented files are read. Writing
+or removing a file needs all its extents at once and is refused beyond about a million of them.
+
 `mount <volume> -w` writes btrfs on one device with crc32c checksums and the free space tree (what `mkfs.btrfs`
 and current distributions make). Files and folders can be created, removed, renamed and moved (within one
 subvolume; elsewhere the data is copied), and files written at any place. Every change is one transaction: new

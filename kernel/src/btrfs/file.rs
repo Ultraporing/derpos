@@ -175,7 +175,10 @@ impl FileSystem for Btrfs {
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         // a failed lookup keeps the old entry: a read through a link fails before it is followed
         let writes = self.volume.writes();
-        if self.last.as_ref().is_none_or(|last| last.0 != path || last.2 != writes) {
+        let known = |last: &(String, extents::Layout, u64)| {
+            last.0 == path && last.2 == writes && last.1.covers(offset, out.len())
+        };
+        if !self.last.as_ref().is_some_and(known) {
             let node = self.lookup(path)?;
             let inode = self.inode(node)?;
             match inode.mode & 0xF000 {
@@ -184,7 +187,8 @@ impl FileSystem for Btrfs {
                 0xA000 => return Err("is a symbolic link (not followed yet)"),
                 _ => return Err("not a regular file"),
             }
-            self.last = Some((String::from(path), self.layout(node, inode.size)?, writes));
+            let layout = self.layout_around(node, inode.size, offset, out.len())?;
+            self.last = Some((String::from(path), layout, writes));
         }
         let Some((name, mut file, writes)) = self.last.take() else { return Err("not found") };
         let n = (out.len() as u64).min(file.size.saturating_sub(offset)) as usize;

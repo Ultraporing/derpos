@@ -208,7 +208,7 @@ impl Btrfs {
         }
         let sums = le64(&inode, 64)? & NODATASUM == 0;
         let spans = self.spans(node)?;
-        let mut old = self.layout(node, old_size)?;
+        let mut old = self.layout(node, old_size, 0, old_size)?;
         let end = offset.checked_add(patch.len() as u64).ok_or("file too large")?;
         let up = |v: u64| v.checked_next_multiple_of(sector).ok_or("damaged btrfs: a size");
         let down = |v: u64| v / sector * sector;
