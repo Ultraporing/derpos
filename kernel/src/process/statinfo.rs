@@ -78,6 +78,10 @@ impl Process {
         if let Some(file) = self.dri_of(descriptor) {
             return Ok(self.dri_stat(&file));
         }
+        if let Some(file) = self.memfd_of(descriptor) {
+            // its own inode: programs compare them
+            return Ok((0o100777, file.size(), Arc::as_ptr(&file) as u64));
+        }
         Ok(if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
             (0o020620u32, 0u64, inode) // a terminal
         } else if self.file(descriptor).is_some_and(|f| devfs::is_device(&f.path)) {

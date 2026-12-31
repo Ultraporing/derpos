@@ -379,6 +379,10 @@ impl Process {
 
     /// ftruncate and fsync: the data of a file open for writing.
     pub(super) fn truncate(&mut self, descriptor: u64, length: u64) -> i64 {
+        if let Some(file) = self.memfd_of(descriptor) {
+            let limit = self.memfd_limit();
+            return file.set_size(length, limit);
+        }
         let Some(file) = self.file(descriptor).filter(|f| f.writing) else { return EBADF };
         if file.ranged.is_some() {
             let path = file.path.clone();
@@ -429,6 +433,9 @@ impl Process {
 
     /// pread64: reads at an offset, the position stays.
     pub(super) fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        if let Some(file) = self.memfd_of(descriptor) {
+            return if offset > i64::MAX as u64 { EINVAL } else { self.memfd_read(&file, address, length, offset) };
+        }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else {
             return EBADF;
         };
@@ -469,11 +476,12 @@ impl Process {
         if let Some(file) = self.dri_of(descriptor) {
             return self.dri_seek(&file, offset, whence);
         }
+        let size = self.memfd_of(descriptor).map(|f| f.size());
         let Some(file) = self.file(descriptor) else { return EBADF };
         let base = match whence {
             0 => 0,
             1 => file.at(),
-            2 => file.len() as usize,
+            2 => size.unwrap_or_else(|| file.len()) as usize,
             _ => return EINVAL,
         };
         let limit = if file.ranged.is_some() { i64::MAX } else { FILE_LIMIT as i64 };

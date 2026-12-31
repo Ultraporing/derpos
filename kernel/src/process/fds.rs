@@ -70,6 +70,7 @@ pub(super) enum Special {
     Socket(Arc<sock::Sock>),
     Perf(Arc<perf::PerfFd>),
     Dri(Arc<dri::DriFile>),
+    Memory(Arc<memfd::MemFd>),
 }
 
 impl Special {
@@ -80,7 +81,7 @@ impl Special {
             Special::Signal(s) => Some(&s.nonblock),
             Special::Socket(s) => Some(s.nonblock()),
             Special::Dri(d) => Some(&d.nonblock),
-            Special::Epoll(_) | Special::Perf(_) => None,
+            Special::Epoll(_) | Special::Perf(_) | Special::Memory(_) => None,
         }
     }
 
@@ -90,7 +91,7 @@ impl Special {
             Special::Event(e) => Some(e.written.load(Ordering::Acquire)),
             Special::Timer(t) => Some(t.state.lock().latest(cpu::ticks())),
             Special::Socket(s) => Some(s.activity()),
-            Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) | Special::Dri(_) => None,
+            Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) | Special::Dri(_) | Special::Memory(_) => None,
         }
     }
 
@@ -110,6 +111,7 @@ impl Special {
             }
             Special::Socket(s) => s.ready(events),
             Special::Dri(d) => d.ready(events),
+            Special::Memory(_) => events & 5, // a regular file never blocks
             // signalfd needs the process: poll.rs
             Special::Epoll(_) | Special::Signal(_) | Special::Perf(_) => 0,
         }
@@ -289,7 +291,9 @@ impl Process {
                 }
                 Special::Timer(t) => t.state.lock().take(cpu::ticks()),
                 Special::Signal(s) => return self.read_signals(s, address, length),
-                Special::Epoll(_) | Special::Socket(_) | Special::Perf(_) | Special::Dri(_) => return EINVAL,
+                Special::Epoll(_) | Special::Socket(_) | Special::Perf(_) | Special::Dri(_) | Special::Memory(_) => {
+                    return EINVAL;
+                }
             };
             if got > 0 {
                 if let Special::Event(e) = special {

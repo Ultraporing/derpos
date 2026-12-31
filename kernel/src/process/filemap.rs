@@ -13,6 +13,13 @@ pub(super) enum Source {
 
 impl Process {
     pub(super) fn mapped_source(&mut self, descriptor: u64) -> Result<Source, i64> {
+        if let Some(file) = self.memfd_of(descriptor) {
+            let mut data = Vec::new();
+            data.try_reserve_exact(file.size() as usize).map_err(|_| ENOMEM)?;
+            data.resize(file.size() as usize, 0);
+            file.read_at(0, &mut data);
+            return Ok(Source::Held(Arc::new(data)));
+        }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return Err(EBADF) };
         Ok(match file.size() {
             Some(size) => Source::Volume(file.path.clone(), size),

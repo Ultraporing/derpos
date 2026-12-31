@@ -218,6 +218,8 @@ impl Process {
             // extended attributes: the volumes here keep none
             191..=199 => -95,
             18 => self.pwrite(a, b, c, d),
+            285 => self.fallocate(a, b, c, d),
+            319 => self.memfd_create(a, b),
             // getitimer, alarm, setitimer (alarm.rs)
             36 => self.itimer(a, None, b, true),
             37 => self.alarm(a),
@@ -333,6 +335,9 @@ impl Process {
 
     /// pwrite64: writes at an offset and leaves the position where it was.
     fn pwrite(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        if let Some(file) = self.memfd_of(descriptor) {
+            return if offset > i64::MAX as u64 { EINVAL } else { self.memfd_write(&file, address, length, offset) };
+        }
         let Some(file) = self.file(descriptor) else { return if descriptor < 3 { ESPIPE } else { EBADF } };
         if file.pipe.is_some() {
             return ESPIPE;

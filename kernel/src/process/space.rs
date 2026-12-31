@@ -393,6 +393,11 @@ impl Process {
         {
             return self.perf_mmap(perf, length, protection, offset);
         }
+        if !anonymous && let Some(file) = self.memfd_of(descriptor) {
+            if flags & 1 != 0 {
+                return self.mmap_memory(&file, address, pages, protection, flags, offset);
+            }
+        }
         if !anonymous && let Some(file) = self.dri_of(descriptor) {
             return self.dri_mmap(&file, address, pages, protection, flags, offset);
         }
@@ -433,6 +438,33 @@ impl Process {
             return error;
         }
         start as i64
+    }
+
+    /// mmap of a memfd with MAP_SHARED: the file's own frames, seen by every mapping of it.
+    fn mmap_memory(
+        &mut self,
+        file: &Arc<memfd::MemFd>,
+        address: u64,
+        pages: u64,
+        protection: u64,
+        flags: u64,
+        offset: u64,
+    ) -> i64 {
+        if !self.may_map_device(address, flags, pages) {
+            return ENOMEM;
+        }
+        // a mapping of a file that is not sealed against writing may become writable (mprotect)
+        let mapped = file.map(offset / PAGE, pages, true).or_else(|error| match protection & 2 {
+            0 => file.map(offset / PAGE, pages, false),
+            _ => Err(error),
+        });
+        match mapped {
+            Ok(mapping) => {
+                let writes = mapping.may_write();
+                self.map_device(address, flags, protection, writes, devmap::Backing::Memory(mapping))
+            }
+            Err(error) => error,
+        }
     }
 
     /// mremap: shrinking gives the tail back; growing moves the pages to a new range (`MREMAP_MAYMOVE`).

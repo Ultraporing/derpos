@@ -102,6 +102,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
                 0
             }
             4 => process.set_status_flags(a, c),
+            1033 => process.memfd_seals(a, Some(c)),
+            1034 => process.memfd_seals(a, None),
             _ => EINVAL,
         },
         5 => process.fstat(a, b),

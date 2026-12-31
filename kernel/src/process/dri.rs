@@ -305,7 +305,7 @@ impl Process {
         let mapping = driver.mmap(pages, offset / PAGE, file.writable);
         self.own.lock();
         match mapping {
-            Ok(mapping) => self.map_device(address, flags, protection, file.writable, mapping),
+            Ok(mapping) => self.map_device(address, flags, protection, file.writable, devmap::Backing::Driver(mapping)),
             Err(e) => e,
         }
     }
