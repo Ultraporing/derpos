@@ -86,11 +86,12 @@ impl Files {
     }
 
     /// As `open_read_only` for a drive of a program: until the claim is dropped, no other console mounts the volume
-    /// read-write (and one that has it so refuses this). A volume mounted here already is covered by that claim.
-    pub fn open_drive(&mut self, name: &str) -> Result<(Box<dyn FileSystem>, Option<claims::Reader>)> {
+    /// read-write, and one that has it so refuses this, unless this console uses that very mount (its own, or one of
+    /// the desktop's that a terminal borrows: the claim then holds after the desktop lets go).
+    pub fn open_drive(&mut self, name: &str) -> Result<(Box<dyn FileSystem>, claims::Reader)> {
         self.sync_volumes();
         let id = self.volume_id(name)?;
-        let claim = if self.is_mounted(&id) { None } else { Some(claims::reader(&id)?) };
+        let claim = claims::reader(&id, self.is_mounted(&id))?;
         Ok((self.open_read_only(&id)?, claim))
     }
 }

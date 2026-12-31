@@ -25,7 +25,7 @@ pub use probe::start;
 use transport::{Reply, Transport};
 
 pub fn selftest() -> bool {
-    uas::selftest() && sense::selftest()
+    uas::selftest() && sense::selftest() && bot::selftest()
 }
 
 const BOUNCE: usize = uas::PIECE;
@@ -73,6 +73,8 @@ struct Stick {
     cooling: Option<Deadline>,
     /// Bytes the last command that passed really moved.
     got: usize,
+    /// The drive said (deferred sense) that data it had accepted was not written: the next write or flush fails.
+    lost: bool,
     io: Dma,     // Bulk-Only: CBW at 0, CSW at 512; small data at 1024, sense at 2048
     bounce: Dma, // 64 KiB aligned: a TRB must not cross 64 KiB
 }
@@ -164,6 +166,7 @@ impl Stick {
     /// The medium is another one now: whoever holds data of the old one (cache, mounted volume) sees the new number.
     fn change(&mut self) {
         self.shared.epoch.fetch_add(1, Ordering::SeqCst);
+        self.lost = false; // about the medium that is gone
         block::changed();
     }
 
@@ -340,6 +343,38 @@ impl Disk {
             results.into_iter().enumerate().for_each(|(n, r)| done(g * depth + n, r));
         }
     }
+
+    /// `read_many` on a disk with a queue, for a caller that means the medium `epoch`.
+    fn read_queued(&self, requests: &mut [Request<'_>], epoch: u32) {
+        let mut pieces = Vec::new();
+        let mut places = Vec::new(); // (request, offset) of each piece
+        for (i, r) in requests.iter_mut().enumerate() {
+            r.result = self.check(r.lba, r.buf.len());
+            if r.result.is_err() {
+                continue;
+            }
+            let block = self.sector_size();
+            for at in (0..r.buf.len()).step_by(BOUNCE) {
+                pieces.push((r.lba + (at / block) as u64, BOUNCE.min(r.buf.len() - at)));
+                places.push((i, at));
+            }
+        }
+        let requests = core::cell::RefCell::new(requests);
+        self.batch(
+            &pieces,
+            false,
+            epoch,
+            |n, data| {
+                let (i, at) = places[n];
+                requests.borrow_mut()[i].buf[at..at + data.len()].copy_from_slice(data);
+            },
+            |n, result| {
+                if result.is_err() {
+                    requests.borrow_mut()[places[n].0].result = result;
+                }
+            },
+        );
+    }
 }
 
 impl BlockDevice for Disk {
@@ -370,54 +405,13 @@ impl BlockDevice for Disk {
         }
     }
     fn eject(&self) -> Result<()> {
-        if self.gone() {
-            return Err("the USB device was removed");
-        }
-        let mut stick = self.stick.lock();
-        let mut usb = USB.lock();
-        let c = &mut usb.controllers[stick.controller];
-        // what is cached in the drive, then allow removal and open the tray (START STOP UNIT: LoEj)
-        let _ = stick.scsi(c, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0, false);
-        let _ = stick.scsi(c, &[0x1E, 0, 0, 0, 0, 0], 0, 0, false);
-        if stick.scsi(c, &[0x1B, 0, 0, 0, 0x02, 0], 0, 0, false) != Ok(true) {
-            return Err("the drive cannot eject this medium");
-        }
-        stick.gone();
-        Ok(())
+        self.eject_medium()
     }
     fn read_many(&self, requests: &mut [Request<'_>]) {
         if !self.queued {
             return block::read_each(self, requests);
         }
-        let epoch = self.shared.epoch.load(Ordering::SeqCst);
-        let mut pieces = Vec::new();
-        let mut places = Vec::new(); // (request, offset) of each piece
-        for (i, r) in requests.iter_mut().enumerate() {
-            r.result = self.check(r.lba, r.buf.len());
-            if r.result.is_err() {
-                continue;
-            }
-            let block = self.sector_size();
-            for at in (0..r.buf.len()).step_by(BOUNCE) {
-                pieces.push((r.lba + (at / block) as u64, BOUNCE.min(r.buf.len() - at)));
-                places.push((i, at));
-            }
-        }
-        let requests = core::cell::RefCell::new(requests);
-        self.batch(
-            &pieces,
-            false,
-            epoch,
-            |n, data| {
-                let (i, at) = places[n];
-                requests.borrow_mut()[i].buf[at..at + data.len()].copy_from_slice(data);
-            },
-            |n, result| {
-                if result.is_err() {
-                    requests.borrow_mut()[places[n].0].result = result;
-                }
-            },
-        );
+        self.read_queued(requests, self.shared.epoch.load(Ordering::SeqCst));
     }
     fn read(&self, mut lba: u64, buf: &mut [u8]) -> Result<()> {
         // the medium the caller means: taken before anything else
@@ -425,7 +419,7 @@ impl BlockDevice for Disk {
         self.check(lba, buf.len())?;
         if self.queued {
             let mut request = [Request::new(lba, buf)];
-            self.read_many(&mut request);
+            self.read_queued(&mut request, epoch);
             return request[0].result;
         }
         let mut stick = self.stick.lock();
@@ -458,7 +452,7 @@ impl BlockDevice for Disk {
             let mut first = Ok(());
             let fill = |n: usize, data: &mut [u8]| data.copy_from_slice(&buf[n * BOUNCE..][..data.len()]);
             self.batch(&pieces, true, epoch, fill, |_, result| first = first.and(result));
-            return first;
+            return first.and_then(|()| self.written());
         }
         let mut stick = self.stick.lock();
         for chunk in buf.chunks(BOUNCE) {
@@ -474,7 +468,8 @@ impl BlockDevice for Disk {
             stick.rw(c, lba, chunk.len() / block, true)?;
             lba += (chunk.len() / block) as u64;
         }
-        Ok(())
+        drop(stick);
+        self.written()
     }
     fn flush(&self) -> Result<()> {
         self.synchronize_cache()

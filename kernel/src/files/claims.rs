@@ -94,11 +94,18 @@ const READER: u8 = 0x80;
 /// read-only mounts stay possible. Dropped with this.
 pub struct Reader(String, u8);
 
-/// Claims `name` for reading; refused while another console has it mounted read-write or in use.
-pub fn reader(name: &str) -> Result<Reader, &'static str> {
+/// Whether console `vt` may read `name` beside what is claimed. `mounted`: it uses the mount of the volume, also a
+/// borrowed one, whose read-write claim is another console's.
+fn may_read(claims: &[(String, u8, bool)], name: &str, vt: u8, mounted: bool) -> bool {
+    let written = claims.iter().any(|(n, owner, writable)| n == name && *writable && *owner != vt);
+    (mounted || !written) && !disk_held(claims, name)
+}
+
+/// Claims `name` for reading; refused while another console has it mounted read-write (`may_read`) or in use.
+pub fn reader(name: &str, mounted: bool) -> Result<Reader, &'static str> {
     let vt = crate::task::console();
     let mut claims = CLAIMS.lock();
-    if claims.iter().any(|(n, owner, writable)| n == name && *writable && *owner != vt) || disk_held(&claims, name) {
+    if !may_read(&claims, name, vt, mounted) {
         return Err("mounted read-write on another console or in use: unmount it there first");
     }
     claims.push((String::from(name), vt | READER, false));
@@ -117,7 +124,11 @@ impl Drop for Reader {
 /// A reader keeps others from writing and from taking the volume, until it is gone.
 pub fn selftest() -> bool {
     let name = "d99p1";
-    let Ok(open) = reader(name) else { return false };
+    let lent = [(String::from(name), 0, true)];
+    if !may_read(&lent, name, 1, true) || may_read(&lent, name, 1, false) {
+        return false;
+    }
+    let Ok(open) = reader(name, false) else { return false };
     release_one(name); // the console's own claims go, the reader's stays
     let held = exclusive(name).is_err() && claim(name, true).is_err() && claim(name, false).is_ok();
     release_one(name);

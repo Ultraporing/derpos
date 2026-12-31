@@ -66,9 +66,11 @@ DerpOS drives USB through xHCI controllers (`kernel/src/usb/xhci/`): keyboards, 
   failed are tried once more). A device that fails twice in a row, or
   that does not come back that way, is disabled.
 
-- The data is only counted as moved as far as the status block's residue says. Sense data is used only from a full
-  reply. A write-back (SYNCHRONIZE CACHE) that fails is an error, except when the drive does not know the command
-  (ILLEGAL REQUEST: no cache).
+- A READ or WRITE whose data all moved is complete whatever the status block's residue says; a short one is an
+  error. Sense data is used only if enough of it arrived. A write-back (SYNCHRONIZE CACHE) is repeated after an
+  attention or while the drive gets ready; if it then fails, that is an error, except when the drive does not know the
+  command (ILLEGAL REQUEST: no cache). Deferred sense (data accepted earlier was not written) fails the next write or
+  write-back. A drive whose write-back fails is not ejected.
 
 ## Tests
 

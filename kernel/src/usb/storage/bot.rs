@@ -84,6 +84,23 @@ impl Bulk {
             self.reset_recovery(c, device);
             return Err("I/O error");
         }
-        Ok(if csw[12] == 0 { Reply::Passed(moved.min(length - residue)) } else { Reply::Failed(None) })
+        let moved = moved_bytes(command.first().copied(), moved, length, residue);
+        Ok(if csw[12] == 0 { Reply::Passed(moved) } else { Reply::Failed(None) })
     }
+}
+
+/// The bytes a command that passed counts as moved. A READ or WRITE whose data all went over the pipe is complete,
+/// whatever the residue says: some sticks report nonsense there (Linux has IGNORE_RESIDUE for them). Elsewhere a
+/// drive may pad its reply, and the residue says how much of it means something.
+fn moved_bytes(operation: Option<u8>, moved: usize, length: usize, residue: usize) -> usize {
+    let blocks = matches!(operation, Some(0x28 | 0x2A | 0x88 | 0x8A));
+    if blocks && moved == length { moved } else { moved.min(length.saturating_sub(residue)) }
+}
+
+pub fn selftest() -> bool {
+    moved_bytes(Some(0x2A), 4096, 4096, 512) == 4096
+        && moved_bytes(Some(0x28), 512, 4096, 0) == 512
+        && moved_bytes(Some(0x28), 4096, 4096, 4096) == 4096
+        && moved_bytes(Some(0x25), 8, 8, 8) == 0
+        && moved_bytes(Some(0x03), 18, 18, 10) == 8
 }
