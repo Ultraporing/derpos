@@ -132,6 +132,14 @@ const NOTE: u32 = 7;
 const NOBITS: u32 = 8;
 const ALLOC: u64 = 2;
 
+impl Drop for Module {
+    /// The memory goes back to the heap, so its warnings no longer count.
+    fn drop(&mut self) {
+        let start = crate::phys::of(self.image.as_ptr());
+        super::warn::remove(start..start + (self.image.len() * 4096) as u64);
+    }
+}
+
 impl Module {
     pub fn load(file: &[u8], symbols: &mut Symbols) -> Result<Module, &'static str> {
         let sections = sections(file)?;

@@ -23,6 +23,11 @@ pub fn add(table: &[u8], address: u64) {
     }
 }
 
+/// Forgets the warnings of the code in `range`: a `BUG_ON` of whatever comes to lie there must not go on.
+pub fn remove(range: core::ops::Range<u64>) {
+    WARNINGS.lock().retain(|w| !range.contains(&w.0));
+}
+
 /// Is the invalid instruction at `rip` a warning of a module? Then it is reported and true returned.
 pub fn handle(rip: u64) -> bool {
     let Some(line) = WARNINGS.lock().iter().find(|w| w.0 == rip).map(|w| w.1) else { return false };
