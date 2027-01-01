@@ -169,7 +169,7 @@ impl Process {
         }
         self.flush_pages(start, pages);
         let view = match &mapping {
-            Backing::Driver(driver) => match self.view_of(driver.pointer(), start, pages) {
+            Backing::Driver(driver) => match self.view_of(driver.pointer(), start, pages, None) {
                 Some(view) => Some(view),
                 None => {
                     self.unmap(start, pages);
@@ -186,10 +186,12 @@ impl Process {
     pub(super) fn take_devices(&mut self, parents: &[Device]) -> bool {
         for device in parents {
             let view = match &*device._mapping {
-                Backing::Driver(driver) => match self.view_of(driver.pointer(), device.start, device.pages) {
-                    Some(view) => Some(view),
-                    None => return false,
-                },
+                Backing::Driver(driver) => {
+                    match self.view_of(driver.pointer(), device.start, device.pages, device.view.as_deref()) {
+                        Some(view) => Some(view),
+                        None => return false,
+                    }
+                }
                 Backing::Memory(_) => None,
             };
             let mapping = device._mapping.clone();

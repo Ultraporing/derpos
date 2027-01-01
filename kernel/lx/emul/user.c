@@ -12,10 +12,12 @@ static unsigned long across(void *to, const void *from, unsigned long length, bo
 {
 	struct task_struct *me = derp_current_task;
 	int count = __preempt_count;
+	// as Linux: code that disabled page faults (or is atomic) may hold what the fault handler takes
+	unsigned int fault = !faulthandler_disabled();
 	unsigned long left;
 
-	left = out ? dk_copy_out(lx_user_mm(), (unsigned long)to, from, length)
-		   : dk_copy_in(lx_user_mm(), to, (unsigned long)from, length);
+	left = out ? dk_copy_out(lx_user_mm(), (unsigned long)to, from, length, fault)
+		   : dk_copy_in(lx_user_mm(), to, (unsigned long)from, length, fault);
 	derp_current_task = me;
 	__preempt_count = count;
 	return left;

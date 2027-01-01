@@ -22,7 +22,7 @@
 
 #define MOST_PAGES 1024
 
-enum { OP_WATCH = 1, OP_FAULT, OP_STATUS, OP_WRITE, OP_EVICT };
+enum { OP_WATCH = 1, OP_FAULT, OP_STATUS, OP_WRITE, OP_EVICT, OP_COPY, OP_KNOB, OP_REGISTER };
 
 // `hello-std`'s own copy is in userland/linux/std/src/dri/mm.rs
 struct lx_mm_test {
@@ -151,6 +151,77 @@ static long evict(struct file *file, struct lx_mm_test *test)
 	return 0;
 }
 
+// what a driver's copy gives of one word; `arg` 1: with page faults disabled
+static long copy_word(struct lx_mm_test *test)
+{
+	u64 word = 0;
+	unsigned long left;
+
+	if (test->arg)
+		pagefault_disable();
+	left = copy_from_user(&word, u64_to_user_ptr(test->address), sizeof(word));
+	if (test->arg)
+		pagefault_enable();
+	test->count = word;
+	return left;
+}
+
+struct lx_listener {
+	struct mmu_notifier notifier;
+	int depth, unmatched;
+};
+
+static int range_start(struct mmu_notifier *notifier, const struct mmu_notifier_range *range)
+{
+	container_of(notifier, struct lx_listener, notifier)->depth++;
+	return 0;
+}
+
+static void range_end(struct mmu_notifier *notifier, const struct mmu_notifier_range *range)
+{
+	struct lx_listener *listener = container_of(notifier, struct lx_listener, notifier);
+
+	if (listener->depth)
+		listener->depth--;
+	else
+		listener->unmatched++;
+}
+
+static const struct mmu_notifier_ops listener_ops = {
+	.invalidate_range_start = range_start,
+	.invalidate_range_end = range_end,
+};
+
+// a notifier is registered and taken off `rounds` times while other threads change the memory: how many ends came
+// without their start
+static long listen(unsigned int rounds)
+{
+	struct mm_struct *mm = current->mm;
+	long unmatched = 0;
+	unsigned int i;
+
+	if (!mm || !atomic_read(&mm->mm_users))
+		return -EINVAL;
+	for (i = 0; i < min(rounds, 500U); i++) {
+		struct lx_listener *listener = kzalloc(sizeof(*listener), GFP_KERNEL);
+		int error;
+
+		if (!listener)
+			return -ENOMEM;
+		listener->notifier.ops = &listener_ops;
+		error = mmu_notifier_register(&listener->notifier, mm);
+		if (error) {
+			kfree(listener);
+			return error;
+		}
+		usleep_range(50, 100);
+		unmatched += listener->unmatched;
+		mmu_notifier_unregister(&listener->notifier, mm);
+		kfree(listener);
+	}
+	return unmatched;
+}
+
 static long mm_test(struct file *file, unsigned int command, unsigned long argument)
 {
 	struct lx_mm_test __user *user = (void __user *)argument;
@@ -160,6 +231,11 @@ static long mm_test(struct file *file, unsigned int command, unsigned long argum
 		return -ENOTTY;
 	if (copy_from_user(&test, user, sizeof(test)))
 		return -EFAULT;
+	// outside the lock: threads of one program run this against each other
+	if (test.op == OP_REGISTER) {
+		test.result = listen(test.arg);
+		return copy_to_user(user, &test, sizeof(test)) ? -EFAULT : 0;
+	}
 	mutex_lock(&lock);
 	switch (test.op) {
 	case OP_WATCH:
@@ -176,6 +252,13 @@ static long mm_test(struct file *file, unsigned int command, unsigned long argum
 		break;
 	case OP_EVICT:
 		test.result = evict(file, &test);
+		break;
+	case OP_COPY:
+		test.result = copy_word(&test);
+		break;
+	case OP_KNOB:
+		lx_map_test(min(test.arg, 1000U), test.count);
+		test.result = 0;
 		break;
 	default:
 		test.result = -EINVAL;

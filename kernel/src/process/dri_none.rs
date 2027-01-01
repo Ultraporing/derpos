@@ -12,9 +12,17 @@ impl Mapping {
     }
 }
 
+/// What a driver's fault handler did.
+#[derive(Clone, Copy)]
+pub enum Faulted {
+    There,
+    Again,
+    Nothing,
+}
+
 // no program has driver memory or an `mm_struct` here
-pub fn fault(_mapping: u64, _index: u64) -> bool {
-    false
+pub fn fault(_mapping: u64, _index: u64) -> Faulted {
+    Faulted::Nothing
 }
 
 pub fn holds_processor() -> bool {

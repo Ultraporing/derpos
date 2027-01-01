@@ -109,6 +109,7 @@ pub use jobs::{
 };
 pub use native::{ABI as NATIVE_ABI, Results, accept as accept_native, mark as native_mark, report_name};
 pub use request::{NOT_OF_SYSTEM, Request, Response, encode_listing};
+pub use revoke::reach;
 pub use run::{run, run_checked};
 use sigfault::exit_code_of;
 use signals::killed_for;

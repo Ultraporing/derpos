@@ -394,14 +394,16 @@ writable (`mmap`, `mprotect`: `EACCES`).
 access faults, DerpOS asks the driver's fault handler, and what it inserts goes into the program
 (`process/revoke.rs`, `gpu/mappings.c`). So a driver may move or evict a mapped buffer: its pages leave every program
 that has them (a fork's child too), on every processor, before the call returns, and the next access faults them in
-again. Nothing is pinned for a program. A page the driver has no memory for gives `SIGBUS`. The kernel faults such a
-page in for system calls (`write` from a mapped buffer); other programs (`ptrace`, `/proc/<pid>/mem`) do not reach
-driver memory (Linux: `EIO`).
+again. Nothing is pinned for a program. A handler that puts no page there without an error (a lock was busy) is asked
+again; a page the driver has no memory for gives `SIGBUS`. The kernel faults such a page in for system calls (`write`
+from a mapped buffer), and no page is taken back while a piece of it is being copied. A driver's `copy_from_user`
+asks the handler without the program's lock held, and not at all with page faults disabled. Other programs (`ptrace`,
+`/proc/<pid>/mem`) do not reach driver memory (Linux: `EIO`).
 
 **Memory of programs (userptr).** A program that calls a DRM driver has its own `mm_struct` (`gpu/mm.c`). Linux's
 `mm/mmu_notifier.c` is built unchanged; DerpOS's memory manager calls it before it takes pages or rights away
 (`munmap`, `MAP_FIXED`, `mprotect`, `mremap`, and for the whole memory at exit and `execve`), and frees no frame
-before the notifiers returned. `fork` copies at once, so the parent's pages do not change and nothing is told.
+before the notifiers returned. A notifier is registered while the memory stands still. `fork` copies at once, so the parent's pages do not change and nothing is told.
 `hmm_range_fault` is DerpOS's own: it walks the program's page tables (grows the stack if asked), gives no pages of
 driver memory (`-EFAULT`), and `-EPERM` for writing where the program may not. `kthread_use_mm` lets a driver's worker
 copy to and from the program, with the program's rights (xe's user fences); after the program ended every copy fails.

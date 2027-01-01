@@ -69,6 +69,32 @@ pub(super) fn with_mm<R>(mm: u64, none: R, work: impl FnOnce(&mut Process) -> R)
     result
 }
 
+/// The programs whose lock a driver holds (`dk_mm_lock`), by their `mm_struct`.
+#[cfg(feature = "linux-drivers")]
+static LOCKED: Lock<BTreeMap<u64, Arc<Own>>> = Lock::new(BTreeMap::new());
+
+/// Takes the lock of the program whose memory `mm` is (Linux: its `mmap_lock` for writing): no pages of it go, and no
+/// notifier call is half done, until `dk_mm_unlock`. Nothing if there is no such program or this thread has it.
+#[cfg(feature = "linux-drivers")]
+pub(super) extern "sysv64" fn dk_mm_lock(mm: u64) {
+    let Some(own) = MMS.lock().get(&mm).and_then(Weak::upgrade) else { return };
+    let me = task::current_tid();
+    if me != 0 && own.holder.load(Ordering::Relaxed) == me {
+        return;
+    }
+    if !own.try_lock() {
+        crate::lx::released(|| own.lock());
+    }
+    LOCKED.lock().insert(mm, own);
+}
+
+#[cfg(feature = "linux-drivers")]
+pub(super) extern "sysv64" fn dk_mm_unlock(mm: u64) {
+    if let Some(own) = LOCKED.lock().remove(&mm) {
+        own.unlock();
+    }
+}
+
 #[cfg(feature = "linux-drivers")]
 pub(super) extern "sysv64" fn dk_mm_current() -> u64 {
     current().map_or(0, |p| p.own.mm.load(Ordering::Acquire))

@@ -33,16 +33,24 @@ int lx_mm_adopt(void)
 	struct mm_struct *mm;
 	int refused;
 
-	if (dk_mm_current() || (current->flags & PF_KTHREAD))
+	if (current->flags & PF_KTHREAD)
 		return 0;
+	mm = (struct mm_struct *)dk_mm_current();
+	if (mm) {
+		// another thread made it since this one came in
+		current->mm = current->active_mm = mm;
+		return 0;
+	}
 	mm = lx_mm_new();
 	if (!mm)
 		return -ENOMEM;
 	LX_ACROSS(refused, dk_mm_set((unsigned long)mm));
 	if (refused) {
-		// DerpOS's own callers have no program
+		// another thread was first; or DerpOS's own callers, which have no program
 		kfree(mm);
-		return 0;
+		mm = (struct mm_struct *)dk_mm_current();
+		if (!mm)
+			return 0;
 	}
 	current->mm = current->active_mm = mm;
 	return 0;
@@ -115,15 +123,22 @@ void kthread_unuse_mm(struct mm_struct *mm)
 }
 EXPORT_SYMBOL(kthread_unuse_mm);
 
-// `__mmu_notifier_register` stops all of a memory's areas while it adds the first notifier; there are none, and the
-// processor is not given up meanwhile
+// `__mmu_notifier_register` stops all changes of a memory while it adds a notifier, so that the new one does not hear
+// the end of an invalidation whose start it missed: here DerpOS's lock of the program, which every change holds
 int mm_take_all_locks(struct mm_struct *mm)
 {
+	struct task_struct *me = derp_current_task;
+	int count = __preempt_count;
+
+	dk_mm_lock((unsigned long)mm);
+	derp_current_task = me;
+	__preempt_count = count;
 	return 0;
 }
 
 void mm_drop_all_locks(struct mm_struct *mm)
 {
+	dk_mm_unlock((unsigned long)mm);
 }
 
 // ---- the pages of a range, as mm/hmm.c finds them: a page is brought in (the stack grows) if it is asked for with

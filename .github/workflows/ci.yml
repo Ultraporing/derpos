@@ -255,7 +255,12 @@ jobs:
             'cmd:display selftest' 'cmd:run MUSL.ELF dri mm' 'expect:dri: mm taken back and faulted in true' \
             'expect:dri: mm the kernel reads an evicted page true' 'expect:dri: mm a child faults it in too true' \
             'expect:dri: mm rights survive eviction true' 'expect:dri: mm a page given up stays given up true' \
-            'expect:dri: mm evicted under a running thread true' 'expect:dri: mm hmm finds the pages true' \
+            'expect:dri: mm evicted under a running thread true' 'expect:dri: mm a busy driver is asked again true' \
+            'expect:dri: mm a driver copy faults only where it may true' \
+            'expect:dri: mm kernel copies hold off eviction true' 'expect:dri: mm revoked pages are given up safely true' \
+            'expect:dri: mm a replaced page stays replaced in a child true' \
+            'expect:dri: mm notifiers hear whole changes true' \
+            'expect:dri: mm threads that call first share one memory true' 'expect:dri: mm hmm finds the pages true' \
             'expect:dri: mm mprotect is told true' 'expect:dri: mm munmap is told true' \
             'expect:dri: mm mapped anew true' 'expect:dri: mm the end of a program is told true' \
             'expect:dri: mm hostile ranges true' 'expect:dri: mm a worker writes into the program true' \

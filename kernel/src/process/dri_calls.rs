@@ -13,33 +13,58 @@ fn with<R>(none: R, work: impl FnOnce(&mut Process) -> R) -> R {
 }
 
 /// Copies between the memory of `mm`'s program at `user` and the kernel's at `kernel`, page by page through the
-/// frames; the number of bytes not copied, because the program has no such memory (with that right).
-fn copy(mm: u64, user: u64, kernel: *mut u8, length: u64, to_user: bool) -> u64 {
-    mm::with_mm(mm, length, |p| {
-        let mut done = 0;
-        while done < length {
-            let Some(at) = user.checked_add(done) else { break };
-            let chunk = (PAGE_BYTES - at % PAGE_BYTES).min(length - done);
-            let Some(seen) = p.translate(at, to_user) else { break };
-            // SAFETY: `translate` gives the frame's place in the physical map for the rest of its page; the other
-            // side is the driver's buffer of `length` bytes
-            unsafe {
-                let (there, here) = (seen as *mut u8, kernel.add(done as usize));
-                let (from, to) = if to_user { (here, there) } else { (there, here) };
-                core::ptr::copy(from, to, chunk as usize);
+/// frames; the number of bytes not copied, because the program has no such memory (with that right). A page a driver
+/// took back is asked for with the program's lock given up, as Linux's fault handlers drop `mmap_lock`: whoever holds
+/// a lock the handler takes may be waiting for this one. Not asked for if `fault` is 0 (page faults disabled).
+fn copy(mm: u64, user: u64, kernel: *mut u8, length: u64, to_user: bool, fault: u32) -> u64 {
+    let mut done = 0;
+    let mut patience = revoke::Patience::new();
+    let mut last = u64::MAX;
+    while done < length {
+        let wanted = mm::with_mm(mm, None, |p| {
+            while done < length {
+                let at = user.checked_add(done)?;
+                let chunk = (PAGE_BYTES - at % PAGE_BYTES).min(length - done);
+                match p.seen(at, to_user) {
+                    revoke::Seen::At(seen) => {
+                        // SAFETY: the frame's place in the physical map for the rest of its page; the other side is
+                        // the driver's buffer of `length` bytes
+                        unsafe {
+                            let (there, here) = (seen as *mut u8, kernel.add(done as usize));
+                            let (from, to) = if to_user { (here, there) } else { (there, here) };
+                            core::ptr::copy(from, to, chunk as usize);
+                        }
+                        done += chunk;
+                    }
+                    revoke::Seen::Fault { pin, mapping, index } => return Some((pin, mapping, index)),
+                    revoke::Seen::No => return None,
+                }
             }
-            done += chunk;
+            None
+        });
+        let Some((_pin, mapping, index)) = wanted.filter(|_| fault != 0) else { break };
+        if last != done {
+            (last, patience) = (done, revoke::Patience::new());
         }
-        length - done
-    })
+        let found = super::dri::fault(mapping, index);
+        match found {
+            super::dri::Faulted::Nothing => break,
+            _ if !patience.goes_on(found) => break,
+            // the one that keeps the driver busy may need the processor
+            super::dri::Faulted::Again => crate::lx::released(task::yield_now),
+            // a CPU may still translate the page to the sink
+            super::dri::Faulted::There => _ = cpu::tlb::shootdown(),
+        }
+    }
+    length - done
 }
 
-extern "sysv64" fn dk_copy_in(mm: u64, to: *mut u8, from: u64, length: u64) -> u64 {
-    copy(mm, from, to, length, false)
+extern "sysv64" fn dk_copy_in(mm: u64, to: *mut u8, from: u64, length: u64, fault: u32) -> u64 {
+    copy(mm, from, to, length, false, fault)
 }
 
-extern "sysv64" fn dk_copy_out(mm: u64, to: u64, from: *const u8, length: u64) -> u64 {
-    copy(mm, to, from.cast_mut(), length, true)
+extern "sysv64" fn dk_copy_out(mm: u64, to: u64, from: *const u8, length: u64, fault: u32) -> u64 {
+    copy(mm, to, from.cast_mut(), length, true, fault)
 }
 
 /// A mapping a driver made by itself (lx/gpu/usermap.c), shown in the program: shared, read and write.
@@ -174,6 +199,8 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_mm_current" => mm::dk_mm_current as *const () as u64,
         "dk_mm_set" => mm::dk_mm_set as *const () as u64,
         "dk_mm_pages" => mm::dk_mm_pages as *const () as u64,
+        "dk_mm_lock" => mm::dk_mm_lock as *const () as u64,
+        "dk_mm_unlock" => mm::dk_mm_unlock as *const () as u64,
         "dk_fd_install" => dk_fd_install as *const () as u64,
         "dk_fd_release" => dk_fd_release as *const () as u64,
         "dk_fd_file" => dk_fd_file as *const () as u64,

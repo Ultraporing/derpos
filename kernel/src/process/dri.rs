@@ -10,7 +10,7 @@ use crate::lx::dri as drivers;
 #[cfg(not(feature = "linux-drivers"))]
 #[path = "dri_none.rs"]
 mod drivers;
-pub(super) use drivers::Mapping;
+pub(super) use drivers::{Faulted, Mapping};
 
 const DIRECTORY: &str = "/dev/dri";
 const NODES: [(&str, u32); 2] = [("card0", 0), ("renderD128", 128)];
@@ -127,7 +127,7 @@ pub(crate) fn screen_lost() {
 }
 
 /// Asks the driver for page `index` of `mapping` again (revoke.rs); false if it has none.
-pub(super) fn fault(mapping: u64, index: u64) -> bool {
+pub(super) fn fault(mapping: u64, index: u64) -> Faulted {
     drivers::fault(mapping, index)
 }
 

@@ -5,6 +5,7 @@
 //! the driver can change them from any thread. Entries of revocable pages are only written under `VIEWS`.
 
 use super::devmap::{DEVICE, DEVICE_RO};
+use super::dri::Faulted;
 use super::space::leaf;
 use super::*;
 use alloc::collections::BTreeMap;
@@ -17,8 +18,98 @@ const HAD_EXECUTE: u64 = 1 << 58;
 const KEPT: u64 = KEY | DEVICE | DEVICE_RO | REVOCABLE;
 /// A bit of a page fault's error code the CPU never sets: the driver had no page for the address (SIGBUS).
 pub(super) const NO_PAGE: u64 = 1 << 40;
-/// How often a page is asked for that was taken away again before it could be used.
+/// How often a page is asked for that was taken away again before it could be used, and how long the kernel waits for
+/// a driver that is busy (the program's own faults wait as long as it takes, as on Linux).
 const ATTEMPTS: u32 = 64;
+const BUSY_MOST_TICKS: u64 = 2 * cpu::TIMER_HZ;
+
+/// How long the kernel goes on asking a driver for one page.
+pub(super) struct Patience {
+    took: u32,
+    until: u64,
+}
+
+impl Patience {
+    pub(super) fn new() -> Patience {
+        Patience { took: 0, until: cpu::ticks() + BUSY_MOST_TICKS }
+    }
+
+    pub(super) fn goes_on(&mut self, found: Faulted) -> bool {
+        self.took += u32::from(matches!(found, Faulted::There));
+        self.took <= ATTEMPTS && cpu::ticks() < self.until
+    }
+}
+
+/// A page as a copy for a driver finds it (`Process::seen`).
+#[cfg(feature = "linux-drivers")]
+pub(super) enum Seen {
+    /// The kernel's view of the byte.
+    At(u64),
+    /// Ask the driver (`pin` keeps the mapping while the program's lock is not held).
+    Fault {
+        pin: super::devmap::Pin,
+        mapping: u64,
+        index: u64,
+    },
+    No,
+}
+
+/// Runs `work` on the program's `[address, address + length)`, which the caller checked: at once and whole where no
+/// driver has pages in any program, else as `held` does.
+pub fn reach(address: u64, length: usize, write: bool, mut work: impl FnMut(*mut u8, usize, usize)) {
+    if LIVE.load(Ordering::Acquire) == 0 {
+        work(address as *mut u8, 0, length);
+    } else {
+        held(address, length, write, work);
+    }
+}
+
+/// Runs `work` for each page of the program's `[address, address + length)` with a pointer to its bytes, where a
+/// driver may take pages back meanwhile: a revocable page is reached through its frame with interrupts off, so that
+/// the zap's shootdown, and with it the reuse of the frame, waits until the bytes are across. A page that was taken
+/// back is faulted in first; one that cannot be had is left out. `work` gets the offset and the number of bytes.
+fn held(address: u64, length: usize, write: bool, mut work: impl FnMut(*mut u8, usize, usize)) {
+    let mut done = 0;
+    while done < length {
+        let at = address + done as u64;
+        let here = (PAGE - at % PAGE).min((length - done) as u64) as usize;
+        let page = at - at % PAGE;
+        let mut patience = Patience::new();
+        loop {
+            let interrupts = cpu::interrupts_enabled();
+            cpu::cli();
+            let entry = super::space::running_entry(page);
+            let revocable = entry.filter(|e| e & REVOCABLE != 0);
+            let there = revocable.is_some_and(|e| e & REVOKED == 0);
+            if let (Some(e), true) = (revocable, there) {
+                work(phys::phys_to_virt((e & ADDRESS) + at % PAGE) as *mut u8, done, here);
+            }
+            if interrupts {
+                cpu::sti();
+            }
+            if revocable.is_none() {
+                work(at as *mut u8, done, here);
+            }
+            if there || revocable.is_none() {
+                break;
+            }
+            if !interrupts || !patience.goes_on(Faulted::There) || !refault(page, write) {
+                break;
+            }
+        }
+        done += here;
+    }
+}
+
+/// Faults in a page of the calling program, under its lock.
+fn refault(page: u64, write: bool) -> bool {
+    let Some(p) = current() else { return false };
+    let mut found = false;
+    while !p.with_own(|p| found = p.access(page, write).is_some()) {
+        task::yield_now();
+    }
+    found
+}
 
 struct Shape {
     mapping: u64,
@@ -33,6 +124,8 @@ unsafe impl Send for Shape {}
 
 static VIEWS: Lock<BTreeMap<u64, Shape>> = Lock::new(BTreeMap::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// How many views there are: without any, no kernel copy needs `held`.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// One mapping of a driver's buffer in one program; gone when dropped.
 pub(super) struct View(u64);
@@ -40,6 +133,7 @@ pub(super) struct View(u64);
 impl Drop for View {
     fn drop(&mut self) {
         VIEWS.lock().remove(&self.0);
+        LIVE.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -47,7 +141,13 @@ impl View {
     fn new(mapping: u64, sink: u64, slots: Vec<*mut u64>) -> View {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         VIEWS.lock().insert(id, Shape { mapping, sink, slots });
+        LIVE.fetch_add(1, Ordering::AcqRel);
         View(id)
+    }
+
+    /// Which pages of the mapping the program still has through this view.
+    fn kept(&self) -> Vec<bool> {
+        VIEWS.lock().get(&self.0).map_or_else(Vec::new, |shape| shape.slots.iter().map(|s| !s.is_null()).collect())
     }
 
     /// The pages `[first, first + count)` of the mapping are no longer the program's.
@@ -144,43 +244,80 @@ pub(super) fn zap(mapping: u64, first: u64, count: u64) {
 }
 
 impl Process {
-    /// A view of the revocable pages at `start`, which `mapping` backs.
-    pub(super) fn view_of(&mut self, mapping: u64, start: u64, pages: u64) -> Option<Arc<View>> {
+    /// A view of the revocable pages at `start`, which `mapping` backs. A fork passes its parent's view: a page the
+    /// parent gave up (another mapping lies there, perhaps of another buffer) is not this mapping's in the child.
+    pub(super) fn view_of(&mut self, mapping: u64, start: u64, pages: u64, parent: Option<&View>) -> Option<Arc<View>> {
+        let kept = parent.map(View::kept);
         let mut slots = Vec::new();
         slots.try_reserve_exact(pages as usize).ok()?;
         for i in 0..pages {
             let slot = self.entry(start + i * PAGE, false).ok().flatten();
             // SAFETY: an entry of this process's tables
             let mine = slot.filter(|&s| unsafe { *s } & REVOCABLE != 0);
+            let mine = mine.filter(|_| kept.as_ref().is_none_or(|k| k.get(i as usize) == Some(&true)));
             slots.push(mine.unwrap_or(core::ptr::null_mut()));
         }
         Some(Arc::new(View::new(mapping, self.space.sink, slots)))
     }
 
-    /// Asks the driver for the page at `page` again; false if it has none.
-    fn fault_in(&mut self, page: u64) -> bool {
-        let Some((mapping, index)) = self.driver_page(page) else { return false };
+    /// Asks the driver for the page at `page` again.
+    fn fault_in(&mut self, page: u64) -> Faulted {
+        let Some((mapping, index)) = self.driver_page(page) else { return Faulted::Nothing };
         let found = super::dri::fault(mapping, index);
         // a CPU may still translate the page to the sink
         cpu::tlb::shootdown();
         found
     }
 
-    /// The entry of the user page at `page` that gives the program the access (`write`), asking a driver for it if its
-    /// page was taken away.
-    pub(super) fn access(&mut self, page: u64, write: bool) -> Option<u64> {
+    /// The entry of the user page at `page` if it gives the access (`write`) as it is. `Err(true)`: a driver took the
+    /// page back and may be asked for it.
+    fn entry_for(&mut self, page: u64, write: bool) -> Result<u64, bool> {
         let needed = PRESENT | USER | if write { WRITABLE } else { 0 };
-        for _ in 0..ATTEMPTS {
-            // SAFETY: an entry of this process's tables
-            let entry = unsafe { *self.entry(page, false).ok()?? };
-            if entry & REVOKED == 0 {
-                return (entry & needed == needed).then_some(entry);
+        let Ok(Some(slot)) = self.entry(page, false) else { return Err(false) };
+        // SAFETY: an entry of this process's tables
+        let entry = unsafe { *slot };
+        if entry & REVOKED == 0 {
+            return if entry & needed == needed { Ok(entry) } else { Err(false) };
+        }
+        Err(entry & NONE == 0 && !(write && entry & HAD_WRITE == 0))
+    }
+
+    /// `entry_for`, asking a driver for a page that was taken away.
+    pub(super) fn access(&mut self, page: u64, write: bool) -> Option<u64> {
+        let mut patience = Patience::new();
+        loop {
+            match self.entry_for(page, write) {
+                Ok(entry) => return Some(entry),
+                Err(false) => return None,
+                Err(true) => {}
             }
-            if entry & NONE != 0 || write && entry & HAD_WRITE == 0 || !self.fault_in(page) {
-                return None;
+            match self.fault_in(page) {
+                Faulted::Nothing => return None,
+                found if !patience.goes_on(found) => return None,
+                Faulted::Again => task::yield_now(),
+                Faulted::There => {}
             }
         }
-        None
+    }
+
+    /// `access` without asking a driver: what is needed for that, if the page was taken away.
+    #[cfg(feature = "linux-drivers")]
+    pub(super) fn seen(&mut self, address: u64, write: bool) -> Seen {
+        if !self.user_address(address) {
+            return Seen::No;
+        }
+        self.grow_stack(address);
+        let page = address & !(PAGE - 1);
+        match self.entry_for(page, write) {
+            // a driver may take a revocable page back at any time, except while this thread is its processor
+            Ok(e) if e & REVOCABLE != 0 && !super::dri::holds_processor() => Seen::No,
+            Ok(e) => Seen::At(phys::phys_to_virt((e & ADDRESS) + address % PAGE)),
+            Err(true) => match (self.pin_of(page), self.driver_page(page)) {
+                (Some(pin), Some((mapping, index))) => Seen::Fault { pin, mapping, index },
+                _ => Seen::No,
+            },
+            Err(false) => Seen::No,
+        }
     }
 
     /// A page fault of the program in a revocable page. `None`: not one. `Some(true)`: go on. `Some(false)`: the
@@ -207,10 +344,15 @@ impl Process {
         if entry & NONE != 0 || write && entry & HAD_WRITE == 0 || fetch && entry & HAD_EXECUTE == 0 {
             return Some(false);
         }
-        if self.fault_in(page) {
-            return Some(true);
+        match self.fault_in(page) {
+            Faulted::There => {}
+            // the driver is busy: the program runs into the fault again, and signals reach it meanwhile
+            Faulted::Again => task::yield_now(),
+            Faulted::Nothing => {
+                *error |= NO_PAGE;
+                return Some(false);
+            }
         }
-        *error |= NO_PAGE;
-        Some(false)
+        Some(true)
     }
 }

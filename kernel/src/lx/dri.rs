@@ -171,11 +171,25 @@ impl Mapping {
     }
 }
 
+/// What a driver's fault handler did: the page is there; it was busy and is to be asked again (Linux:
+/// `VM_FAULT_NOPAGE` without a page, `VM_FAULT_RETRY`); there is none.
+#[derive(Clone, Copy)]
+pub enum Faulted {
+    There,
+    Again,
+    Nothing,
+}
+
 /// The driver's fault handler for page `index` of the mapping at `mapping`.
-pub fn fault(mapping: u64, index: u64) -> bool {
-    let Some(calls) = calls() else { return false };
+pub fn fault(mapping: u64, index: u64) -> Faulted {
+    const EAGAIN: i32 = -11;
+    let Some(calls) = calls() else { return Faulted::Nothing };
     let _code = calls.layer.code_here();
-    (calls.fault)(mapping, index) == 0
+    match (calls.fault)(mapping, index) {
+        0 => Faulted::There,
+        EAGAIN => Faulted::Again,
+        _ => Faulted::Nothing,
+    }
 }
 
 pub fn holds_processor() -> bool {

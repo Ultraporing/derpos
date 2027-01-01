@@ -28,6 +28,18 @@ struct lx_map {
 
 static LIST_HEAD(maps);
 
+// for the selftest (gpu/mm_test.c): so many faults find the driver busy; a fault brings the whole mapping, as TTM's
+// brings the pages around
+static unsigned int test_busy;
+static bool test_around;
+
+void lx_map_test(unsigned int busy, bool around)
+{
+	test_busy = busy;
+	test_around = around;
+}
+EXPORT_SYMBOL(lx_map_test);
+
 static void put_frame(struct lx_map *map, unsigned long index, unsigned long frame)
 {
 	map->frames[index] = frame;
@@ -203,14 +215,20 @@ static int fault_page(struct lx_map *map, unsigned long i)
 		vm_fault_t result;
 
 		faulting = &entry;
-		result = vma->vm_ops->fault(&vmf);
+		if (test_busy) {
+			test_busy--;
+			result = VM_FAULT_NOPAGE;
+		} else {
+			result = vma->vm_ops->fault(&vmf);
+		}
 		for (at = &faulting; *at != &entry; at = &(*at)->next)
 			;
 		*at = entry.next;
-		if (result != VM_FAULT_NOPAGE)
+		if (!(result & (VM_FAULT_NOPAGE | VM_FAULT_RETRY)))
 			return -EFAULT;
 	}
-	return map->frames[i] ? 0 : -EFAULT;
+	// nothing put there: the driver could not just now (a lock was taken, a signal came) and wants to be asked again
+	return map->frames[i] ? 0 : -EAGAIN;
 }
 
 // DerpOS asks for page `index` for a program that does not have it
@@ -225,6 +243,9 @@ int lx_map_fault(void *mapping, unsigned long index)
 	// one that was there already (prefaulted, or mapped at mmap); a fault handler's own inserts are done
 	if (!error)
 		dk_view_insert((unsigned long)map, index, map->frames[index]);
+	for (index = 0; !error && test_around && index < map->pages; index++)
+		if (!fault_page(map, index))
+			dk_view_insert((unsigned long)map, index, map->frames[index]);
 	return error;
 }
 EXPORT_SYMBOL(lx_map_fault);
@@ -237,7 +258,14 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address, un
 
 	if (address < vma->vm_start || index >= map->pages || (flags & FAULT_FLAG_WRITE && !(vma->vm_flags & VM_WRITE)))
 		return VM_FAULT_SIGSEGV;
-	return fault_page(map, index) ? VM_FAULT_SIGBUS : 0;
+	switch (fault_page(map, index)) {
+	case 0:
+		return 0;
+	case -EAGAIN:
+		return VM_FAULT_NOPAGE; // the caller looks again and faults again
+	default:
+		return VM_FAULT_SIGBUS;
+	}
 }
 EXPORT_SYMBOL(handle_mm_fault);
 

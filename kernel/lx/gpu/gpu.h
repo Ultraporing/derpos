@@ -47,6 +47,7 @@ int lx_mm_adopt(void);
 struct mm_struct *lx_mm_new(void);
 // private test calls on a DRM file, by this ioctl type (mm_test.c)
 #define LX_TEST_IOCTL_TYPE 'D'
+void lx_map_test(unsigned int busy, bool around);
 extern long (*lx_test_ioctl)(struct file *file, unsigned int command, unsigned long argument);
 struct device;
 void lx_bus_tell(struct device *dev, unsigned long what); // platform.c

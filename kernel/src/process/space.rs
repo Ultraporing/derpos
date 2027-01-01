@@ -104,7 +104,7 @@ pub(super) fn leaf(frame: u64, protection: u64) -> u64 {
 
 /// The page table entry the running tables have for a page of a program; None if the address is no program's or
 /// nothing is mapped there.
-fn running_entry(address: u64) -> Option<u64> {
+pub(super) fn running_entry(address: u64) -> Option<u64> {
     if !user_range(address, 1) {
         return None;
     }
@@ -268,7 +268,8 @@ impl Process {
             if let Some(slot) = self.leaf_of(start + i * PAGE) {
                 // SAFETY: the entry just read
                 unsafe { *slot = retired }
-                if entry & ALIAS == 0 {
+                // a driver's page is never the program's, and a revoked one shows the sink
+                if entry & (ALIAS | REVOCABLE) == 0 {
                     frames.push(entry & ADDRESS);
                 }
             }

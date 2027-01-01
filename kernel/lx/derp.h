@@ -78,14 +78,18 @@ int dk_firmware_read(const char *name, unsigned long length, void *buffer, unsig
 // Programs that use a driver (src/process/dri_calls.rs): the calling thread's program. A thread without one gets
 // failures. The first five may give up the processor while they wait for the program.
 // `mm`: the program whose memory it is (an `mm_struct` of gpu/mm.c), 0 the calling thread's
-unsigned long dk_copy_in(unsigned long mm, void *to, unsigned long from, unsigned long length); // bytes not copied
-unsigned long dk_copy_out(unsigned long mm, unsigned long to, const void *from, unsigned long length);
+// bytes not copied; `fault` 0: no driver is asked for a page the program lacks (page faults disabled)
+unsigned long dk_copy_in(unsigned long mm, void *to, unsigned long from, unsigned long length, unsigned int fault);
+unsigned long dk_copy_out(unsigned long mm, unsigned long to, const void *from, unsigned long length,
+			  unsigned int fault);
 unsigned long lx_user_mm(void); // the `mm` of `current` for the two above (emul/sched.c)
 // The memory of programs (src/process/mm.rs). The calling program's `mm_struct`, or 0.
 unsigned long dk_mm_current(void);
 int dk_mm_set(unsigned long mm); // the calling program's from now on; -1 if it has one or there is no program
 // for the `count` (at most 512) pages from `address`: `wants` says 1 the page is needed, 2 for writing; gets the frame
 // with 1 there, 2 writable, or 0. 0, -EFAULT, -EPERM or -ENOMEM.
+void dk_mm_lock(unsigned long mm); // the program's memory stands still until dk_mm_unlock
+void dk_mm_unlock(unsigned long mm);
 long dk_mm_pages(unsigned long mm, unsigned long address, unsigned long count, unsigned long *wants,
 		 unsigned long struct_size);
 // Mappings of driver files in programs (src/process/revoke.rs): page `index` of `mapping` is now `frame` (with its
@@ -161,7 +165,8 @@ unsigned int lx_file_poll(struct file *file);                                   
 long lx_file_seek(struct file *file, long offset, int whence);
 // maps `length` bytes (a multiple of the page) at page `pgoff`: a mapping, none of whose pages are there yet
 long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, int writable);
-int lx_map_fault(void *mapping, unsigned long index); // the driver's fault handler for a page a program lacks
+// the driver's fault handler for a page a program lacks: 0, -EAGAIN if it was busy, else an error
+int lx_map_fault(void *mapping, unsigned long index);
 unsigned long lx_map_frame(void *mapping, unsigned long index); // what is at a page, 0: nothing yet
 // mm.c: mmu notifiers hear that `[start, end)` of `mm` is about to change, and that it has; the program has ended
 void lx_mm_invalidate_start(unsigned long mm, unsigned long start, unsigned long end);
