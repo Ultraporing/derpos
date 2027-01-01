@@ -4,7 +4,8 @@
 - Wayland windows (#313) got subsurfaces, popup menus, the programs' cursor pictures and drag and drop between them,
   and the desktop has one text clipboard for Linux programs, Windows programs (user32's clipboard functions), the
   editor, edit controls and the terminal (`Shift+Insert`, `Ctrl+Shift+V`). Unmodified Weston clients with menus and
-  drag and drop run.
+  drag and drop run, and so do OpenGL ES and Vulkan windows drawn by Mesa's software drivers (`derptool mesa` now
+  builds SDL 3 and Weston programs for them).
 - Linux programs open windows on the desktop (#313): the kernel is a Wayland compositor for 32 and 64 bit programs,
   with shared memory pictures (`memfd`, `/dev/shm`), keyboard (the desktop's layout), pointer, clipboard between
   programs, resize and close. Unmodified Weston, LVGL and wl-clipboard programs run (`derptool wayland` builds them).

@@ -1,6 +1,6 @@
 //! Linux programs' windows on the desktop (`kernel/src/process/wayland/`): the raw protocol client of the std test
-//! program, what a hostile client gets, and unmodified programs (`derptool wayland` builds them; without its disk the
-//! checks of those are not run).
+//! program, what a hostile client gets, and unmodified programs (`derptool wayland` and `derptool mesa` build them;
+//! without their disks the checks of those are not run).
 
 use super::*;
 use std::path::Path;
@@ -88,6 +88,7 @@ pub fn g_gui_wayland(r: &mut R) {
         && out.contains("wayland: no room for a window");
     r.check("desktop: a hostile Wayland client is refused and the desktop goes on", done && all);
     unmodified(r);
+    mesa(r);
 }
 
 /// Weston's client, LVGL's widgets and wl-clipboard, 32 and 64 bit, from `.scratch/wayland/out/wayland.img`.
@@ -170,4 +171,41 @@ fn unmodified(r: &mut R) {
     ];
     let works = !image.is_file() || r.gui("programs", Some(&image), &steps).0;
     r.check("desktop: unmodified Weston (popup, drag and drop), LVGL and wl-clipboard programs, 32 and 64 bit", works);
+}
+
+/// OpenGL ES (llvmpipe) and Vulkan (lavapipe) windows of `derptool mesa`'s disk: Weston's and SDL's programs.
+fn mesa(r: &mut R) {
+    let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.scratch/mesa/out/mesa.img");
+    let steps = [
+        "cmd:mount d0p1 -w",
+        "cmd:gui trace",
+        "type:gui",
+        "wait:2",
+        "type:run /bin/weston-simple-egl",
+        "expect:gui: program window 1 opened",
+        "expect:frames in 5 seconds",
+        "move:361,73",
+        "click",
+        "expect:gui: program window 1 closed",
+        "wait:1",
+        // three subsurfaces, one of them drawn with OpenGL
+        "type:run /bin/weston-subsurfaces",
+        "expect:gui: program window 2 opened",
+        "wait:5",
+        "screen:weston-subsurfaces:1280x800:00A300:20000",
+        "screen:weston-subsurfaces-red:1280x800:A32000:5000",
+        "move:447,73",
+        "click",
+        "expect:gui: program window 2 closed",
+        "wait:1",
+        "type:run /bin/testvulkan",
+        "expect:gui: program window 3 opened",
+        "wait:3",
+        "move:751,73",
+        "click",
+        "expect:gui: program window 3 closed",
+    ];
+    let machine = ["--smp", "4", "--mem", "3072"];
+    let works = !image.is_file() || r.gui_with("mesa", Some(&image), &machine, &steps).0;
+    r.check("desktop: OpenGL ES and Vulkan programs with windows, and subsurfaces (Weston, SDL)", works);
 }

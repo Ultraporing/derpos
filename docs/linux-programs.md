@@ -106,9 +106,17 @@ static. `derptool wayland` builds them in the Linux VM from pinned sources
 ([userland/wayland/build.sh](../userland/wayland/build.sh)) into `.scratch/wayland/out/wayland.img`, which the
 regression group `gui-wayland` uses when it is there.
 
-Not there yet (#313): X11 clients (no X server, no Xwayland), OpenGL and Vulkan windows of the virtio-gpu driver
-(`zwp_linux_dmabuf`), the primary selection, pictures or files in the clipboard, pointer locking and relative motion,
-touch, scaling, and fonts and XKB data of a desktop distribution.
+OpenGL, OpenGL ES and Vulkan windows work with Mesa's software drivers (llvmpipe, lavapipe): Mesa hands their
+pictures over as shared memory. `derptool mesa` builds Mesa with its Wayland platform, SDL 3.4.22 (`testgles2`,
+`testvulkan`, `testpopup`, `testcustomcursor`) and Weston's `simple-egl` and `subsurfaces` from pinned sources
+([userland/mesa/build.sh](../userland/mesa/build.sh)); the same regression group runs them when the disk is there.
+
+Not there yet (#313): X11 clients (no X server, no Xwayland), GPU-drawn windows (`zwp_linux_dmabuf`, which virgl and
+venus need), the primary selection, pictures or files in the clipboard, pointer locking and relative motion, touch,
+scaling, and fonts and XKB data of a desktop distribution. Xwayland would have to be built from pinned source with its
+X libraries, pixman, libxfont2, libxcvt, xkbcomp and xkeyboard-config, and the compositor would need an X window
+manager for its windows (`xwayland_shell_v1`, the selections and the ICCCM/EWMH properties). dmabuf needs the
+compositor to import the DRM driver's buffers and read them back from the host.
 
 ## /bin/sh
 

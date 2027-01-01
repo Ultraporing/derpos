@@ -336,6 +336,7 @@ pub const GUI_WAYLAND: Group = Group {
         "desktop: a Wayland client's window gets keys, pointer, clipboard and a new size",
         "desktop: a hostile Wayland client is refused and the desktop goes on",
         "desktop: unmodified Weston (popup, drag and drop), LVGL and wl-clipboard programs, 32 and 64 bit",
+        "desktop: OpenGL ES and Vulkan programs with windows, and subsurfaces (Weston, SDL)",
     ],
     run: g_gui_wayland,
 };
