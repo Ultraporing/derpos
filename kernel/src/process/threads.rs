@@ -21,7 +21,9 @@ impl Process {
             return Some(private);
         }
         let pin = self.pin_of(address)?;
-        let at = self.translate(address, false)?;
+        // only names the memory: nothing is read through it
+        let entry = self.access(address & !(PAGE - 1), false)?;
+        let at = phys::phys_to_virt((entry & ADDRESS) + address % PAGE);
         Some((Key { process: 0, address: at }, Some(pin)))
     }
 
@@ -191,6 +193,7 @@ impl Process {
             // the other end of a pipe must see the close
             self.files.clear();
             self.stdio = [None, None, None];
+            self.end_mm(); // before any frame is used again
             self.drop_devices();
         }
         if last && !self.own.exiting.load(Ordering::Acquire) {

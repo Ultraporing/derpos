@@ -20,8 +20,14 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
         }
         cpu::sti();
         p.own.lock();
-        // a page fault below the stack of a Linux program is the stack growing
-        let grown = !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
+        // a page fault below the stack of a Linux program is the stack growing; one in a page a driver took back
+        // is resolved by the driver
+        let faulted = (frame.vector == 14).then(|| p.revocable_fault(address, &mut frame.error)).flatten();
+        if faulted == Some(false) && !p.windows {
+            code = exit_code_of(frame.vector, frame.error); // SIGBUS if the driver had no page
+        }
+        let grown =
+            faulted == Some(true) || !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
         // a traced thread stops first (its maker holds the lock until a new one has its record)
         if !grown && !p.windows && p.own.traced.load(Ordering::Acquire) != 0 {
             p.own.unlock();

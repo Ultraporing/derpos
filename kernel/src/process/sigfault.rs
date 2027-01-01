@@ -20,8 +20,9 @@ pub(super) fn signal_of(vector: u64, error: u64) -> (u64, i32) {
         6 => (SIGILL, 2), // ILL_ILLOPN
         7 => (SIGILL, 1), // a first use of optional state without permission (XFD), as Linux
         11 | 12 => (SIGBUS, SI_KERNEL),
-        14 if error & 32 != 0 => (SIGSEGV, 4),               // SEGV_PKUERR
-        14 => (SIGSEGV, if error & 1 == 0 { 1 } else { 2 }), // SEGV_MAPERR, SEGV_ACCERR
+        14 if error & super::revoke::NO_PAGE != 0 => (SIGBUS, 2), // BUS_ADRERR: a driver had no page
+        14 if error & 32 != 0 => (SIGSEGV, 4),                    // SEGV_PKUERR
+        14 => (SIGSEGV, if error & 1 == 0 { 1 } else { 2 }),      // SEGV_MAPERR, SEGV_ACCERR
         16 | 19 => (SIGFPE, float_code(vector)),
         17 => (SIGBUS, 1), // BUS_ADRALN
         _ => (SIGSEGV, SI_KERNEL),

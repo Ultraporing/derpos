@@ -43,7 +43,6 @@ const GPU_DRIVERS: &[&str] = &[
     "drm_gpuvm",
     "drm_gpusvm_helper",
     "i915",
-    "derpi915",
     "xe",
     "derpxe",
     // what only NVIDIA's open modules need (#328)

@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Linux's GPU drivers get what they need of a program's memory (#358): mappings of buffers are taken back and faulted in
+  again (`unmap_mapping_range`; buffers programs have mapped are no longer pinned, and i915's GTT mmap is not refused),
+  Linux's mmu notifiers hear of `munmap`, `mprotect`, `mremap`, `execve` and exit, `hmm_range_fault` finds a program's
+  pages (userptr, also of amdgpu), and a driver's worker reaches them with `kthread_use_mm` (xe's user fences). Tested
+  in QEMU with virtio-gpu and test calls (`display selftest`, `hello-std dri mm`); never on a real GPU.
 - DOS programs get the network (#314): `dos -n` gives them a packet driver (FTP Software's specification, INT 60h, IRQ 3) on a network of their own behind DerpOS's address translator; it needs the network right. mTCP's DHCP, ping and HTGet run unmodified, and DPMI programs reach the driver through real mode calls and callbacks. `dos -e NAME=value` and `SET` in batch files set the program's environment variables. Nothing from the network reaches a DOS program but the answers to what it sent, unless it is started with `dos -n --listen`: then other machines can connect to its ports from 1024 up (servers, FTP active mode). Still missing: 16-bit winsock.
 - Wayland windows (#313) got subsurfaces, popup menus, the programs' cursor pictures and drag and drop between them,
   and the desktop has one text clipboard for Linux programs, Windows programs (user32's clipboard functions), the
@@ -11,7 +16,7 @@
   Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
   `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they
   have never driven one. The old `GEM_MMAP` ioctl and `PWRITE` work; user pointers, aperture mappings and xe's user
-  fences are refused. Also for amdgpu: a driver that asks about the calling program's memory no longer crashes the
+  fences are refused (until #358 above). Also for amdgpu: a driver that asks about the calling program's memory no longer crashes the
   kernel.
 - Linux programs open windows on the desktop (#313): the kernel is a Wayland compositor for 32 and 64 bit programs,
   with shared memory pictures (`memfd`, `/dev/shm`), keyboard (the desktop's layout), pointer, clipboard between

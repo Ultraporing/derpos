@@ -21,18 +21,15 @@ static struct made *made; // by the ioctls that are running
 
 // maps `length` bytes of `file` into the program, at `address` (0: anywhere): the address or a negative errno
 static long map(struct file *file, unsigned long address, unsigned long length, unsigned long pgoff, int writable,
-		unsigned long caching)
+		pgprot_t protection)
 {
 	long mapping = lx_file_mmap(file, length, pgoff, writable);
-	unsigned long *frames, i;
 	long result;
 
 	if (IS_ERR_VALUE(mapping))
 		return mapping;
-	frames = (unsigned long *)lx_map_frames((void *)mapping);
-	for (i = 0; i < length >> PAGE_SHIFT; i++)
-		frames[i] |= caching;
-	LX_ACROSS(result, dk_user_map((void *)mapping, frames, length >> PAGE_SHIFT, address)); // takes the mapping
+	lx_map_protect((void *)mapping, protection);
+	LX_ACROSS(result, dk_user_map((void *)mapping, length >> PAGE_SHIFT, address)); // takes the mapping
 	return result;
 }
 
@@ -52,7 +49,7 @@ unsigned long vm_mmap(struct file *file, unsigned long address, unsigned long le
 	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
 	if (!entry)
 		return -ENOMEM;
-	result = map(file, 0, length, offset >> PAGE_SHIFT, !!(protection & PROT_WRITE), 0);
+	result = map(file, 0, length, offset >> PAGE_SHIFT, !!(protection & PROT_WRITE), PAGE_SHARED);
 	if (IS_ERR_VALUE(result)) {
 		kfree(entry);
 		return result;
@@ -100,7 +97,7 @@ long lx_user_maps_done(void)
 		if (lx_caching_of(entry->vma.vm_page_prot) == LX_WRITE_COMBINE) {
 			long result = map(entry->vma.vm_file, entry->vma.vm_start,
 					  entry->vma.vm_end - entry->vma.vm_start, entry->vma.vm_pgoff,
-					  !!(entry->vma.vm_flags & VM_WRITE), LX_WRITE_COMBINE);
+					  !!(entry->vma.vm_flags & VM_WRITE), entry->vma.vm_page_prot);
 
 			if (IS_ERR_VALUE(result))
 				failed = result;

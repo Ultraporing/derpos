@@ -45,7 +45,7 @@ gpu="lxgpu virtio_ring virtio virtio_pci_modern_dev virtio_pci_legacy_dev virtio
 drm_panel_orientation_quirks i2c-core drm drm_shmem_helper drm_kms_helper derpkms virtio-gpu
 drm_panel_backlight_quirks i2c-algo-bit backlight hwmon drm_buddy drm_exec drm_suballoc_helper gpu-sched ttm
 drm_display_helper drm_ttm_helper amdxcp amdgpu derpttm lxnv
-lxintel intel-gtt drm_gpuvm drm_gpusvm_helper i915 derpi915 xe derpxe"
+lxintel intel-gtt drm_gpuvm drm_gpusvm_helper i915 xe derpxe"
 cp "$work/emul/emul.ko" "$work/probe/probe.ko" "$out/"
 for driver in $drivers; do
     cp "drivers/net/$driver.ko" "$out/" || exit 1

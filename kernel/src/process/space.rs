@@ -7,6 +7,7 @@
 //! read only is let through (`write_to_restricted`). Frames are used again only after every CPU dropped its cached
 //! translations.
 
+use super::revoke::REVOCABLE;
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 
@@ -24,7 +25,7 @@ const ENODEV: i64 = -19;
 pub(super) struct Space {
     holes: BTreeMap<u64, u64>,        // start to end, not touching each other
     low: Option<u64>,                 // the lowest address that was chosen: below it nothing is handed out again
-    sink: u64,                        // the frame that released pages show the kernel
+    pub(super) sink: u64,             // the frame that released pages show the kernel
     pub(super) guards: BTreeSet<u64>, // the unused pages behind placements: no reservation owns them
 }
 
@@ -132,7 +133,7 @@ pub fn write_to_restricted(address: u64) -> bool {
 }
 
 impl Process {
-    fn leaf_of(&mut self, page: u64) -> Option<*mut u64> {
+    pub(super) fn leaf_of(&mut self, page: u64) -> Option<*mut u64> {
         self.entry(page, false).ok().flatten()
     }
 
@@ -202,7 +203,7 @@ impl Process {
     }
 
     /// Remembers that the range may be used again, if it is one that `place` chooses from.
-    fn reuse_range(&mut self, start: u64, pages: u64) {
+    pub(super) fn reuse_range(&mut self, start: u64, pages: u64) {
         let Some(low) = self.space.low else { return };
         let (start, end) = (start.max(low), (start + pages * PAGE).min(self.next_mapping));
         if start < end {
@@ -254,6 +255,12 @@ impl Process {
             let Ok(sink) = self.page() else { return false };
             self.space.sink = sink;
         }
+        self.invalidating(start, pages, |p| p.retire(start, pages))
+    }
+
+    /// The part of `release` that takes the pages away, between the notifier calls.
+    fn retire(&mut self, start: u64, pages: u64) -> bool {
+        self.forget_views(start, pages);
         let retired = self.space.sink | PRESENT | WRITABLE | NO_EXECUTE | RETIRED;
         let mut frames = Vec::new();
         for i in 0..pages {
@@ -308,6 +315,12 @@ impl Process {
     /// write, so that no thread sees the new rights with the old key.
     fn set_rights(&mut self, page: u64, protection: u64, key: Option<u64>) {
         let Some(entry) = self.mapped(page) else { return };
+        if entry & REVOCABLE != 0 {
+            if let Some(slot) = self.leaf_of(page) {
+                super::revoke::set_rights(slot, protection, key);
+            }
+            return;
+        }
         // a read only view of another block stays read only
         // so does driver memory of a file that was not writable
         let protection = if entry & (ALIAS | DEVICE_RO) != 0 { protection & !2 } else { protection };
@@ -339,22 +352,27 @@ impl Process {
         if (0..pages).any(|i| self.mapped(address + i * PAGE).is_none()) {
             return ENOMEM;
         }
-        (0..pages).for_each(|i| self.set_rights(address + i * PAGE, protection, key));
-        if self.flush_pages(address, pages) { 0 } else { ENOMEM }
+        let flushed = self.invalidating(address, pages, |p| {
+            (0..pages).for_each(|i| p.set_rights(address + i * PAGE, protection, key));
+            p.flush_pages(address, pages)
+        });
+        if flushed { 0 } else { ENOMEM }
     }
 
     /// `VirtualAlloc(MEM_COMMIT)` inside a reservation: decommitted pages come back as zeros, the others get the
     /// rights.
     pub(super) fn commit(&mut self, start: u64, pages: u64, protection: u64) -> bool {
-        for i in 0..pages {
-            let page = start + i * PAGE;
-            if self.mapped(page).is_some() {
-                self.set_rights(page, protection, None);
-            } else if !self.fill(page, 1, protection) {
-                return false;
+        self.invalidating(start, pages, |p| {
+            for i in 0..pages {
+                let page = start + i * PAGE;
+                if p.mapped(page).is_some() {
+                    p.set_rights(page, protection, None);
+                } else if !p.fill(page, 1, protection) {
+                    return false;
+                }
             }
-        }
-        self.flush_pages(start, pages)
+            p.flush_pages(start, pages)
+        })
     }
 
     /// The bytes go into the pages whatever their rights are (the frames are written).
@@ -465,63 +483,5 @@ impl Process {
             }
             Err(error) => error,
         }
-    }
-
-    /// mremap: shrinking gives the tail back; growing moves the pages to a new range (`MREMAP_MAYMOVE`).
-    pub(super) fn mremap(&mut self, old: u64, old_length: u64, new_length: u64, flags: u64) -> i64 {
-        if old % PAGE != 0 || old_length == 0 || new_length == 0 || flags & !1 != 0 {
-            return EINVAL;
-        }
-        let Some(have) = self.page_range(old, old_length) else { return EFAULT };
-        if (0..have).any(|i| self.mapped(old + i * PAGE).is_none()) {
-            return EFAULT;
-        }
-        let want = new_length.div_ceil(PAGE);
-        if want <= have {
-            let kept = old + want * PAGE;
-            return if self.unmap(kept, have - want) { old as i64 } else { ENOMEM };
-        }
-        let grow = want - have;
-        // a driver's mapping does not grow (VM_DONTEXPAND)
-        if self.any_device_page(old, have) {
-            return EFAULT;
-        }
-        if flags & 1 == 0 || want > crate::limits::program_pages() as u64 || grow + want / 512 + 4 > self.page_budget()
-        {
-            return ENOMEM;
-        }
-        match self.relocate(old, have, want) {
-            Some(start) => start as i64,
-            None => ENOMEM,
-        }
-    }
-
-    /// Moves `have` pages at `old` to a new range of `want` pages; the added ones get the rights of the last.
-    fn relocate(&mut self, old: u64, have: u64, want: u64) -> Option<u64> {
-        if self.space.sink == 0 {
-            self.space.sink = self.page().ok()?;
-        }
-        let last = self.mapped(old + (have - 1) * PAGE)?;
-        let protection = if last & NONE != 0 {
-            0
-        } else {
-            1 | if last & WRITABLE != 0 { 2 } else { 0 } | if last & NO_EXECUTE == 0 { 4 } else { 0 }
-        };
-        let start = self.place(want, 1)?;
-        // everything that can fail comes before the first page moves
-        let tables = (0..have).all(|i| self.entry(start + i * PAGE, true).is_ok_and(|e| e.is_some()));
-        if !tables || !self.fill(start + have * PAGE, want - have, protection) {
-            self.reuse_range(start, want);
-            return None;
-        }
-        let retired = self.space.sink | PRESENT | WRITABLE | NO_EXECUTE | RETIRED;
-        for i in 0..have {
-            let (from, to) = (self.leaf_of(old + i * PAGE)?, self.leaf_of(start + i * PAGE)?);
-            // SAFETY: entries of this process's tables; the destination maps nothing
-            unsafe { (*to, *from) = (*from, retired) }
-        }
-        self.flush_pages(old, have);
-        self.reuse_range(old, have);
-        Some(start)
     }
 }

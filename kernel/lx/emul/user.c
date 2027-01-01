@@ -14,7 +14,8 @@ static unsigned long across(void *to, const void *from, unsigned long length, bo
 	int count = __preempt_count;
 	unsigned long left;
 
-	left = out ? dk_copy_out((unsigned long)to, from, length) : dk_copy_in(to, (unsigned long)from, length);
+	left = out ? dk_copy_out(lx_user_mm(), (unsigned long)to, from, length)
+		   : dk_copy_in(lx_user_mm(), to, (unsigned long)from, length);
 	derp_current_task = me;
 	__preempt_count = count;
 	return left;

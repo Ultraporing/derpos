@@ -11,7 +11,6 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mman.h>
-#include <linux/mmu_notifier.h>
 #include <linux/sched/mm.h>
 #include <linux/uio.h>
 #include <linux/notifier.h>
@@ -101,39 +100,19 @@ refused:
 		user_access_end();
 	}
 	check(__get_user(value, nowhere) == -EFAULT, "__get_user");
-	check(mmu_interval_notifier_insert(NULL, NULL, 0, PAGE_SIZE, NULL) == -EOPNOTSUPP,
-	      "a program's memory cannot be followed");
 }
 
-// ---- the memory a program's task has: there, empty, and followed by nothing, whatever address a program names
+// ---- the memory a caller without a program has: there, empty, and nobody's
 static void test_tasks(void)
 {
-	static const unsigned long hostile[] = { 0, 1, 0x10000, 0x7fffffffe000, 0xffff800000000000, ~0UL };
 	struct mm_struct *mm = current->mm;
-	bool ok = true;
-	unsigned int i;
 
 	check(mm && current->group_leader == current && current->group_leader->mm == mm, "a task has a memory");
-	if (!mm)
-		return;
-	mmgrab(mm);
-	mmdrop(mm);
-	mmap_read_lock(mm);
-	for (i = 0; i < ARRAY_SIZE(hostile); i++)
-		ok = ok && !vma_lookup(mm, hostile[i]) && !find_vma(mm, hostile[i]) &&
-		     mmu_interval_notifier_insert(NULL, mm, hostile[i], ~0UL, NULL) == -EOPNOTSUPP;
-	mmap_read_unlock(mm);
-	check(ok, "no address of a program is followed");
-	check(!mmget_not_zero(mm), "no worker takes over a program's memory");
+	check(!mm || !mmget_not_zero(mm), "no worker takes over a memory without a program");
 }
 
 static void test_limits(void)
 {
-	static atomic64_t pinned;
-
-	check(lx_pin_visible(&pinned, 200UL << 20, 256UL << 20) && !lx_pin_visible(&pinned, 30UL << 20, 256UL << 20) &&
-		      atomic64_read(&pinned) == 200UL << 20,
-	      "pins of the card's memory are bounded");
 	check(!lx_kms_ready(), "no card node, no display client");
 }
 
@@ -153,10 +132,13 @@ static void test_shmem(void)
 	mapping = lx_file_mmap(file, 2 * PAGE_SIZE, 0, 1);
 	check(!IS_ERR_VALUE(mapping), "mapping a shmem file");
 	if (!IS_ERR_VALUE(mapping)) {
-		const unsigned long *frames = lx_map_frames((void *)mapping);
-		const char *second = (const char *)(frames[1] & PAGE_MASK);
+		bool faulted = !lx_map_frame((void *)mapping, 1) && !lx_map_fault((void *)mapping, 1);
+		const char *second = (const char *)(lx_map_frame((void *)mapping, 1) & PAGE_MASK);
 
-		check(frames[0] && frames[1] && !memcmp(second, "ross", 4), "the mapping shows what was written");
+		check(faulted && second && !memcmp(second, "ross", 4), "a fault brings what was written");
+		unmap_mapping_range(file->f_mapping, PAGE_SIZE, PAGE_SIZE, 1);
+		check(!lx_map_frame((void *)mapping, 1), "a page is taken out of a mapping");
+		check(!lx_map_fault((void *)mapping, 1) && lx_map_frame((void *)mapping, 1), "and faulted in again");
 		lx_map_close((void *)mapping);
 	}
 	{

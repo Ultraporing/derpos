@@ -20,7 +20,9 @@ impl Process {
         }
         (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
         (child.brk_limit, child.map_limit) = (self.brk_limit, self.map_limit);
+        let sink = child.space.sink; // its revoked pages show it
         child.space = self.space.inherited();
+        child.space.sink = sink;
         child.output_terminal = self.output_terminal;
         for descriptor in 3..3 + self.files.len() as u64 {
             self.write_through(descriptor);
@@ -30,7 +32,9 @@ impl Process {
         for slot in &mut child.files {
             slot.take_if(|file| file.is_reserved());
         }
-        child.devices = self.devices.clone();
+        if !child.take_devices(&self.devices) {
+            return ENOMEM;
+        }
         child.screen = self.screen;
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
@@ -121,6 +125,7 @@ impl Process {
             task::take_id(self.id);
         }
         task::set_clear_tid(0); // the address was in the old program
+        self.end_mm();
         for descriptor in core::mem::take(&mut self.cloexec) {
             self.close(descriptor);
         }
@@ -214,5 +219,17 @@ impl Process {
             child.own.unlock();
         }
         drop(gone); // freed outside the lock
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // its `Own` stays in the table for the exit code
+        self.own.pages.store(0, Ordering::Relaxed);
+        self.own.address.store(0, Ordering::Relaxed);
+        self.devices.clear(); // their views name entries of the tables that go now
+        for &page in &self.pages {
+            unsafe { mem::free_frame(page) }
+        }
     }
 }

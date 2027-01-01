@@ -7,11 +7,11 @@
 // A call into DerpOS that may give up the processor: `current` is ours again afterwards.
 #define LX_ACROSS(result, call)                   \
 	do {                                      \
-		struct task_struct *me = derp_current_task; \
-		int count = __preempt_count;      \
+		struct task_struct *lx_me = derp_current_task; \
+		int lx_count = __preempt_count;   \
 		result = call;                    \
-		derp_current_task = me;           \
-		__preempt_count = count;          \
+		derp_current_task = lx_me;        \
+		__preempt_count = lx_count;       \
 	} while (0)
 
 struct file;
@@ -23,8 +23,6 @@ void lx_dma_buf_release(struct file *file); // what d_release does for a dma-buf
 
 extern const struct file_operations *lx_drm_fops;
 struct file *lx_file_new(const struct file_operations *fops, struct inode *inode, int flags);
-// chardev.c: how objects that move are held still while mapped; `pin` gives 0 for one that never moves, 1 once it is
-// pinned, or a negative error. `account`: the program charged for what the pin holds in RAM (dk_charge), else 0
 struct vm_area_struct;
 // how DerpOS has to cache what is mapped with these page table bits (lx/derp.h; cachemode2protval in memory.c)
 static inline unsigned long lx_caching_of(pgprot_t prot)
@@ -35,33 +33,21 @@ static inline unsigned long lx_caching_of(pgprot_t prot)
 }
 
 struct drm_gem_object;
-// One per driver whose objects can move. `pin` gives 0 for a mapping that is not its driver's or never moves, 1 once
-// it holds the object (it leaves in `cookie` and `account` what `unpin` needs), or a negative error.
-struct lx_pinner {
+// mappings.c: one per driver whose objects can move, for DerpOS's own picture (kms.c)
+struct lx_holder {
 	const char *driver; // the DRM driver's name
-	int (*pin)(struct file *file, struct vm_area_struct *vma, void **cookie, unsigned long *account);
-	void (*unpin)(struct vm_area_struct *vma, void *cookie, unsigned long account);
-	int (*hold)(struct drm_gem_object *object, bool hold); // for DerpOS's picture; NULL: its vmap holds it
-	struct lx_pinner *next;
+	int (*hold)(struct drm_gem_object *object, bool hold);
+	struct lx_holder *next;
 };
-void lx_add_pinner(struct lx_pinner *pinner);
+void lx_add_holder(struct lx_holder *holder);
 int lx_buffer_hold(struct drm_gem_object *object, bool hold);
-// Pins of programs in the video memory the CPU reaches: all but an eighth, which stays for what the display pins to
-// show pictures. Follows the card: 256 MiB without a resizable BAR, all of its memory with one.
-static inline bool lx_pins_fit(u64 pinned, u64 mappable)
-{
-	return pinned <= mappable - mappable / 8;
-}
-// a pin's `account` when its bytes were counted as card memory (no account of `dk_charge` has this value)
-#define LX_CARD_MEMORY (~0UL)
-// counts a pin of `size` bytes into `pinned` if it fits the video memory the CPU reaches (derpi915.c, derpxe.c)
-static inline bool lx_pin_visible(atomic64_t *pinned, u64 size, u64 mappable)
-{
-	if (lx_pins_fit(atomic64_add_return(size, pinned), mappable))
-		return true;
-	atomic64_sub(size, pinned);
-	return false;
-}
+void lx_map_protect(void *mapping, pgprot_t prot); // before its first page is asked for
+// mm.c: the calling program gets an `mm_struct` of its own, which `current->mm` then is; 0 or -ENOMEM
+int lx_mm_adopt(void);
+struct mm_struct *lx_mm_new(void);
+// private test calls on a DRM file, by this ioctl type (mm_test.c)
+#define LX_TEST_IOCTL_TYPE 'D'
+extern long (*lx_test_ioctl)(struct file *file, unsigned int command, unsigned long argument);
 struct device;
 void lx_bus_tell(struct device *dev, unsigned long what); // platform.c
 long lx_user_maps_done(void); // usermap.c: 0, or why a mapping the ioctl made is gone
