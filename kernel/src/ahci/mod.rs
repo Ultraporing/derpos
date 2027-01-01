@@ -3,6 +3,7 @@
 //! message when the controller has one (the thread sleeps meanwhile), else the commands are polled.
 
 mod port;
+mod recover;
 
 use crate::block::{self, BlockDevice, Request, Result};
 use crate::dma::Dma;
@@ -140,8 +141,8 @@ impl BlockDevice for Drive {
         self.check(lba, buf.len())?;
         self.read_into(&mut self.port.lock(), lba, buf)
     }
-    /// The commands of all requests go out together (queued, where the drive has it); a command that fails fails only
-    /// its own request (and gives up the drive, so the rest fail too).
+    /// The commands of all requests go out together (queued, where the drive has it); a command that still fails after
+    /// a port reset and retries fails only its own request.
     fn read_many(&self, requests: &mut [Request<'_>]) {
         let mut port = self.port.lock();
         let mut list = Vec::new();
@@ -197,8 +198,9 @@ fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'stati
     if !regs.wait_clear(CMD, 0x4000, 1) {
         return;
     }
-    let (Some(page), Some(bounce)) = (Dma::new(4096), Dma::new(BOUNCE)) else { return };
-    if !wide && (page.phys() + 4096 > u32::MAX as u64 || bounce.phys() + BOUNCE as u64 > u32::MAX as u64) {
+    let (Some(page), Some(bounce), Some(ident)) = (Dma::new(4096), Dma::new(BOUNCE), Dma::new(512)) else { return };
+    let above = |dma: &Dma, len: usize| dma.phys() + len as u64 > u32::MAX as u64;
+    if !wide && (above(&page, 4096) || above(&bounce, BOUNCE) || above(&ident, 512)) {
         return;
     }
     regs.write(CLB, page.phys() as u32);
@@ -214,7 +216,20 @@ fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'stati
     while (regs.read(SIG) == u32::MAX || regs.read(TFD) & 0x80 != 0) && !end.expired() {
         core::hint::spin_loop();
     }
-    let mut port = Port { regs, page, bounce, dead: false, irq: hba, function, wide, slots: 1, ncq: false };
+    let mut port = Port {
+        regs,
+        page,
+        bounce,
+        dead: false,
+        irq: hba,
+        function,
+        wide,
+        slots: 1,
+        ncq: false,
+        identity: None,
+        ident,
+        strikes: 0,
+    };
     let identify = Command { command: IDENTIFY, buffer: port.bounce.phys(), bytes: 512, ..Default::default() };
     let usable = regs.read(SIG) == 0x101 && port.one(identify, false).is_ok();
     let mut sectors = 0;
@@ -231,6 +246,7 @@ fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'stati
         port.ncq = cap & 1 << 30 != 0 && word(76) & 1 << 8 != 0;
         let depth = if port.ncq { (word(75) & 0x1F) as usize + 1 } else { SLOTS };
         port.slots = slots.min(depth).min(SLOTS);
+        port.identity = Some((id[20..40].try_into().unwrap(), u64::from_le_bytes(id[200..208].try_into().unwrap())));
     }
     if block::believable(sectors) == 0 {
         regs.write(CMD, regs.read(CMD) & !0x11);

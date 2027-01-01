@@ -2,16 +2,15 @@
 //! are collected from the completion queue (phase bit) and acknowledged with one head doorbell. Everything the
 //! device writes into a completion (command id, submission queue head) is checked against the queue before use.
 
-use crate::block::Result;
 use crate::dma::Dma;
-use crate::{irq, println};
+use crate::irq;
 use core::sync::atomic::{Ordering, fence};
 
 /// Entries per queue (submission and completion).
 pub const DEPTH: usize = 32;
 /// Commands in flight at once; one PRP list page each. Less than `DEPTH`, so a batch never fills a queue.
 pub const BATCH: usize = 8;
-/// A command waits this long for its completion before the controller is given up.
+/// A command waits this long for its completion before the controller is reset.
 const TIMEOUT_MS: u64 = 30_000;
 
 pub struct Queue {
@@ -32,6 +31,12 @@ impl Queue {
     }
     pub fn complete_addr(&self) -> u64 {
         self.complete.phys()
+    }
+    /// Back to empty, as after a controller reset. Only while the controller is off.
+    pub fn clear(&mut self) {
+        self.submit.bytes().fill(0);
+        self.complete.bytes().fill(0);
+        (self.tail, self.head, self.phase) = (0, 0, 1);
     }
 }
 
@@ -63,21 +68,22 @@ impl Doorbells {
     }
 }
 
-/// Runs up to `BATCH` commands at once and waits for all of them. Err on a command that failed; a device that does
-/// not answer in time or answers with nonsense is reported and marked `dead`.
-pub fn run(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Command]) -> Result<()> {
-    match run_each(q, bells, dead, commands)? {
-        0 => Ok(()),
-        _ => Err("I/O error"),
-    }
+/// What the completions of a batch said: bit `i` stands for `commands[i]`.
+pub struct Completed {
+    pub failed: u32,
+    /// of the failed ones, those the controller allows to try again (Do Not Retry clear)
+    pub retry: u32,
 }
 
-/// Like `run`, but says which commands failed: bit `i` of the answer stands for `commands[i]`. Err only when the
-/// controller was given up (then none of the commands can still be running).
-pub fn run_each(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Command]) -> Result<u32> {
-    if *dead {
-        return Err("I/O error");
-    }
+/// The controller did not answer in time, is in fatal status, or answered with nonsense: it must be reset before the
+/// buffers of the commands are let go.
+pub enum Fault {
+    Timeout,
+    Nonsense,
+}
+
+/// Issues up to `BATCH` commands at once and waits for all of them.
+pub fn submit(q: &mut Queue, bells: Doorbells, commands: &[Command]) -> Result<Completed, Fault> {
     assert!(commands.len() <= BATCH);
     let first = q.tail;
     let mut outstanding = 0u32; // one bit per command id; the id is the submission slot
@@ -104,15 +110,16 @@ pub fn run_each(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Co
     fence(Ordering::SeqCst);
     bells.ring(2 * q.id, q.tail);
 
-    let mut failed = 0u32;
+    let mut done = Completed { failed: 0, retry: 0 };
+    let csts = (bells.base + 0x1C) as *const u32;
     while outstanding != 0 {
         let entry = q.complete.ptr() as usize + q.head * 16;
         let phase = q.phase;
-        let arrived = irq::wait_for(bells.base, TIMEOUT_MS, bells.msi, || {
-            (unsafe { ((entry + 14) as *const u16).read_volatile() } & 1) == phase
-        });
-        if !arrived {
-            return give_up(bells, dead, "nvme: command timed out, controller disabled");
+        let there = || (unsafe { ((entry + 14) as *const u16).read_volatile() } & 1) == phase;
+        // CSTS.CFS: a controller in fatal status completes nothing more
+        irq::wait_for(bells.base, TIMEOUT_MS, bells.msi, || there() || unsafe { csts.read_volatile() } & 2 != 0);
+        if !there() {
+            return Err(Fault::Timeout);
         }
         // every completion that is there already, then one head doorbell for all of them
         loop {
@@ -125,10 +132,16 @@ pub fn run_each(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Co
             let sq_head = unsafe { ((entry + 8) as *const u32).read_volatile() } & 0xFFFF;
             let cid = (dword3 & 0xFFFF) as usize;
             if sq_head as usize >= DEPTH || cid >= DEPTH || outstanding & 1 << cid == 0 {
-                return give_up(bells, dead, "nvme: completion for an unknown command, controller disabled");
+                return Err(Fault::Nonsense);
             }
             outstanding &= !(1 << cid);
-            failed |= ((dword3 >> 17 != 0) as u32) << ((cid + DEPTH - first) % DEPTH);
+            let bit = 1 << ((cid + DEPTH - first) % DEPTH);
+            if dword3 >> 17 != 0 {
+                done.failed |= bit;
+                if dword3 >> 31 == 0 {
+                    done.retry |= bit;
+                }
+            }
             q.head = (q.head + 1) % DEPTH;
             if q.head == 0 {
                 q.phase ^= 1;
@@ -140,24 +153,7 @@ pub fn run_each(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Co
         bells.ring(2 * q.id + 1, q.head);
     }
     fence(Ordering::SeqCst);
-    Ok(failed)
-}
-
-/// Turns the controller off (CC.EN = 0 resets it and ends all of its DMA): a command that is still out could otherwise
-/// write into a buffer that its caller has given back by then.
-fn give_up<T>(bells: Doorbells, dead: &mut bool, message: &str) -> Result<T> {
-    *dead = true;
-    let cc = (bells.base + 0x14) as *mut u32;
-    unsafe { cc.write_volatile(cc.read_volatile() & !1) };
-    let end = crate::cpu::Deadline::after_ms(1000);
-    while unsafe { ((bells.base + 0x1C) as *const u32).read_volatile() } & 1 != 0 && !end.expired() {
-        core::hint::spin_loop();
-    }
-    // no more DMA even if the controller ignored the reset (only the command half; the status half is write-1-clear)
-    let command = bells.function.read(0x04) & 0xFFFF;
-    bells.function.write(0x04, command & !0x4);
-    println!("{message}");
-    Err("I/O error")
+    Ok(done)
 }
 
 /// PRP entries for `len` bytes at the (physical, dword aligned) address `start`; a third page or more goes

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- SATA (AHCI) and NVMe drives are no longer given up after one failed or hanging command (#350): the port or
+  controller is reset and the command repeated, and only a request that still fails reports an error. A flush the
+  drive refused stays an error.
 - Intel VT-x (#287): hardware task switches of DOS programs and guests are carried out, as on AMD-V.
 - Virtual machines on Intel VT-x (#287): guests with several processors run (tested in Bochs), a guest that spins with
   interrupts off cannot keep the machine (the VMX preemption timer ends each turn), and Linux sees its processors as

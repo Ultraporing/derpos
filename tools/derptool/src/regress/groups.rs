@@ -65,6 +65,7 @@ pub const GROUPS: &[Group] = &[
     shell::HEAVY_SMP16,
     storage::FS_AHCI,
     storage::FS_NVME,
+    storage::DISK_RECOVERY,
     storage::FS_USB,
     storage::FS_UAS,
     storage::FS_4K,

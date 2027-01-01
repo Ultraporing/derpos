@@ -2,9 +2,11 @@
 //!
 //! Reads and writes go straight between the device and the caller's buffer when that is heap memory (physically
 //! contiguous) and dword aligned: one command per `max_bytes` (the controller's MDTS, at most 1 MiB), up to `BATCH` of
-//! them in flight behind one doorbell. Other buffers go through a bounce buffer, one command at a time.
+//! them in flight behind one doorbell. Other buffers go through a bounce buffer, one command at a time. A command that
+//! fails or does not finish is tried again, after a controller reset if need be (`recover.rs`).
 
 mod queue;
+mod recover;
 
 use crate::block::{self, BlockDevice, Result};
 use crate::dma::Dma;
@@ -25,7 +27,11 @@ struct Controller {
     bounce: Dma,
     prp_lists: Dma, // one page per command of a batch
     max_bytes: usize,
+    /// how long the controller may take to become ready or to stop (CAP.TO)
+    ready_ms: u64,
     dead: bool,
+    /// faults in a row (no answer in time, nonsense); too many and the controller is given up
+    strikes: u32,
 }
 
 impl Controller {
@@ -43,16 +49,13 @@ impl Controller {
     fn wait_ready(&self, ready: u32, ms: u64) -> bool {
         let end = cpu::Deadline::after_ms(ms);
         while self.read32(0x1C) & 1 != ready {
-            if end.expired() || self.read32(0x1C) & 2 != 0 {
+            // a fatal status ends the wait for readiness only: a reset is what clears it
+            if end.expired() || ready == 1 && self.read32(0x1C) & 2 != 0 {
                 return false;
             }
             core::hint::spin_loop();
         }
         true
-    }
-
-    fn admin(&mut self, c: Command) -> Result<()> {
-        queue::run(&mut self.admin, self.bells, &mut self.dead, &[c])
     }
 
     fn identify(&mut self, cns: u32, nsid: u32) -> Result<()> {
@@ -104,7 +107,7 @@ impl Namespace {
                 done += size;
                 n += 1;
             }
-            queue::run(&mut c.io, c.bells, &mut c.dead, &batch[..n])?;
+            c.run(&batch[..n])?;
         }
         Ok(())
     }
@@ -113,7 +116,7 @@ impl Namespace {
     fn bounced(&self, c: &mut Controller, opcode: u8, lba: u64, len: usize) -> Result<()> {
         let list = &mut c.prp_lists.bytes()[..4096];
         let command = self.command(opcode, lba, len, queue::prps(c.bounce.phys(), len, list));
-        queue::run(&mut c.io, c.bells, &mut c.dead, &[command])
+        c.run(&[command])
     }
 
     fn read_bounced(&self, c: &mut Controller, mut lba: u64, buf: &mut [u8]) -> Result<()> {
@@ -149,7 +152,7 @@ impl BlockDevice for Namespace {
         self.read_bounced(c, lba, buf)
     }
     /// The commands of all requests go out `BATCH` at a time behind one doorbell, whichever request they belong to;
-    /// a command that fails fails only its own request.
+    /// a command that still fails after its retries fails only its own request.
     fn read_many(&self, requests: &mut [block::Request<'_>]) {
         let mut guard = self.controller.lock();
         let c = &mut *guard;
@@ -175,7 +178,7 @@ impl BlockDevice for Namespace {
                 let list = &mut c.prp_lists.bytes()[n * 4096..(n + 1) * 4096];
                 batch[n] = self.command(2, lba, len, queue::prps(start, len, list));
             }
-            let failed = queue::run_each(&mut c.io, c.bells, &mut c.dead, &batch[..group.len()]);
+            let failed = c.run_each(&batch[..group.len()]);
             for (n, &(i, ..)) in group.iter().enumerate() {
                 match failed {
                     Err(e) => requests[i].result = Err(e),
@@ -204,7 +207,7 @@ impl BlockDevice for Namespace {
         let mut guard = self.controller.lock();
         let c = &mut *guard;
         let flush = Command { opcode: 0, nsid: self.nsid, ..Default::default() };
-        queue::run(&mut c.io, c.bells, &mut c.dead, &[flush])
+        c.run(&[flush])
     }
 }
 
@@ -217,25 +220,23 @@ fn start(function: pci::Function, base: usize) -> Option<()> {
         bounce: Dma::new(BOUNCE)?,
         prp_lists: Dma::new(BATCH * 4096)?,
         max_bytes: BOUNCE,
+        ready_ms: 0,
         dead: false,
+        strikes: 0,
     };
     let (cap_low, cap_high) = (c.read32(0), c.read32(4));
     c.bells.stride = 4 << (cap_high & 0xF);
-    let timeout = ((cap_low >> 24) as u64 + 1) * 500;
+    c.ready_ms = ((cap_low >> 24) as u64 + 1) * 500;
     if cap_high >> 16 & 0xF != 0 || (cap_low & 0xFFFF) + 1 < DEPTH as u32 {
         return None; // needs pages above 4 KiB or very short queues
     }
     c.write32(0x14, c.read32(0x14) & !1);
-    if !c.wait_ready(0, timeout) {
+    if !c.wait_ready(0, c.ready_ms) {
         return None;
     }
-    c.write32(0x24, ((DEPTH - 1) << 16 | (DEPTH - 1)) as u32);
-    c.write64(0x28, c.admin.submit_addr());
-    c.write64(0x30, c.admin.complete_addr());
     // completions as MSI-X or MSI messages when the device has them (vector 0 for both queues)
     c.bells.msi = function.message_interrupt("nvme", irq::wake_key, base as u64).is_some();
-    c.write32(0x14, 4 << 20 | 6 << 16 | 1);
-    if !c.wait_ready(1, timeout) {
+    if !c.enable() {
         core::mem::forget(c);
         return None;
     }
@@ -247,12 +248,7 @@ fn start(function: pci::Function, base: usize) -> Option<()> {
     let (mdts, count) = (id[77], u32::from_le_bytes(id[516..520].try_into().unwrap()));
     // MDTS is a power of two of the minimum page size (4 KiB here); 0 means no limit
     c.max_bytes = if mdts == 0 || mdts >= 8 { MAX_DIRECT } else { 4096 << mdts };
-    let (cq, sq, size) = (c.io.complete_addr(), c.io.submit_addr(), ((DEPTH - 1) << 16 | 1) as u32);
-    let msi = c.bells.msi as u32;
-    let created = c
-        .admin(Command { opcode: 5, prp1: cq, cdw10: size, cdw11: 1 | msi << 1, ..Default::default() })
-        .and_then(|()| c.admin(Command { opcode: 1, prp1: sq, cdw10: size, cdw11: 1 << 16 | 1, ..Default::default() }));
-    if created.is_err() {
+    if c.create_io_queues().is_err() {
         core::mem::forget(c); // the controller may still know the admin queues
         return None;
     }
