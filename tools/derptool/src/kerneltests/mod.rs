@@ -5,6 +5,7 @@ mod wildcard;
 
 use wildcard::matches;
 
+mod dosoptions;
 mod guest;
 mod guestahci;
 mod guestdisk;

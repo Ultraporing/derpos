@@ -132,6 +132,12 @@ impl Net {
 }
 
 impl Net {
+    /// Does the host listen on `port`, or have a connection from it to `peer`?
+    pub(super) fn uses(&self, port: u16, peer: (Ip, u16)) -> bool {
+        self.listeners.iter().any(|l| l.port == port)
+            || self.conns.iter().any(|c| c.state != 0 && c.local_port == port && (c.remote, c.remote_port) == peer)
+    }
+
     /// Forgets the waiting connections that are no longer open, and their places in the stack with them.
     fn drop_dead(&mut self) {
         let conns = &mut self.conns;

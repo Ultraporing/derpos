@@ -183,7 +183,37 @@ start:
   popw %ds
   NEXT
 
-  # 12: released once
+  # 12: a receiver that ends the interrupt itself and lets interrupts in is not entered a second time
+  movb $0, drop - start + 0x100
+  movb $0, got - start + 0x100
+  movb $1, nest - start + 0x100
+  ASK
+1:
+  movb $0, %ah
+  int $0x1A
+  cmpb $2, got - start + 0x100
+  jb 1b
+  cmpb $0, nested - start + 0x100
+  jne fail
+  NEXT
+
+  # 13: reset_interface takes the receive mode back
+  movb $20, %ah
+  movw handle - start + 0x100, %bx
+  movw $1, %cx
+  int $0x60
+  jc fail
+  movb $7, %ah
+  int $0x60
+  jc fail
+  movb $21, %ah
+  int $0x60
+  jc fail
+  cmpw $3, %ax
+  jne fail
+  NEXT
+
+  # 14: released once
   movb $3, %ah
   movw handle - start + 0x100, %bx
   int $0x60
@@ -202,6 +232,10 @@ fail:
 receiver:
   cmpw $0, %ax
   jne 2f
+  cmpb $0, %cs:(inside - start + 0x100)
+  je 3f
+  movb $1, %cs:(nested - start + 0x100)
+3:
   cmpb $0, %cs:(drop - start + 0x100)
   jne 1f
   pushw %cs
@@ -214,13 +248,41 @@ receiver:
   movw %di, %es
   lretw
 2:
-  movb $1, %cs:(got - start + 0x100)
+  incb %cs:(got - start + 0x100)
+  cmpb $0, %cs:(nest - start + 0x100)
+  je 5f
+  movb $0, %cs:(nest - start + 0x100)
+  movb $1, %cs:(inside - start + 0x100)
+  movb $0x63, %al
+  outb %al, $0x20
+  sti
+  pushw %cs
+  popw %ds
+  movb $4, %ah
+  movw $(request - start + 0x100), %si
+  movw $42, %cx
+  int $0x60
+  # long enough for the reply to come while this receiver still runs
+  movb $0, %ah
+  int $0x1A
+  movw %dx, %si
+4:
+  movb $0, %ah
+  int $0x1A
+  subw %si, %dx
+  cmpw $5, %dx
+  jb 4b
+  movb $0, %cs:(inside - start + 0x100)
+5:
   lretw
 
 step: .byte 1
 got: .byte 0
 drop: .byte 0
 dropped: .byte 0
+nest: .byte 0
+inside: .byte 0
+nested: .byte 0
 handle: .word 0
 arptype: .byte 8, 6
 mac: .fill 6, 1, 0

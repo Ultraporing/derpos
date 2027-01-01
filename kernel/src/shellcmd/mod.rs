@@ -10,6 +10,7 @@ mod dos;
 mod dosgfx;
 mod doskeys;
 mod dosnet;
+mod dosopts;
 #[cfg(feature = "linux-drivers")]
 mod drivers;
 mod edit;

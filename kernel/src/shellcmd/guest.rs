@@ -314,7 +314,7 @@ fn run(args: &str, files: &mut Files) -> bool {
             return false;
         }
     };
-    let mut network = match Network::open(o.network) {
+    let mut network = match Network::open(o.network, false) {
         Ok(network) => network,
         Err(e) => {
             println!("guest: {e}");

@@ -123,9 +123,14 @@ program uses the network at a time.
   callback (0303).
 - The network is the one of `guest -n` (docs/guest.md): the program has the address 192.168.77.2 (DHCP offers it), the
   router 192.168.77.1 answers ARP, DHCP and ping and translates TCP, UDP and echo requests to the host's address. The
-  name server is the host's. Nothing from outside reaches the program but answers to what it sent: servers (FTPSrv,
-  HTTPServ, `nc -listen`) and FTP's active mode do not work. This machine, its link, multicast and broadcast are
-  barred; the local network is reachable.
+  name server is the host's. Nothing from outside reaches the program but answers to what it sent. This machine, its
+  link, multicast and broadcast are barred; the local network is reachable.
+- `dos -n --listen <program>` also lets TCP connections from other machines in, for servers and FTP's active mode. As
+  for `run --listen`, only a request sent by one other machine to this machine's address opens one, and only on ports
+  from 1024 up (mTCP's FTPSrv and HTTPServ need such a port: `-port 2121`); ports the host itself listens on or uses
+  stay its own, as do the translator's (40000-40255). At most 64 such connections are kept. The program's address is
+  then the host's, so the address it names in FTP's `PORT` can be reached: run DHCP again with `--listen` (a
+  configuration written without it keeps 192.168.77.2, which only passive mode and listening can use).
 - `-e NAME=value` (before the program, as often as needed) sets an environment variable, and what a batch file `SET`s
   is the environment of the programs it starts. mTCP finds its configuration this way:
 

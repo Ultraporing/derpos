@@ -28,6 +28,8 @@ const NAME: u16 = 0x0C90;
 const STATISTICS: u16 = 0x0CA0;
 const STACK_TOP: u16 = 0xF000;
 
+/// The receive mode of a card nobody has set.
+const MODE: u16 = 3;
 const FRAME_MIN: usize = 14;
 const FRAME_MAX: usize = 1514;
 const HANDLES: usize = 8;
@@ -74,8 +76,11 @@ pub struct Packet {
     queue: VecDeque<Vec<u8>>,
     /// The frame between the two calls of the receiver, with its handle.
     current: Option<(u16, Vec<u8>)>,
-    /// Where the card's handler calls the host: for the next frame, and with the buffer for it.
-    calls: (u16, u16),
+    /// Where the card's handler calls the host: for the next frame, with the buffer for it, and when it is done.
+    calls: (u16, u16, u16),
+    /// The card's handler runs: no second interrupt until it has left its stack, whatever the program tells the
+    /// interrupt controller.
+    running: bool,
     /// Frames the running interrupt may still hand over.
     budget: u8,
     pub in_service: bool,
@@ -90,14 +95,21 @@ impl Packet {
         self.mode != 1 && self.handles.iter().any(Option::is_some)
     }
 
+    /// Without a handle the card is as it started.
+    fn reset_unused(&mut self) {
+        if self.handles.iter().all(Option::is_none) {
+            self.mode = MODE;
+        }
+    }
+
     fn count(&mut self, which: usize, by: usize) {
         self.statistics[which] = self.statistics[which].wrapping_add(by as u32);
     }
 }
 
 /// The card's interrupt handler: saves the registers, takes a stack of its own, hands over the frames and ends the
-/// interrupt. Answers with the places of its two calls of the host.
-fn handler(call: [u8; 3]) -> (Vec<u8>, (u16, u16)) {
+/// interrupt. Answers with the places of its three calls of the host.
+fn handler(call: [u8; 3]) -> (Vec<u8>, (u16, u16, u16)) {
     let word = |v: u16| v.to_le_bytes();
     let host = |code: &mut Vec<u8>| {
         code.extend_from_slice(&call);
@@ -131,13 +143,16 @@ fn handler(call: [u8; 3]) -> (Vec<u8>, (u16, u16)) {
     code[done_from - 1] = jump(done_from, end_from);
     code[again_from - 1] = jump(again_from, next);
     code[end_from - 1] = jump(end_from, next);
+    code.push(0xFA); // cli: the receiver may have left interrupts on
+    let done = code.len();
+    host(&mut code);
     code.extend_from_slice(&[0x2E, 0x8E, 0x16]); // mov ss, cs:[SAVED_SS]
     code.extend_from_slice(&word(SAVED_SS));
     code.extend_from_slice(&[0x2E, 0x8B, 0x26]); // mov sp, cs:[SAVED_SP]
     code.extend_from_slice(&word(SAVED_SP));
     // pop es; pop ds; popa; push ax; mov al, 60h + IRQ; out 20h, al; pop ax; iret
     code.extend_from_slice(&[0x07, 0x1F, 0x61, 0x50, 0xB0, 0x60 + IRQ, 0xE6, 0x20, 0x58, 0xCF]);
-    (code, (ISR + next as u16, ISR + buffer as u16))
+    (code, (ISR + next as u16, ISR + buffer as u16, ISR + done as u16))
 }
 
 impl<H: Host> Dos<H> {
@@ -147,7 +162,7 @@ impl<H: Host> Dos<H> {
             return;
         }
         self.packet.present = true;
-        self.packet.mode = 3;
+        self.packet.mode = MODE;
         let stub = self.machine.call_stub(0xCF);
         let (code, calls) = handler([stub[0], stub[1], stub[2]]);
         self.packet.calls = calls;
@@ -178,6 +193,7 @@ impl<H: Host> Dos<H> {
             CALL => self.packet_service(),
             ip if ip == self.packet.calls.0 => self.packet_next(),
             ip if ip == self.packet.calls.1 => self.packet_buffer(),
+            ip if ip == self.packet.calls.2 => self.packet_done(),
             _ => return false,
         }
         true
@@ -186,6 +202,7 @@ impl<H: Host> Dos<H> {
     /// The registers of the first call of a receiver for the next frame somebody wants, or carry.
     fn packet_next(&mut self) {
         self.packet.current = None;
+        self.packet.running = true;
         while self.packet.budget > 0 {
             let Some(frame) = self.packet.queue.pop_front() else { break };
             let found = self.packet.handles.iter().enumerate().find_map(|(i, h)| {
@@ -228,6 +245,11 @@ impl<H: Host> Dos<H> {
         self.direct_carry(false);
     }
 
+    /// The handler is about to give its stack back, with interrupts off until its IRET.
+    fn packet_done(&mut self) {
+        self.packet.running = false;
+    }
+
     /// The carry flag of the handler itself, which has no IRET frame of the call.
     fn direct_carry(&mut self, on: bool) {
         let flags = self.machine.eflags();
@@ -261,6 +283,7 @@ impl<H: Host> Dos<H> {
             3 => {
                 let at = self.packet_handle()?;
                 self.packet.handles[at] = None;
+                self.packet.reset_unused();
             }
             4 => return self.send_packet(),
             5 => return Err(CANT_TERMINATE),
@@ -277,6 +300,7 @@ impl<H: Host> Dos<H> {
             7 => {
                 self.packet_handle()?;
                 self.packet.queue.clear();
+                self.packet.mode = MODE;
             }
             20 => {
                 self.packet_handle()?;
@@ -358,14 +382,13 @@ impl<H: Host> Dos<H> {
     /// Takes what has arrived off the host; without anybody to take it, it is dropped.
     fn packet_poll(&mut self) {
         for _ in 0..WAITING {
-            let Some(frame) = self.host.net_receive() else { return };
-            if !self.packet.listening() || !(FRAME_MIN..=FRAME_MAX).contains(&frame.len()) {
-                continue;
+            // with a full queue the rest stays where it waits, bounded there
+            if self.packet.queue.len() >= WAITING {
+                return;
             }
-            if self.packet.queue.len() < WAITING {
+            let Some(frame) = self.host.net_receive() else { return };
+            if self.packet.listening() && (FRAME_MIN..=FRAME_MAX).contains(&frame.len()) {
                 self.packet.queue.push_back(frame);
-            } else {
-                self.packet.count(6, 1);
             }
         }
     }
@@ -376,7 +399,10 @@ impl<H: Host> Dos<H> {
             return false;
         }
         self.packet_poll();
-        !self.packet.in_service && self.timer.mask & (1 << IRQ) == 0 && !self.packet.queue.is_empty()
+        !self.packet.in_service
+            && !self.packet.running
+            && self.timer.mask & (1 << IRQ) == 0
+            && !self.packet.queue.is_empty()
     }
 
     /// Raises the card's interrupt if frames wait and the program can take it.
@@ -413,5 +439,10 @@ impl<H: Host> Dos<H> {
                 *slot = None;
             }
         }
+        self.packet.reset_unused();
+        // a program that ended inside its receiver: the handler will not come back
+        self.packet.running = false;
+        self.packet.in_service = false;
+        self.packet.current = None;
     }
 }

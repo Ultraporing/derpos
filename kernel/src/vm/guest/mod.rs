@@ -59,7 +59,7 @@ use vcpu::Vcpu;
 
 pub use i8042::Report;
 pub use lapics::MAX as PROCESSORS_MAX;
-pub use nat::{GUEST_MAC, Ip, Nat, Out, PORTS as NAT_PORTS};
+pub use nat::{GUEST_MAC, Ip, Nat, Out, PORTS as NAT_PORTS, reachable as nat_reachable};
 pub use netdev::Link;
 pub use overlay::{Backing, SECTOR};
 pub use pci::LINES;

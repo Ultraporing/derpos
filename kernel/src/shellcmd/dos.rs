@@ -2,6 +2,7 @@
 
 use super::dosgfx::{self, Gfx};
 use super::doskeys::{guest_key, typed_key};
+use super::dosopts::{self, Options};
 use crate::efi;
 use crate::files::Files;
 use crate::fs::{FileSystem, Kind};
@@ -298,80 +299,65 @@ impl Host for Shell<'_> {
     }
 }
 
-/// The place of a batch file among the words of `dos`: the first word that is not an option (`-p`, `-m`, `-n`,
-/// `-a x`, `-d x`, `-e x`).
-fn batch_at(words: &[String]) -> Option<usize> {
-    let mut at = 0;
-    while at < words.len() {
-        match words[at].as_str() {
-            "-p" | "-m" | "-n" => at += 1,
-            "-a" | "-d" | "-e" => at += 2,
-            word => return super::batchrun::is_batch(word).then_some(at),
-        }
-    }
-    None
-}
-
 pub fn dos(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
-    files.for_program(|files| dos_session(args, files, runtime));
-}
-
-fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
-    let mut words = crate::pipe::words(args);
+    let words = crate::pipe::words(args);
+    let (options, at) = match Options::parse(&words) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            println!("dos: {e}");
+            script::fail();
+            return;
+        }
+    };
+    let Some(program) = words.get(at) else {
+        println!("{}", dosopts::USAGE);
+        script::fail();
+        return;
+    };
     // a batch file: its programs run one by one with the options given before it
-    if let Some(at) = batch_at(&words) {
-        let level = super::batchrun::run_batch(&words[at], &words[at + 1..], &words[..at], runtime, files, 0);
-        script::set_status(level);
+    if super::batchrun::is_batch(program) {
+        files.for_program(|files| {
+            let level = super::batchrun::run_batch(program, &words[at + 1..], &options, runtime, files, 0);
+            script::set_status(level);
+        });
         return;
     }
-    // `dos -a <volume> program`: the volume (a floppy image or disk from lsblk) is drive A:, read only
+    dos_program(&options, program, &words[at + 1..], files);
+}
+
+/// Runs one DOS program.
+pub(super) fn dos_program(options: &Options, program: &str, arguments: &[String], files: &mut Files) {
+    files.for_program(|files| dos_session(options, program, arguments, files));
+}
+
+fn dos_session(options: &Options, program: &str, arguments: &[String], files: &mut Files) {
+    if options.microphone && !policy::refuse_unless(Right::Audio) {
+        return;
+    }
+    // `-a <volume>`: a floppy image or disk from lsblk is drive A:, `-d <volume>`: a CD or its image is drive D:,
+    // both read only
     let mut floppy = None;
     let mut claims = Vec::new(); // of the drives, until the program ends
     let mut raw = None;
     let mut cd = None;
-    let mut dpmi = false;
-    let (mut microphone, mut network) = (false, false);
-    let mut variables = Vec::new();
-    // `-d <volume>`: a CD or its image is drive D:
-    loop {
-        match words.first().map(String::as_str) {
-            Some("-p") => dpmi = true,
-            Some("-m") => microphone = true,
-            Some("-n") => network = true,
-            Some("-e") if words.len() >= 3 && variables.len() < 64 => variables.push(words.remove(1)),
-            _ => {
-                if words.len() < 3 || !(words[0] == "-a" || words[0] == "-d") {
-                    break;
+    for (is_cd, volume) in &options.drives {
+        match files.open_drive(volume) {
+            Ok((fs, claim)) => {
+                claims.push(claim);
+                if *is_cd {
+                    cd = Some(fs);
+                } else {
+                    floppy = Some(fs);
+                    raw = files.volume_named(volume);
                 }
-                match files.open_drive(&words[1]) {
-                    Ok((fs, claim)) if words[0] == "-a" => {
-                        claims.push(claim);
-                        floppy = Some(fs);
-                        raw = files.volume_named(&words[1]);
-                    }
-                    Ok((fs, claim)) => {
-                        claims.push(claim);
-                        cd = Some(fs);
-                    }
-                    Err(e) => {
-                        println!("dos: {}: {e}", words[1]);
-                        script::fail();
-                        return;
-                    }
-                }
-                words.remove(1);
+            }
+            Err(e) => {
+                println!("dos: {volume}: {e}");
+                script::fail();
+                return;
             }
         }
-        words.remove(0);
     }
-    if microphone && !policy::refuse_unless(Right::Audio) {
-        return;
-    }
-    let Some(program) = words.first() else {
-        println!("usage: dos [-p] [-m] [-n] [-e NAME=value] [-a <floppy>] [-d <cd>] <program|file.bat> [arguments]");
-        script::fail();
-        return;
-    };
     if let Err(e) = crate::vm::available() {
         println!("dos: {e}");
         script::fail();
@@ -386,7 +372,7 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
         }
     };
     // last, so that the card is taken only for a program that starts
-    let net = match network.then(super::dosnet::DosNet::open).transpose() {
+    let net = match options.network.then(|| super::dosnet::DosNet::open(options.listen)).transpose() {
         Ok(net) => net,
         Err(e) => {
             println!("dos: {e}");
@@ -394,7 +380,7 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             return;
         }
     };
-    let rest: String = words[1..].join(" ");
+    let rest: String = arguments.join(" ");
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     // the PS/2 mouse reports only while somebody wants it: in the text console that is the program
     let console_mouse = !crate::gui::active();
@@ -408,9 +394,9 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             raw,
             cd,
             stopped: false,
-            dpmi,
+            dpmi: options.dpmi,
             net,
-            variables,
+            variables: options.variables.iter().map(|(n, v)| alloc::format!("{n}={v}")).collect(),
             gfx: Gfx::default(),
             pointing: false,
             mouse: (0, 0),
@@ -418,7 +404,7 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             shown: 0,
             tablet: None,
             audio: None,
-            microphone,
+            microphone: options.microphone,
             recorder: None,
             title: alloc::format!("DOS: {name}"),
         },

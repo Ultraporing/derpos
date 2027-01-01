@@ -1,5 +1,6 @@
 //! The network of `dos -n`: the program's frames go through the translator of `guest -n` (`vm::guest::nat`). The
-//! program sits alone on a made-up network with its own addresses; it sees only the answers to what it sent.
+//! program sits alone on a made-up network with its own addresses; it sees only the answers to what it sent, and with
+//! `--listen` the TCP connections other machines open to it.
 
 use super::guest::Network;
 use crate::vm::guest::{Link, Nat, Out};
@@ -16,9 +17,11 @@ pub struct DosNet {
 }
 
 impl DosNet {
-    /// Needs the Network right; one guest or DOS program at a time.
-    pub fn open() -> Result<DosNet, &'static str> {
-        Ok(DosNet { nat: Nat::default(), link: Network::open(true)?, replies: VecDeque::new() })
+    /// Needs the Network right; one guest or DOS program at a time. `listen`: the program may be reached from other
+    /// machines.
+    pub fn open(listen: bool) -> Result<DosNet, &'static str> {
+        let nat = if listen { Nat::listening() } else { Nat::default() };
+        Ok(DosNet { nat, link: Network::open(true, listen)?, replies: VecDeque::new() })
     }
 
     pub fn send(&mut self, frame: &[u8]) {

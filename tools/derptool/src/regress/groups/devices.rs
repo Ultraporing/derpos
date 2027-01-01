@@ -194,6 +194,10 @@ pub const DOS_NET: Group = Group {
         "DOS: the network is free again for the next program",
         "DOS: `dos -e` sets an environment variable",
         "DOS: SET in a batch file reaches the environment of its programs",
+        "DOS: SET in a batch file wins over `dos -e`",
+        "DOS: a value SET in a batch file never becomes an option of `dos`",
+        "DOS: `--listen` only with -n",
+        "DOS: `dos -n --listen` lets another machine connect to a program",
     ],
     run: g_dos_net,
 };

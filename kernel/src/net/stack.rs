@@ -91,7 +91,10 @@ impl Net {
                 if self.ip != [0; 4] && destination != self.ip && destination != [255; 4] {
                     return;
                 }
-                if super::guest::take(&body[..total]) {
+                // from one other machine to this one: never to or from everybody or a group
+                let peer =
+                    destination == self.ip && source != self.ip && !matches!(source[0], 0 | 224..) && frame[6] & 1 == 0;
+                if super::guest::take(&body[..total], peer, |port, from| self.uses(port, (source, from))) {
                     return;
                 }
                 let payload = &body[header..total];
