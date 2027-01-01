@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+mod checks;
 mod crafted;
 mod disk;
 mod hostile;

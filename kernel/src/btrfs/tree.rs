@@ -3,6 +3,9 @@
 use super::*;
 use crate::crc32c::crc32c;
 
+/// What `each` calls.
+pub(super) type Visit<'a> = dyn FnMut(Key, &[u8]) -> Result<()> + 'a;
+
 /// The most blocks one walk through a tree reads.
 const MAX_VISITS: u32 = 1 << 17;
 
@@ -119,21 +122,29 @@ impl Btrfs {
     /// All items of a tree with `low <= key <= high`, in key order.
     pub(super) fn search(&self, tree: Tree, low: Key, high: Key) -> Result<Vec<(Key, Vec<u8>)>> {
         let mut out = Vec::new();
-        self.descend(tree.bytenr, (low, high), &mut out, None, &mut 0)?;
+        self.each(tree, low, high, &mut |key, data| {
+            if out.len() >= 1 << 20 {
+                return Err("btrfs: more records than DerpOS takes at once (a very fragmented file)");
+            }
+            out.push((key, data.to_vec()));
+            Ok(())
+        })?;
         Ok(out)
+    }
+
+    /// `visit` for every item of a tree with `low <= key <= high`, in key order.
+    pub(super) fn each(&self, tree: Tree, low: Key, high: Key, visit: &mut Visit) -> Result<()> {
+        self.descend(tree.bytenr, (low, high), visit, None, &mut 0)
     }
 
     fn descend(
         &self,
         logical: u64,
         (low, high): (Key, Key),
-        out: &mut Vec<(Key, Vec<u8>)>,
+        visit: &mut Visit,
         above: Option<u8>,
         visits: &mut u32,
     ) -> Result<()> {
-        if out.len() > 1 << 20 {
-            return Err(BAD);
-        }
         let block = self.walk_block(logical, above, visits)?;
         let (count, level) = (le32(&block, 96)? as usize, block[100]);
         if level == 0 {
@@ -151,7 +162,7 @@ impl Btrfs {
                 }
                 let (offset, size) = (le32(&block, at + 17)? as usize, le32(&block, at + 21)? as usize);
                 let data = block.get(HEADER + offset..HEADER + offset + size).ok_or(BAD)?;
-                out.push((key, data.to_vec()));
+                visit(key, data)?;
             }
             return Ok(());
         }
@@ -168,7 +179,7 @@ impl Btrfs {
             if i + 1 < count && Key::read(&block, at + 33)? <= low {
                 continue;
             }
-            self.descend(le64(&block, at + 17)?, (low, high), out, Some(level), visits)?;
+            self.descend(le64(&block, at + 17)?, (low, high), visit, Some(level), visits)?;
         }
         Ok(())
     }

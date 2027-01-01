@@ -1,6 +1,6 @@
 //! The `FileSystem` interface of XFS: listing and reading; the changes are in `fs_write.rs`.
 
-use super::{BAD, Inode, MAX_FILE, TYPE_DIR, TYPE_FILE, TYPE_LINK, TYPE_MASK, Xfs};
+use super::{BAD, Inode, TYPE_DIR, TYPE_FILE, TYPE_LINK, TYPE_MASK, Xfs};
 use crate::block::Result;
 use crate::fs::{DirEntry, FileSystem, Kind, Space};
 use alloc::string::String;
@@ -42,7 +42,7 @@ impl FileSystem for Xfs {
         let mut out = Vec::new();
         for (name, number) in self.entries(&directory)? {
             let inode = self.inode(number)?;
-            out.push(DirEntry { name, kind: self.kind(&inode), size: inode.size });
+            crate::fs::push_entry(&mut out, DirEntry { name, kind: self.kind(&inode), size: inode.size })?;
         }
         Ok(out)
     }
@@ -104,10 +104,10 @@ impl FileSystem for Xfs {
         let inode = self.lookup(path)?;
         match inode.mode & TYPE_MASK {
             TYPE_FILE => {
-                if inode.size > MAX_FILE {
-                    return Err("file too big for DerpOS (64 MiB)");
+                if inode.size > crate::mem::file_limit() {
+                    return Err("file too large to read whole");
                 }
-                self.content(&inode, MAX_FILE, u64::MAX)
+                self.content(&inode, crate::mem::file_limit(), u64::MAX)
             }
             TYPE_DIR => Err("is a directory"),
             TYPE_LINK => Err("is a symbolic link (not followed yet)"),

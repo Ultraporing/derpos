@@ -204,8 +204,10 @@ removed. Two things differ:
 
 ## Writing btrfs
 
-Reading a file in pieces looks up only the extents around each piece, so also very fragmented files are read. Writing
-or removing a file needs all its extents at once and is refused beyond about a million of them.
+Reading, writing and cutting a file in pieces look only at the extents around each piece, so very fragmented files
+work too. Removing or shortening a file of more than 65536 extents goes in several transactions, from its end: after a
+power cut in between, the file is still there, shorter than before but not shorter than asked for. Replacing the
+whole content of a file of more than about a million extents in one write is refused.
 
 `mount <volume> -w` writes btrfs on one device with crc32c checksums and the free space tree (what `mkfs.btrfs`
 and current distributions make). Files and folders can be created, removed, renamed and moved (within one
@@ -246,7 +248,7 @@ After a power cut Linux replays the log at the next mount and the operation is t
 DerpOS does not replay XFS logs itself: `mount -w` of such a volume fails with a message until Linux has mounted it
 cleanly. Without `-w` it mounts, and shows the state before the replay, which may be half written.
 
-Block sizes of 1, 2 and 4 KiB are written, with directory blocks of 4 KiB (the `mkfs.xfs` default). Such a directory
+Block sizes of 1, 2 and 4 KiB are written, with directory blocks of 4 (the `mkfs.xfs` default), 8 or 16 KiB. Such a directory
 block that Linux spread over separate blocks stays where it is, so names can be removed from a full volume.
 
 Parent pointers and the metadata directory (both defaults of `mkfs.xfs` 7) are written too: each name of a file is
@@ -258,7 +260,7 @@ three leaves at most: about 750 extents (about 170 with 1 KiB blocks) instead of
 and attributes take that much room.
 
 Refused for writing, with a message (reading still works): XFS version 4, blocks larger than 4 KiB, directory
-blocks of another size than 4 KiB, quotas, a realtime device, an external log, case-insensitive names and unknown
+blocks larger than 16 KiB, quotas, a realtime device, an external log, case-insensitive names and unknown
 features. Refused per operation: immutable and append-only files, a file whose
 free space is so fragmented that it would need more than about 5000 extents (about 1100 with 1 KiB blocks), extended attributes too large to
 remove, a damaged structure (checksums are verified before anything is changed). Extended attributes of new files are
@@ -270,13 +272,17 @@ not created (no SELinux label). Empty inode chunks are not given back.
 any size written, extended and cut short (the whole data fork is written anew to free blocks). The catalog and extents
 B-trees grow when needed, and both volume headers are written.
 
-**Crash safety.** There is no journal. An operation collects its metadata changes in memory, so one that is refused or
-fails while being planned changes nothing. While they are written, the volume header says "not unmounted": after a power
-cut in that moment, check the volume with `fsck.hfsplus` or macOS before writing again.
+**Crash safety.** An operation collects its metadata changes in memory, so one that is refused or fails while being
+planned changes nothing. On a journaled volume (the macOS default) they go into the journal first, then to their places,
+and the journal is emptied: after a power cut the change is there as a whole or not at all. `mount -w` replays a journal
+that holds changes (from DerpOS or from macOS); reading such a volume without `-w` is refused if it was not unmounted
+cleanly. Without a journal the volume header says "not unmounted" while they are written: after a power cut in that
+moment, check the volume with `fsck.hfsplus` or macOS before writing again. A journal that was never used (a freshly
+formatted volume) is set up by the first `mount -w`.
 
-Refused for writing, with a message (reading still works): journaled volumes (the macOS default; DerpOS does not write
-the journal), volumes that are locked or were not unmounted cleanly (these are not mounted at all), damaged or unusual
-B-trees, a second volume header that does not match. Refused per operation: hard links, compressed (decmpfs) files,
+Refused for writing, with a message (reading still works): a journal on another device, a damaged one, one that macOS
+wrote further than its header says (let macOS replay it), volumes that are locked or (without a journal) were not
+unmounted cleanly (these are not mounted at all), damaged or unusual B-trees, a second volume header that does not match. Refused per operation: hard links, compressed (decmpfs) files,
 locked and immutable items, removing an item with extended attributes, names with characters whose stored form DerpOS
 does not know (it creates Latin-1, common punctuation and CJK), and a B-tree that would need more than eight extents.
 The old HFS wrapper is not read.
@@ -287,8 +293,8 @@ The old HFS wrapper is not read.
 leave it: at each write, with writes since the last flush missing or torn (the regress and CI run tries a sample of
 these cuts; the command below all of them). Where DerpOS still writes to such a volume
 it shows the state before or after the change. Where it refuses, the file system's own tools take over: Linux replays
-the XFS log (the change is there as a whole or not at all); HFS+ has no journal here, so `fsck.hfsplus` has to repair
-the volume, and the change under way may be incomplete. Sample images were checked with `btrfs check
+the XFS log (the change is there as a whole or not at all); an HFS+ volume without a journal needs `fsck.hfsplus`, and
+the change under way may be incomplete. Sample images were checked with `btrfs check
 --check-data-csum`, `xfs_repair -n` and `fsck.hfsplus`:
 
     cargo run --release --manifest-path tools/fshost/Cargo.toml -- powercut xfs <image> --keep <folder> <every>

@@ -18,6 +18,7 @@ mod refs;
 mod share;
 mod split;
 mod tree;
+pub mod trim;
 mod txn;
 mod write;
 

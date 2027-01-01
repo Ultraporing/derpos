@@ -229,6 +229,45 @@ impl Btrfs {
         Ok(node)
     }
 
+    /// The refusals `unlink` has for a file with one name, without changing anything: for a removal that takes more
+    /// than one transaction, which must not end in a refusal with the data gone already.
+    pub(super) fn check_unlink(&mut self, path: &str, ino: u64) -> Result<()> {
+        let place = self.place(path)?;
+        let (location, _) = self.entry(place.dir, place.name)?.ok_or("not found")?;
+        if location.kind != INODE_ITEM || location.object != ino {
+            return Err(BAD);
+        }
+        // the folder's size counts every name twice
+        if le64(&self.inode_item(place.dir)?, 16)? < 2 * place.name.len() as u64 {
+            return Err(BAD);
+        }
+        let tree = self.tree(place.dir.tree)?;
+        let key = Key::new(ino, INODE_REF, place.dir.ino);
+        let refs = self.search(tree, key, key)?.pop();
+        let found = refs.as_ref().map(|(_, data)| find_ref(data, place.name)).transpose()?.flatten();
+        let (from, to, index) = found.ok_or("btrfs: this kind of hard link cannot be changed yet")?;
+        if refs.is_some_and(|(_, data)| (from, to) != (0, data.len())) {
+            return Err("btrfs: the link count does not match the links");
+        }
+        let listed = Key::new(place.dir.ino, DIR_INDEX, index);
+        let (_, data) = self.search(tree, listed, listed)?.pop().ok_or(BAD)?;
+        find_entry(&data, place.name)?.ok_or(BAD)?;
+        let mut names = 0;
+        self.each(tree, Key::new(ino, 0, 0), Key::new(ino, u8::MAX, u64::MAX), &mut |key, _| {
+            match key.kind {
+                EXTENT_DATA | INODE_ITEM | XATTR_ITEM => {}
+                INODE_REF if key.offset == place.dir.ino => names += 1,
+                INODE_REF | INODE_EXTREF => return Err("btrfs: the link count does not match the links"),
+                _ => return Err("btrfs: the file has records that are not understood"),
+            }
+            Ok(())
+        })?;
+        if names != 1 {
+            return Err(BAD);
+        }
+        Ok(())
+    }
+
     /// Removes a file or an empty folder.
     pub(super) fn unlink(&mut self, path: &str) -> Result<()> {
         let place = self.place(path)?;

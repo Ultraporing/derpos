@@ -5,20 +5,13 @@ use super::node::{Tree, Which};
 use super::{Fork, Hfs, be16, be32, data};
 use crate::block::Result;
 
-const JOURNALED: u32 = 0x2000;
 const LOCKS: u32 = 0x0080 | 0x8000;
 /// Special files: (where the fork is in the volume header, its file id).
 const SPECIAL: [(usize, u32); 5] = [(112, 6), (192, 3), (272, 4), (352, 8), (432, 7)];
 
 impl Hfs {
     pub(super) fn check_writable(&mut self) -> Result<()> {
-        let attributes = be32(&self.header, 4)?;
-        if attributes & JOURNALED != 0 {
-            return Err("journaled HFS+ volumes are read only: DerpOS does not write the journal (mount without -w)");
-        }
-        if attributes & LOCKS != 0 {
-            return Err("the HFS+ volume is locked (mount without -w)");
-        }
+        self.check_locks()?;
         let version = be16(&self.header, 2)?;
         if version != if self.header[1] == b'X' { 5 } else { 4 } {
             return Err("unknown HFS+ version: read only");
@@ -29,8 +22,15 @@ impl Hfs {
         self.check_tree(Which::Extents, Fork::read(&self.header, 192)?, 0x2, 10)
     }
 
+    pub(super) fn check_locks(&self) -> Result<()> {
+        if be32(&self.header, 4)? & LOCKS != 0 {
+            return Err("the HFS+ volume is locked (mount without -w)");
+        }
+        Ok(())
+    }
+
     /// The volume fits the partition and both volume headers agree about it.
-    fn check_size(&self) -> Result<()> {
+    pub(super) fn check_size(&self) -> Result<()> {
         let size = self.total_blocks * self.block_size;
         if size / 512 > self.volume.sectors || self.total_blocks * self.block_size < 8 * 1024 {
             return Err("damaged HFS+: the volume is bigger than its partition");
@@ -71,6 +71,14 @@ impl Hfs {
                 // the headers' blocks may be listed as part of nothing else
                 if end > self.total_blocks || areas.iter().any(|&(a, b)| first < b && end > a) {
                     return Err("damaged HFS+: the files of the file system overlap");
+                }
+                areas.push((first, end));
+            }
+        }
+        if let Some(journal) = &self.journal {
+            for (first, end) in journal.areas(self.block_size) {
+                if end > self.total_blocks || areas.iter().any(|&(a, b)| first < b && end > a) {
+                    return Err("damaged HFS+: the journal lies in the files of the file system");
                 }
                 areas.push((first, end));
             }
