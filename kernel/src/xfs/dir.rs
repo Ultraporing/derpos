@@ -1,6 +1,6 @@
 //! Directories: short form in the inode, block, leaf and node directories.
 
-use super::{BAD, Inode, MAX_DIR_BYTES, Xfs, be16, be32, be64};
+use super::{BAD, Inode, Xfs, be16, be32, be64};
 use crate::block::Result;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -21,7 +21,7 @@ impl Xfs {
                 at += length + self.ftype as usize;
                 let number = if width == 8 { be64(d, at)? } else { be32(d, at)? as u64 };
                 at += width;
-                out.push((String::from_utf8_lossy(name).into_owned(), number));
+                crate::fs::push_entry(&mut out, (crate::fs::entry_name(name)?, number))?;
             }
             return Ok(out);
         }
@@ -36,7 +36,7 @@ impl Xfs {
             }
             max_end
         };
-        if directory_size > MAX_DIR_BYTES {
+        if directory_size > crate::mem::file_limit() {
             return Err("XFS directory too big");
         }
         let probe = Inode {
@@ -47,7 +47,7 @@ impl Xfs {
             extents: directory.extents,
             fork: directory.fork.clone(),
         };
-        let data = self.content(&probe, MAX_DIR_BYTES, limit)?;
+        let data = self.content(&probe, crate::mem::file_limit(), limit)?;
         let unit = (self.block_size << self.dir_blk_log) as usize;
         for block in data.chunks(unit) {
             let magic = be32(block, 0).unwrap_or(0);
@@ -78,7 +78,7 @@ impl Xfs {
                 let number = be64(block, at)?;
                 let name_length = *block.get(at + 8).ok_or(BAD)? as usize;
                 let name = block.get(at + 9..at + 9 + name_length).ok_or(BAD)?;
-                out.push((String::from_utf8_lossy(name).into_owned(), number));
+                crate::fs::push_entry(&mut out, (crate::fs::entry_name(name)?, number))?;
                 at += (8 + 1 + name_length + self.ftype as usize + 2).next_multiple_of(8);
             }
         }

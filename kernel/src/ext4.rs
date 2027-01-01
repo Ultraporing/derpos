@@ -17,7 +17,6 @@ use alloc::vec::Vec;
 fn max_file() -> u64 {
     crate::mem::file_limit()
 }
-const MAX_DIR: u64 = 8 * 1024 * 1024;
 
 // incompat features
 const RECOVER: u32 = 0x4;
@@ -143,7 +142,7 @@ impl Ext4 {
 
     /// (inode number, name) of every live entry.
     fn entries(&self, directory: &Inode) -> Result<Vec<(u32, String)>> {
-        let data = self.content(directory, MAX_DIR)?;
+        let data = self.content(directory, crate::mem::file_limit())?;
         let mut out = Vec::new();
         let mut at = 0;
         while at + 8 <= data.len() {
@@ -154,7 +153,7 @@ impl Ext4 {
             }
             let inode = rd32(&data, at);
             if inode != 0 && name_length != 0 {
-                out.push((inode, String::from_utf8_lossy(&data[at + 8..at + 8 + name_length]).into_owned()));
+                crate::fs::push_entry(&mut out, (inode, crate::fs::entry_name(&data[at + 8..at + 8 + name_length])?))?;
             }
             at += length;
         }
@@ -206,7 +205,7 @@ impl FileSystem for Ext4 {
         let mut out = Vec::new();
         for (number, name) in self.entries(&directory)? {
             let inode = self.inode(number)?;
-            out.push(DirEntry { name, kind: self.kind(&inode), size: inode.size });
+            crate::fs::push_entry(&mut out, DirEntry { name, kind: self.kind(&inode), size: inode.size })?;
         }
         Ok(out)
     }

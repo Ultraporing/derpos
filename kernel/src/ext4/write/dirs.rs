@@ -9,7 +9,7 @@ impl Writer {
         if dir.flags() & EXTENTS == 0 {
             return Err("block-mapped (pre-ext4) directories cannot be changed");
         }
-        if size > MAX_DIR_BYTES {
+        if size > crate::mem::file_limit() {
             return Err("directory too large");
         }
         if size == 0 || size % bs != 0 {
@@ -206,7 +206,7 @@ impl Writer {
     /// caller). At most once per directory and transaction.
     pub(super) fn grow(&self, tx: &mut Tx, dir: &mut Node, blocks: &[u64], count: usize) -> Result<Vec<u64>> {
         let size = dir.size() + (count * self.bs()) as u64;
-        if size > MAX_DIR_BYTES {
+        if size > crate::mem::file_limit() {
             return Err("directory too large");
         }
         let goal = self.goal_of(dir);

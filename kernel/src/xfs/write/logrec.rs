@@ -6,6 +6,7 @@ use super::{Geometry, put32, put64};
 use crate::block::Result;
 use crate::xfs::Xfs;
 use crate::xfs::log::Head;
+use alloc::borrow::Cow;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
@@ -19,10 +20,11 @@ const COMMIT: u8 = 0x02;
 const UNMOUNT: u8 = 0x20;
 const BUFFER_ITEM: u16 = 0x123C;
 
-struct Op {
+/// One operation of a record; the content of a structure is borrowed, not copied a second time.
+struct Op<'a> {
     client: u8,
     flags: u8,
-    data: Vec<u8>,
+    data: Cow<'a, [u8]>,
 }
 
 pub struct Log<'a> {
@@ -41,7 +43,7 @@ impl<'a> Log<'a> {
     }
 
     /// Writes one record at the head and moves it. `tail` is the oldest record still needed (this one if `None`).
-    fn record(&self, head: &mut Head, tail: Option<u64>, ops: &[Op]) -> Result<u64> {
+    fn record(&self, head: &mut Head, tail: Option<u64>, ops: &[Op<'_>]) -> Result<u64> {
         let mut data = Vec::new();
         for op in ops {
             data.extend_from_slice(&self.tid.to_be_bytes());
@@ -117,7 +119,7 @@ impl<'a> Log<'a> {
 
     /// The buffer item for one metadata structure: what and where, then its content. `typed` is false for a part of
     /// a structure, which recovery copies back unchecked.
-    fn item(position: u64, data: &[u8], typed: bool) -> [Op; 2] {
+    fn item(position: u64, data: &[u8], typed: bool) -> [Op<'_>; 2] {
         let words = (data.len() / 128).div_ceil(32);
         let mut format = Vec::new();
         let flags = if typed { Self::buffer_type(data) << 11 } else { 0 };
@@ -133,8 +135,8 @@ impl<'a> Log<'a> {
             bits -= here;
         }
         [
-            Op { client: CLIENT_TRANSACTION, flags: 0, data: format },
-            Op { client: CLIENT_TRANSACTION, flags: 0, data: data.to_vec() },
+            Op { client: CLIENT_TRANSACTION, flags: 0, data: format.into() },
+            Op { client: CLIENT_TRANSACTION, flags: 0, data: data.into() },
         ]
     }
 
@@ -145,12 +147,13 @@ impl<'a> Log<'a> {
             header.extend_from_slice(&field.to_le_bytes());
         }
         let mut ops = alloc::vec![
-            Op { client: CLIENT_TRANSACTION, flags: START, data: Vec::new() },
-            Op { client: CLIENT_TRANSACTION, flags: 0, data: header },
+            Op { client: CLIENT_TRANSACTION, flags: START, data: Cow::Borrowed(&[]) },
+            Op { client: CLIENT_TRANSACTION, flags: 0, data: header.into() },
         ];
         let items = changed.iter().flat_map(|(position, data)| Self::item(*position, data, !pieces.contains(position)));
+        ops.try_reserve_exact(2 * changed.len() + 1).map_err(|_| "out of memory")?;
         ops.extend(items);
-        ops.push(Op { client: CLIENT_TRANSACTION, flags: COMMIT, data: Vec::new() });
+        ops.push(Op { client: CLIENT_TRANSACTION, flags: COMMIT, data: Cow::Borrowed(&[]) });
         let (mut from, mut length, mut tail) = (0, 0, None);
         for i in 0..ops.len() {
             let size = 12 + ops[i].data.len();
@@ -166,6 +169,6 @@ impl<'a> Log<'a> {
 
     pub fn unmount(&self, head: &mut Head) -> Result<()> {
         let mark = [0x6E, 0x55, 0, 0, 0, 0, 0, 0];
-        self.record(head, None, &[Op { client: CLIENT_LOG, flags: UNMOUNT, data: mark.to_vec() }]).map(|_| ())
+        self.record(head, None, &[Op { client: CLIENT_LOG, flags: UNMOUNT, data: Cow::Borrowed(&mark) }]).map(|_| ())
     }
 }

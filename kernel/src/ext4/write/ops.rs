@@ -24,9 +24,6 @@ impl Writer {
     }
 
     pub(super) fn plan_write<'a>(&self, tx: &mut Tx<'a>, path: &str, data: &'a [u8]) -> Result<()> {
-        if data.len() > MAX_WRITE {
-            return Err("file too large (limit 32 MiB)");
-        }
         let (mut dir, name) = self.parent(tx, path)?;
         let goal = self.goal_of(&dir);
         if let Some(number) = self.find(tx, &dir, name)? {

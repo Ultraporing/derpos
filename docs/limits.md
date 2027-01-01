@@ -38,5 +38,6 @@ memory is taken from above 4 GiB first, so that what lies below stays for device
 - BARs are taken as the firmware sized them: a driver cannot resize one (`pci_resize_resource`), so a card with
   resizable BAR shows what the firmware chose.
 - Still fixed: the address layout of 32 bit programs (`brk` 256 MiB, DLL area 224 MiB), DOS and 16 bit machines (their
-  hardware's sizes), guest memory (3 GiB), and bounds inside file system drivers (for example `xfs` files up to 64 MiB,
-  `ext4` writes of 32 MiB at a time).
+  hardware's sizes), guest memory (3 GiB), and some bounds inside file system drivers (for example RAM / 16 KiB entries, 50000 to about a million, in a
+  folder XFS writes, at most 16384 directory data blocks, and with 4 KiB directory blocks about 250000 entries, where
+  the one node block of the hash tree ends; a change beyond that is refused before anything is written).

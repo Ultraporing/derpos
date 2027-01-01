@@ -6,13 +6,22 @@ use super::dirbuild::{self, Entry, Image, Layout};
 use super::inode::{Dinode, LOCAL};
 use super::{Txn, put64, stamp, verify};
 use crate::block::Result;
-use crate::xfs::{Extent, be16, be32, be64};
+use crate::xfs::{DATA_BLOCKS, Extent, be16, be32, be64};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
 
-/// The biggest folder DerpOS changes.
-const MAX_ENTRIES: usize = 50_000;
 const BAD_DIR: &str = "damaged XFS directory";
+
+/// Filesystem blocks such a folder maps at most: its data, and as much again for the leaf and free index blocks.
+fn max_mapped(per_block: u64) -> u64 {
+    2 * DATA_BLOCKS.load(Ordering::Relaxed) * per_block
+}
+
+/// The biggest folder DerpOS changes: all its entries and blocks are built in memory, so it goes with the memory.
+fn max_entries() -> usize {
+    (crate::mem::file_limit() / 4096).clamp(50_000, 1 << 20) as usize
+}
 
 pub struct Directory {
     pub parent: u64,
@@ -33,9 +42,9 @@ fn short(data: &[u8]) -> Result<Directory> {
     let mut at = 2 + width;
     for _ in 0..count {
         let length = *data.get(at).ok_or(BAD_DIR)? as usize;
-        let name = data.get(at + 3..at + 3 + length).ok_or(BAD_DIR)?.to_vec();
+        let name = crate::mem::copy(data.get(at + 3..at + 3 + length).ok_or(BAD_DIR)?)?;
         let ftype = *data.get(at + 3 + length).ok_or(BAD_DIR)?;
-        out.entries.push(Entry { name, ftype, inode: number(at + 4 + length)? });
+        crate::fs::push_entry(&mut out.entries, Entry { name, ftype, inode: number(at + 4 + length)? })?;
         at += 4 + length + width;
     }
     Ok(out)
@@ -60,10 +69,11 @@ fn data_names(block: &[u8], end: usize, out: &mut Directory) -> Result<()> {
         if name == b".." {
             out.parent = number;
         } else if name != b"." {
-            if length == 0 || out.entries.len() >= MAX_ENTRIES {
+            if length == 0 || out.entries.len() >= max_entries() {
                 return Err("XFS: the folder has too many entries for DerpOS");
             }
-            out.entries.push(Entry { name: name.to_vec(), inode: number, ftype });
+            let name = crate::mem::copy(name)?;
+            crate::fs::push_entry(&mut out.entries, Entry { name, inode: number, ftype })?;
         }
         at += (8 + 1 + length + 1 + 2).next_multiple_of(8);
     }
@@ -79,13 +89,12 @@ impl Txn<'_> {
             let fork = &inode.raw[inode.data_fork()];
             return short(fork.get(..inode.size() as usize).ok_or(BAD_DIR)?);
         }
-        // geometry() allows directory blocks of 4 KiB only
         let per_block = 1u64 << self.fs.dir_blk_log;
         let unit = self.fs.block_size * per_block;
         let (list, _) = self.data_extents(inode)?;
         let mut out = Directory { parent: 0, entries: Vec::new() };
         let blocks = inode.size() / unit;
-        if blocks > 1 << 14 {
+        if blocks > DATA_BLOCKS.load(Ordering::Relaxed) {
             return Err("XFS directory too big");
         }
         for index in 0..blocks {
@@ -179,7 +188,7 @@ impl Txn<'_> {
 
     /// Writes the entries of `directory` as the content of `inode`.
     pub fn store_directory(&mut self, inode: &mut Dinode, directory: &Directory) -> Result<()> {
-        if directory.entries.len() > MAX_ENTRIES {
+        if directory.entries.len() > max_entries() {
             return Err("XFS: the folder has too many entries for DerpOS");
         }
         let (old, tree) = match inode.format() {
@@ -195,10 +204,17 @@ impl Txn<'_> {
             parent: directory.parent,
         };
         let image = dirbuild::build(&layout, &directory.entries)?;
+        let per_block = 1u64 << self.fs.dir_blk_log;
+        if let Image::Blocks { blocks, size } = &image
+            && (size / layout.block as u64 > DATA_BLOCKS.load(Ordering::Relaxed)
+                || blocks.len() as u64 * per_block > max_mapped(per_block))
+        {
+            return Err("XFS: the folder has too many entries for DerpOS");
+        }
         // file block to filesystem block
         let mut mapped = BTreeMap::new();
         for e in &old {
-            if mapped.len() as u64 + e.count > 1 << 15 {
+            if e.count > max_mapped(per_block).saturating_sub(mapped.len() as u64) {
                 return Err("XFS directory too big");
             }
             (0..e.count).for_each(|i| {
@@ -307,7 +323,7 @@ impl Txn<'_> {
             return Ok(());
         }
         for (&part, data) in parts.iter().zip(block.data.chunks(self.fs.block_size as usize)) {
-            self.stage_piece(self.fs.block_offset(part)?, data.to_vec());
+            self.stage_piece(self.fs.block_offset(part)?, crate::mem::copy(data)?);
         }
         Ok(())
     }

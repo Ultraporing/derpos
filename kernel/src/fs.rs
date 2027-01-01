@@ -50,6 +50,31 @@ impl Walk {
     }
 }
 
+/// Adds an entry of a folder to a list: the disk says how many there are, so running out of memory is an error.
+pub fn push_entry<T>(out: &mut Vec<T>, entry: T) -> Result<()> {
+    if crate::mem::spare() < 1 << 20 || out.try_reserve(1).is_err() {
+        return Err("out of memory");
+    }
+    out.push(entry);
+    Ok(())
+}
+
+/// A name from the disk as text, likewise without a panic; bytes that are no UTF-8 show as U+FFFD.
+pub fn entry_name(bytes: &[u8]) -> Result<String> {
+    // the length first, so that nothing has to grow or shrink afterwards
+    let bad = |invalid: &[u8]| if invalid.is_empty() { 0 } else { char::REPLACEMENT_CHARACTER.len_utf8() };
+    let length = bytes.utf8_chunks().map(|piece| piece.valid().len() + bad(piece.invalid())).sum();
+    let mut out = String::new();
+    out.try_reserve_exact(length).map_err(|_| "out of memory")?;
+    for piece in bytes.utf8_chunks() {
+        out.push_str(piece.valid());
+        if !piece.invalid().is_empty() {
+            out.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    Ok(out)
+}
+
 pub trait FileSystem: Send {
     fn name(&self) -> &'static str;
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>>;

@@ -31,10 +31,15 @@ struct Usage {
 }
 
 impl Btrfs {
-    fn spans(&mut self, node: Node) -> Result<Vec<Span>> {
+    /// The extent items that reach into `from..to`. A change looks only at these: a file may have more of them
+    /// elsewhere than one search takes.
+    fn spans(&mut self, node: Node, from: u64, to: u64) -> Result<Vec<Span>> {
         let tree = self.tree(node.tree)?;
-        let low = Key::new(node.ino, EXTENT_DATA, 0);
-        let items = self.search(tree, low, Key::new(node.ino, EXTENT_DATA, u64::MAX))?;
+        let key = |offset| Key::new(node.ino, EXTENT_DATA, offset);
+        // the extent that starts at or before `from` may reach into the range
+        let before = self.last_before(tree, key(from.saturating_add(1)))?;
+        let first = before.filter(|k| k.object == node.ino && k.kind == EXTENT_DATA).map_or(from, |k| k.offset);
+        let items = self.search(tree, key(first), key(to.saturating_sub(1)))?;
         let mut spans: Vec<Span> = Vec::new();
         for (key, data) in items {
             // no encryption and no other encoding
@@ -131,7 +136,7 @@ impl Btrfs {
     /// Records a hole wherever `from..to` has no extent item (volumes without "no holes").
     fn fill_gaps(&mut self, node: Node, from: u64, to: u64) -> Result<()> {
         let mut at = from;
-        for s in self.spans(node)? {
+        for s in self.spans(node, from, to)? {
             if s.end <= at || s.start >= to {
                 continue;
             }
@@ -195,7 +200,6 @@ impl Btrfs {
             return Err("not a regular file");
         }
         Self::unprotected(&inode)?;
-        self.keep_reserve();
         let sector = self.sector_size()?;
         // far below the point where offsets could overflow
         if size > 1 << 60 {
@@ -206,15 +210,23 @@ impl Btrfs {
         if patch.is_empty() && size == old_size {
             return Ok(());
         }
+        // cutting a file frees room: a full volume must not refuse it
+        if !patch.is_empty() || size > old_size {
+            self.keep_reserve();
+        }
         let sums = le64(&inode, 64)? & NODATASUM == 0;
-        let spans = self.spans(node)?;
-        let mut old = self.layout(node, old_size, 0, old_size)?;
         let end = offset.checked_add(patch.len() as u64).ok_or("file too large")?;
         let up = |v: u64| v.checked_next_multiple_of(sector).ok_or("damaged btrfs: a size");
         let down = |v: u64| v / sector * sector;
         let (old_end, new_end) = (up(old_size)?, up(size)?);
         let shrink = size < old_size;
         let keep = old_size.min(size);
+        // the part of the file the change reaches; all of it when it becomes short enough to live in the inode
+        let first = if patch.is_empty() { old_size.min(size) } else { offset.min(old_size).min(size) };
+        let low = if size <= INLINE_LIMIT { 0 } else { down(first) };
+        let high = if shrink || size <= INLINE_LIMIT { u64::MAX } else { up(end)?.max(low + sector) };
+        let spans = self.spans(node, low, high)?;
+        let mut old = self.layout(node, old_size, low, high.min(old_size))?;
         // (preallocated room past the end of a small file is not given up for inline data)
         let room = spans.iter().any(|s| !s.inline && s.end > new_end);
         let to_inline = size <= INLINE_LIMIT && size < sector && (shrink || !room);

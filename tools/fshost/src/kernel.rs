@@ -51,6 +51,9 @@ pub mod mem {
     pub fn file_limit() -> u64 {
         64 << 20
     }
+    pub fn spare() -> usize {
+        256 << 20
+    }
     pub fn file_buffer(length: usize) -> Result<Vec<u8>, &'static str> {
         let mut buffer = Vec::new();
         if length as u64 > file_limit() || buffer.try_reserve_exact(length).is_err() {

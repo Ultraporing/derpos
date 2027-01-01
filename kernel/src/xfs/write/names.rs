@@ -69,7 +69,8 @@ impl Txn<'_> {
         }
         self.put_inode(inode)?;
         let ftype = if folder { FOLDER } else { FILE };
-        parent.list.entries.push(Entry { name: place.name.to_vec(), inode: number, ftype });
+        let name = crate::mem::copy(place.name)?;
+        crate::fs::push_entry(&mut parent.list.entries, Entry { name, inode: number, ftype })?;
         self.put_folder(parent)?;
         Ok(number)
     }
@@ -128,7 +129,7 @@ impl Txn<'_> {
         }
         let mut entry = old.list.entries.remove(at);
         entry.name = to.name.to_vec();
-        new.list.entries.push(entry);
+        crate::fs::push_entry(&mut new.list.entries, entry)?;
         let was = Link { folder: &old.inode, name: from.name };
         self.relink(&mut inode, Some(was), Some(Link { folder: &new.inode, name: to.name }))?;
         if inode.is_dir() {

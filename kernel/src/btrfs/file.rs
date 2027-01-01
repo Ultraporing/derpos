@@ -144,6 +144,7 @@ impl FileSystem for Btrfs {
     }
 
     fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.trim(path, len, false)?;
         self.transact(|fs| {
             let node = fs.lookup(path)?;
             fs.writable_tree(node.tree)?;
@@ -156,6 +157,7 @@ impl FileSystem for Btrfs {
     }
 
     fn remove(&mut self, path: &str) -> Result<()> {
+        self.trim(path, 0, true)?;
         self.transact(|fs| fs.unlink(path))
     }
 
