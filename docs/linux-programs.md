@@ -79,26 +79,36 @@ set). Nothing of an installed Linux is used; the program brings `libwayland-clie
 
 ![An unmodified LVGL demo in a window of the desktop](screenshots/wayland.png)
 
-- Globals: `wl_compositor` 4, `wl_shm` 1 (ARGB8888, XRGB8888), `wl_seat` 5 (keyboard and pointer), `wl_output` 2,
-  `xdg_wm_base` 2, `wl_data_device_manager` 3, `zxdg_decoration_manager_v1`.
-- Pictures are shared memory: `memfd_create` or `shm_open` (`/dev/shm`, names of one run). Alpha is not blended.
+![The popup menu of Weston's unmodified stacking test](screenshots/wayland-menu.png)
+
+- Globals: `wl_compositor` 4, `wl_subcompositor` 1, `wl_shm` 1 (ARGB8888, XRGB8888), `wl_seat` 5 (keyboard and
+  pointer), `wl_output` 2, `xdg_wm_base` 3, `wl_data_device_manager` 3, `zxdg_decoration_manager_v1`.
+- Pictures are shared memory: `memfd_create` or `shm_open` (`/dev/shm`, names of one run).
+- Subsurfaces (synchronised and not) are composed into their window with alpha. A window of one opaque surface is
+  copied directly.
+- Menus and other popups (`xdg_popup`) are placed by the client's positioner, kept on the screen (flipping, sliding,
+  resizing), drawn over the window and take the keyboard when they grab; a click elsewhere dismisses them.
+- A client's cursor picture replaces the arrow over its windows.
 - The desktop draws the frame. Moving, resizing, maximising, minimising and the close button work; the client is told
   the new size and the close as `xdg_toplevel` events.
 - The keyboard layout of DerpOS comes as an XKB keymap, so toolkits type what the shell would type. Dead keys are in
   the keymap; composing them needs the locale's Compose file, which is not there.
-- The clipboard works between Wayland programs: the one with the keyboard sets it. DerpOS's own text fields and
-  Windows programs do not share it yet.
-- 16 to 128 clients, by the RAM; all connections of one program share its limit of windows. Popups (menus) are closed at once.
+- One text clipboard (up to 1 MiB) for Wayland programs, DerpOS and Windows programs: it stays when the program that
+  set it ends. In the editor `Ctrl+C`, `Ctrl+X` and `Ctrl+V` copy, cut and paste a line; a Windows program's edit
+  control copies and pastes its text; `Shift+Insert` or `Ctrl+Shift+V` pastes into the terminal; Windows programs have
+  user32's clipboard functions (text formats only). Only the client with the keyboard reads or sets it.
+- Drag and drop between and within Wayland programs (`wl_data_device.start_drag`), with its icon and the copy and
+  move actions. Nothing is dragged to or from DerpOS and Windows programs.
+- 16 to 128 clients, by the RAM; all connections of one program share its limit of windows and of picture memory.
 
-Tried: Weston's `weston-simple-shm`, the widgets demo of LVGL 9.3 and `wl-copy`/`wl-paste` 2.2.1, 32 and 64 bit,
+Tried: Weston's `weston-simple-shm`, `weston-stacking` (popup menus), `weston-dnd`, the widgets demo of LVGL 9.3 and `wl-copy`/`wl-paste` 2.2.1, 32 and 64 bit,
 static. `derptool wayland` builds them in the Linux VM from pinned sources
 ([userland/wayland/build.sh](../userland/wayland/build.sh)) into `.scratch/wayland/out/wayland.img`, which the
 regression group `gui-wayland` uses when it is there.
 
-Not there yet (#313): X11 clients (no X server, no Xwayland), OpenGL and Vulkan windows (`zwp_linux_dmabuf`,
-`wl_drm`; SDL and most games need them), `wl_subcompositor` (GTK needs it), menus and other popups, drag and drop, the
-primary selection, cursor pictures of clients, pointer locking and relative motion, touch, scaling, and fonts and
-XKB data of a desktop distribution.
+Not there yet (#313): X11 clients (no X server, no Xwayland), OpenGL and Vulkan windows of the virtio-gpu driver
+(`zwp_linux_dmabuf`), the primary selection, pictures or files in the clipboard, pointer locking and relative motion,
+touch, scaling, and fonts and XKB data of a desktop distribution.
 
 ## /bin/sh
 

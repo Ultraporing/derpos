@@ -58,7 +58,8 @@ Test with `derptool regress <build dir> <work dir> [image]`.
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
   MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives (writes kept in memory), snapshots, job objects, fibers, runtimes from WinSxS, and windows on the desktop with
   a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers. Linux programs have windows on
-  the desktop through a Wayland compositor in the kernel (docs/linux-programs.md); next: X11, OpenGL windows (#313).
+  the desktop through a Wayland compositor in the kernel, with menus, drag and drop and one clipboard for all programs
+  (docs/linux-programs.md); next: X11, OpenGL windows of the virtio-gpu driver (#313).
 - **macOS:** its licence allows it only on Apple hardware; APFS volumes can be read.
 
 ### Notes from testing on Windows
