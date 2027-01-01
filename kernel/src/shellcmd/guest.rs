@@ -5,6 +5,7 @@
 
 mod disks;
 mod network;
+pub(super) use network::Network;
 mod window;
 
 use crate::files::Files;
@@ -15,7 +16,6 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use disks::{Disks, Source};
-use network::Network;
 use window::Window;
 
 const USAGE: &str = "usage: guest [-m MiB] [-p 1-8] [-t seconds] [-c \"kernel arguments\"] [-d disk|volume|image]... \
@@ -314,7 +314,7 @@ fn run(args: &str, files: &mut Files) -> bool {
             return false;
         }
     };
-    let mut network = match Network::open(o.network) {
+    let mut network = match Network::open(o.network, false) {
         Ok(network) => network,
         Err(e) => {
             println!("guest: {e}");

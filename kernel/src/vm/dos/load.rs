@@ -6,6 +6,31 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 const ENVIRONMENT: u16 = 0x0700;
+/// The paragraphs from there to the program take 4 KiB; the variables may take this much of it.
+const ENVIRONMENT_ROOM: usize = 2048;
+
+/// The environment block: the variables of DOS, those the user gave (`NAME=value`, one replaces the DOS one of its
+/// name) and the program's path. At most `ENVIRONMENT_ROOM` bytes of variables.
+fn environment(given: &[String], name: &str) -> Vec<u8> {
+    const DEFAULTS: [&str; 3] = ["COMSPEC=C:\\COMMAND.COM", "PATH=C:\\", "BLASTER=A220 I7 D1 H5 P330 T6"];
+    let key = |v: &str| v.split('=').next().unwrap_or("").to_ascii_uppercase();
+    let mut block: Vec<u8> = Vec::new();
+    let kept = DEFAULTS.into_iter().filter(|d| !given.iter().any(|g| key(g) == key(d)));
+    for variable in kept.chain(given.iter().map(String::as_str)) {
+        let Some((_, value)) = variable.split_once('=') else { continue };
+        let text = alloc::format!("{}={value}", key(variable));
+        if text.bytes().all(|b| (32..127).contains(&b)) && block.len() + text.len() < ENVIRONMENT_ROOM {
+            block.extend_from_slice(text.as_bytes());
+            block.push(0);
+        }
+    }
+    block.extend_from_slice(&[0, 1, 0]);
+    let upper: String =
+        name.chars().filter(|c| c.is_ascii_graphic()).map(|c| c.to_ascii_uppercase()).take(80).collect();
+    block.extend_from_slice(alloc::format!("C:\\{upper}").as_bytes());
+    block.push(0);
+    block
+}
 
 fn word(data: &[u8], at: usize) -> Option<usize> {
     Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]) as usize)
@@ -15,14 +40,9 @@ impl<H: Host> Dos<H> {
     /// The PSP at `FIRST`, the environment block, and the registers common to both kinds of program.
     fn prepare(&mut self, name: &str, args: &str, length: u16) -> Result<(), String> {
         let psp = self.psp;
-        let mut environment: Vec<u8> = Vec::new();
-        environment.extend_from_slice(b"COMSPEC=C:\\COMMAND.COM\0PATH=C:\\\0BLASTER=A220 I7 D1 H5 P330 T6\0\0");
-        environment.extend_from_slice(&[1, 0]);
-        let upper: String = name.chars().filter(|c| c.is_ascii_graphic()).map(|c| c.to_ascii_uppercase()).collect();
-        environment.extend_from_slice(alloc::format!("C:\\{upper}").as_bytes());
-        environment.push(0);
-        let at = self.guest(ENVIRONMENT, 0, environment.len().min(0xFF)).ok_or("no memory")?;
-        at.copy_from_slice(&environment[..at.len()]);
+        let environment = environment(&self.host.variables(), name);
+        let at = self.guest(ENVIRONMENT, 0, environment.len()).ok_or("no memory")?;
+        at.copy_from_slice(&environment);
         let mut tail: Vec<u8> = Vec::new();
         if !args.is_empty() {
             tail.push(b' ');

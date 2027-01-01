@@ -225,6 +225,15 @@ impl Machine {
         self.control.watch_iret(on);
     }
 
+    /// Leaves the guest as soon as it can take an interrupt (`Exit::Interrupted`); `close_window` ends that.
+    pub fn want_window(&mut self) {
+        self.control.want_window();
+    }
+
+    pub fn close_window(&mut self) {
+        self.control.close_window();
+    }
+
     pub fn protected(&self) -> bool {
         self.control.protected()
     }

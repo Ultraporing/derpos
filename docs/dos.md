@@ -110,6 +110,39 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
 - Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
 - Ctrl+C stops the program.
 
+## Network (packet driver)
+
+`dos -n <program>` gives the program a network card as DOS knows it: a packet driver after FTP Software's PC/TCP
+Packet Driver Specification, which programs with their own TCP/IP stack use ([mTCP](http://www.brutman.com/mTCP/),
+WATTCP and the like). It needs the Network right and a card of the host with an address (`dhcp`). One guest or DOS
+program uses the network at a time.
+
+- The driver sits on INT 60h (`PKT DRVR` at the handler's fourth byte); received frames come with IRQ 3. Functions:
+  `driver_info`, `access_type`, `release_type`, `send_pkt`, `get_address`, `reset_interface`, `set_rcv_mode`,
+  `get_rcv_mode`, `get_statistics`. DPMI programs call it through INT 31h 0300 and receive through a real mode
+  callback (0303).
+- The network is the one of `guest -n` (docs/guest.md): the program has the address 192.168.77.2 (DHCP offers it), the
+  router 192.168.77.1 answers ARP, DHCP and ping and translates TCP, UDP and echo requests to the host's address. The
+  name server is the host's. Nothing from outside reaches the program but answers to what it sent. This machine, its
+  link, multicast and broadcast are barred; the local network is reachable.
+- `dos -n --listen <program>` also lets TCP connections from other machines in, for servers and FTP's active mode. As
+  for `run --listen`, only a request sent by one other machine to this machine's address opens one, and only on ports
+  from 1024 up (mTCP's FTPSrv and HTTPServ need such a port: `-port 2121`); ports the host itself listens on or uses
+  stay its own, as do the translator's (40000-40255). At most 64 such connections are kept. The program's address is
+  then the host's, so the address it names in FTP's `PORT` can be reached: run DHCP again with `--listen` (a
+  configuration written without it keeps 192.168.77.2, which only passive mode and listening can use).
+- `-e NAME=value` (before the program, as often as needed) sets an environment variable, and what a batch file `SET`s
+  is the environment of the programs it starts. mTCP finds its configuration this way:
+
+```
+mount d0p1 -w
+dos -n -e MTCPCFG=C:\MTCP.CFG DHCP.EXE          (MTCP.CFG holds the line: PACKETINT 0x60)
+dos -n -e MTCPCFG=C:\MTCP.CFG HTGET.EXE http://example.com/
+```
+
+The frames and every pointer the program hands to the driver are checked; handles (8), waiting frames (32) and the
+frames of one interrupt (16) are bounded.
+
 ## Batch files
 
 `run file` and Run in the explorer do the same for a `.COM` or an MZ `.EXE` without PE header (`classify` in `batchrun.rs`): it runs in the DOS machine (foreground only, `&` is refused), while a 16-bit Windows program (NE header) runs natively, not in the DOS machine (docs/windows-programs.md).

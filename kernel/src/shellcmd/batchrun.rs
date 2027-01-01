@@ -3,6 +3,7 @@
 //! a Windows (PE) or DerpOS (ELF) program like `run` does it. Their exit code is the error level; `CD` changes the
 //! shell's folder. Nested batch files (`CALL`) are bounded.
 
+use super::dosopts::Options;
 use crate::batch::{Batch, Step};
 use crate::files::Files;
 use crate::{console, efi, input, println, script, task};
@@ -94,12 +95,12 @@ fn pause() {
     }
 }
 
-/// Runs the batch file `file` with `args` (the parameters). `flags` are the options of `dos` for every program.
+/// Runs the batch file `file` with `args` (the parameters). `options` are those of `dos` for every program.
 /// Returns the error level the batch ended with.
 pub fn run_batch(
     file: &str,
     args: &[String],
-    flags: &[String],
+    options: &Options,
     runtime: &efi::RuntimeServices,
     files: &mut Files,
     depth: usize,
@@ -125,6 +126,8 @@ pub fn run_batch(
     let mut all = alloc::vec![String::from(file)];
     all.extend(args.iter().cloned());
     let mut batch = Batch::new(&text, all);
+    // what `-e` set, and what the batch that calls this one had
+    batch.seed(&options.variables);
     let mut level = script::status();
     loop {
         let step = batch.next(level, &mut |f| files.stat(&unix_path(f)).is_ok());
@@ -155,7 +158,8 @@ pub fn run_batch(
                 };
                 let params: Vec<String> = words[1..].to_vec();
                 if is_batch(&path) {
-                    level = run_batch(&path, &params, flags, runtime, files, depth + 1);
+                    let options = Options { variables: batch.variables().to_vec(), ..options.clone() };
+                    level = run_batch(&path, &params, &options, runtime, files, depth + 1);
                     if called {
                         continue;
                     }
@@ -163,17 +167,14 @@ pub fn run_batch(
                     script::set_status(level);
                     return level;
                 }
-                let mut command: Vec<String> = Vec::new();
-                let dos = is_dos_program(files, &path);
-                if dos {
-                    command.extend(flags.iter().map(|f| quoted(f)));
-                }
-                command.push(quoted(&path));
-                command.extend(params.iter().map(|p| quoted(p)));
                 script::set_status(0);
-                if dos {
-                    super::dos::dos(&command.join(" "), files, runtime);
+                if is_dos_program(files, &path) {
+                    // what `SET` made is the program's environment
+                    let options = Options { variables: batch.variables().to_vec(), ..options.clone() };
+                    super::dos::dos_program(&options, &path, &params, files);
                 } else {
+                    let mut command: Vec<String> = alloc::vec![quoted(&path)];
+                    command.extend(params.iter().map(|p| quoted(p)));
                     // not `execute`: a `$` in a batch file is a plain character
                     crate::shell::execute_expanded(&format!("run {}", command.join(" ")), runtime, files);
                 }

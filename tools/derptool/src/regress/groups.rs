@@ -38,6 +38,7 @@ pub const GROUPS: &[Group] = &[
     devices::LIMITS,
     devices::DOS,
     devices::DOS_DPMI,
+    devices::DOS_NET,
     devices::VTX,
     devices::GUEST,
     desktop::GUI_DOS,

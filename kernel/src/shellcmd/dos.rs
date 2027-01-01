@@ -1,13 +1,15 @@
 //! `dos <program.com|.exe> [arguments]`: runs a DOS program in a real mode guest (docs: vm/dos).
 
 use super::dosgfx::{self, Gfx};
+use super::doskeys::{guest_key, typed_key};
+use super::dosopts::{self, Options};
 use crate::efi;
 use crate::files::Files;
 use crate::fs::{FileSystem, Kind};
-use crate::input::{KeyEvent, Mods, Source};
+use crate::input;
 use crate::session::{Right, policy};
 use crate::vm::dos::{self, GuestKey, Host, fileio::Found};
-use crate::{console, input, println, script, task};
+use crate::{console, println, script, task};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -23,6 +25,10 @@ struct Shell<'a> {
     stopped: bool,
     /// Offer the DPMI host (`-p`).
     dpmi: bool,
+    /// The network of `-n`.
+    net: Option<super::dosnet::DosNet>,
+    /// The variables of `-e`.
+    variables: Vec<String>,
     gfx: Gfx,
     title: String,
     /// The program uses the mouse driver: pointer reports come to the queue of its console.
@@ -181,6 +187,24 @@ impl Host for Shell<'_> {
         self.dpmi
     }
 
+    fn variables(&mut self) -> Vec<String> {
+        self.variables.clone()
+    }
+
+    fn network(&mut self) -> bool {
+        self.net.is_some()
+    }
+
+    fn net_send(&mut self, frame: &[u8]) {
+        if let Some(net) = &mut self.net {
+            net.send(frame);
+        }
+    }
+
+    fn net_receive(&mut self) -> Option<Vec<u8>> {
+        self.net.as_mut()?.receive()
+    }
+
     fn has_cd(&mut self) -> bool {
         self.cd.is_some()
     }
@@ -275,74 +299,65 @@ impl Host for Shell<'_> {
     }
 }
 
-/// The place of a batch file among the words of `dos`: the first word that is not an option (`-p`, `-m`, `-a x`,
-/// `-d x`).
-fn batch_at(words: &[String]) -> Option<usize> {
-    let mut at = 0;
-    while at < words.len() {
-        match words[at].as_str() {
-            "-p" | "-m" => at += 1,
-            "-a" | "-d" => at += 2,
-            word => return super::batchrun::is_batch(word).then_some(at),
-        }
-    }
-    None
-}
-
 pub fn dos(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
-    files.for_program(|files| dos_session(args, files, runtime));
-}
-
-fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
-    let mut words = crate::pipe::words(args);
+    let words = crate::pipe::words(args);
+    let (options, at) = match Options::parse(&words) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            println!("dos: {e}");
+            script::fail();
+            return;
+        }
+    };
+    let Some(program) = words.get(at) else {
+        println!("{}", dosopts::USAGE);
+        script::fail();
+        return;
+    };
     // a batch file: its programs run one by one with the options given before it
-    if let Some(at) = batch_at(&words) {
-        let level = super::batchrun::run_batch(&words[at], &words[at + 1..], &words[..at], runtime, files, 0);
-        script::set_status(level);
+    if super::batchrun::is_batch(program) {
+        files.for_program(|files| {
+            let level = super::batchrun::run_batch(program, &words[at + 1..], &options, runtime, files, 0);
+            script::set_status(level);
+        });
         return;
     }
-    // `dos -a <volume> program`: the volume (a floppy image or disk from lsblk) is drive A:, read only
+    dos_program(&options, program, &words[at + 1..], files);
+}
+
+/// Runs one DOS program.
+pub(super) fn dos_program(options: &Options, program: &str, arguments: &[String], files: &mut Files) {
+    files.for_program(|files| dos_session(options, program, arguments, files));
+}
+
+fn dos_session(options: &Options, program: &str, arguments: &[String], files: &mut Files) {
+    if options.microphone && !policy::refuse_unless(Right::Audio) {
+        return;
+    }
+    // `-a <volume>`: a floppy image or disk from lsblk is drive A:, `-d <volume>`: a CD or its image is drive D:,
+    // both read only
     let mut floppy = None;
     let mut claims = Vec::new(); // of the drives, until the program ends
     let mut raw = None;
     let mut cd = None;
-    let mut dpmi = false;
-    let mut microphone = false;
-    while let Some(option) = words.first().filter(|w| *w == "-p" || *w == "-m") {
-        match option.as_str() {
-            "-p" => dpmi = true,
-            _ => microphone = true,
-        }
-        words.remove(0);
-    }
-    if microphone && !policy::refuse_unless(Right::Audio) {
-        return;
-    }
-    // `-d <volume>`: a CD or its image is drive D:
-    while words.len() >= 3 && (words[0] == "-a" || words[0] == "-d") {
-        match files.open_drive(&words[1]) {
-            Ok((fs, claim)) if words[0] == "-a" => {
-                claims.push(claim);
-                floppy = Some(fs);
-                raw = files.volume_named(&words[1]);
-            }
+    for (is_cd, volume) in &options.drives {
+        match files.open_drive(volume) {
             Ok((fs, claim)) => {
                 claims.push(claim);
-                cd = Some(fs);
+                if *is_cd {
+                    cd = Some(fs);
+                } else {
+                    floppy = Some(fs);
+                    raw = files.volume_named(volume);
+                }
             }
             Err(e) => {
-                println!("dos: {}: {e}", words[1]);
+                println!("dos: {volume}: {e}");
                 script::fail();
                 return;
             }
         }
-        words.drain(..2);
     }
-    let Some(program) = words.first() else {
-        println!("usage: dos [-p] [-m] [-a <floppy>] [-d <cd>] <program.com|program.exe|file.bat> [arguments]");
-        script::fail();
-        return;
-    };
     if let Err(e) = crate::vm::available() {
         println!("dos: {e}");
         script::fail();
@@ -356,7 +371,16 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             return;
         }
     };
-    let rest: String = words[1..].join(" ");
+    // last, so that the card is taken only for a program that starts
+    let net = match options.network.then(|| super::dosnet::DosNet::open(options.listen)).transpose() {
+        Ok(net) => net,
+        Err(e) => {
+            println!("dos: {e}");
+            script::fail();
+            return;
+        }
+    };
+    let rest: String = arguments.join(" ");
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     // the PS/2 mouse reports only while somebody wants it: in the text console that is the program
     let console_mouse = !crate::gui::active();
@@ -370,7 +394,9 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             raw,
             cd,
             stopped: false,
-            dpmi,
+            dpmi: options.dpmi,
+            net,
+            variables: options.variables.iter().map(|(n, v)| alloc::format!("{n}={v}")).collect(),
             gfx: Gfx::default(),
             pointing: false,
             mouse: (0, 0),
@@ -378,7 +404,7 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             shown: 0,
             tablet: None,
             audio: None,
-            microphone,
+            microphone: options.microphone,
             recorder: None,
             title: alloc::format!("DOS: {name}"),
         },
@@ -401,77 +427,4 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             script::fail();
         }
     }
-}
-
-/// A character from a script as a key press.
-fn typed_key(c: char) -> KeyEvent {
-    KeyEvent { source: Source::Serial, code: 0, key: c, pressed: true, repeat: false, mods: Mods::NONE }
-}
-
-/// The scan code (set 1) and whether it is an 0xE0 key, for the keys that matter to DOS programs.
-fn scan_of(key: &KeyEvent) -> Option<(u8, bool)> {
-    use crate::text::*;
-    let by_char = match key.key {
-        UP => Some((0x48, true)),
-        DOWN => Some((0x50, true)),
-        LEFT => Some((0x4B, true)),
-        RIGHT => Some((0x4D, true)),
-        HOME => Some((0x47, true)),
-        END => Some((0x4F, true)),
-        PAGE_UP => Some((0x49, true)),
-        PAGE_DOWN => Some((0x51, true)),
-        INSERT => Some((0x52, true)),
-        DELETE => Some((0x53, true)),
-        _ => None,
-    };
-    if by_char.is_some() {
-        return by_char;
-    }
-    match key.source {
-        Source::Ps2 => Some((key.code as u8, key.code > 0xFF)),
-        Source::Usb => match key.code {
-            0xE0 | 0xE4 => Some((0x1D, key.code == 0xE4)),
-            0xE1 => Some((0x2A, false)),
-            0xE5 => Some((0x36, false)),
-            0xE2 | 0xE6 => Some((0x38, key.code == 0xE6)),
-            0x3A..=0x43 => Some((0x3B + (key.code - 0x3A) as u8, false)), // F1 to F10
-            0x44 => Some((0x57, false)),
-            0x45 => Some((0x58, false)),
-            code => crate::keymap::usage_to_scancode(code as u8).map(|s| (s, false)),
-        },
-        Source::Serial => match key.key {
-            c if c.is_ascii() && c != '\0' => Some((scan_for_ascii(c as u8), false)),
-            _ => None,
-        },
-    }
-}
-
-pub(super) fn scan_for_ascii(c: u8) -> u8 {
-    const ROWS: [(&[u8], u8); 3] = [(b"qwertyuiop", 0x10), (b"asdfghjkl", 0x1E), (b"zxcvbnm", 0x2C)];
-    let lower = c.to_ascii_lowercase();
-    for (row, first) in ROWS {
-        if let Some(at) = row.iter().position(|&k| k == lower) {
-            return first + at as u8;
-        }
-    }
-    match c {
-        b'1'..=b'9' => 2 + (c - b'1'),
-        b'0' => 11,
-        b'\r' | b'\n' => 0x1C,
-        27 => 1,
-        b' ' => 0x39,
-        8 => 0x0E,
-        b'\t' => 0x0F,
-        _ => 0,
-    }
-}
-
-fn guest_key(key: &KeyEvent) -> Option<GuestKey> {
-    let (scan, extended) = scan_of(key)?;
-    let ascii = match key.key {
-        '\n' => b'\r',
-        c if c.is_ascii() && c != '\0' => c as u8,
-        _ => 0,
-    };
-    Some(GuestKey { ascii, scan, extended, pressed: key.pressed })
 }

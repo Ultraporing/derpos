@@ -193,7 +193,7 @@ fn scan_of_vk(vk: u32) -> Option<(u8, bool)> {
         0xBE => (0x34, false),
         0xBD => (0x0C, false),
         0xBB => (0x0D, false),
-        0x30..=0x39 | 0x41..=0x5A => match super::dos::scan_for_ascii(vk as u8) {
+        0x30..=0x39 | 0x41..=0x5A => match super::doskeys::scan_for_ascii(vk as u8) {
             0 => return None,
             s => (s, false),
         },

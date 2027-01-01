@@ -8,6 +8,7 @@
 - File systems (#271, #330): XFS no longer stops at 64 MiB files and ext4 no longer at 32 MiB per write; folders of
   ext4 and XFS are bounded by the memory, not 8 or 16 MiB. btrfs files of more than a million extents can be written
   in pieces, cut and removed (removal in several transactions).
+- DOS programs get the network (#314): `dos -n` gives them a packet driver (FTP Software's specification, INT 60h, IRQ 3) on a network of their own behind DerpOS's address translator; it needs the network right. mTCP's DHCP, ping and HTGet run unmodified, and DPMI programs reach the driver through real mode calls and callbacks. `dos -e NAME=value` and `SET` in batch files set the program's environment variables. Nothing from the network reaches a DOS program but the answers to what it sent, unless it is started with `dos -n --listen`: then other machines can connect to its ports from 1024 up (servers, FTP active mode). Still missing: 16-bit winsock.
 - Wayland windows (#313) got subsurfaces, popup menus, the programs' cursor pictures and drag and drop between them,
   and the desktop has one text clipboard for Linux programs, Windows programs (user32's clipboard functions), the
   editor, edit controls and the terminal (`Shift+Insert`, `Ctrl+Shift+V`). Unmodified Weston clients with menus and

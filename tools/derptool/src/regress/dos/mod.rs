@@ -3,6 +3,8 @@
 mod dpmi;
 mod dpmi_programs;
 mod images;
+mod net;
+mod net_programs;
 mod programs;
 mod sb_programs;
 mod sound;
@@ -12,6 +14,7 @@ use super::*;
 pub use dpmi::g_dos_dpmi;
 use images::floppy_image;
 pub use images::iso_image;
+pub use net::g_dos_net;
 use programs::*;
 pub use sound::g_dos_sound;
 pub use vtx::g_vtx;
