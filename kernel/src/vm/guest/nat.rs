@@ -1,7 +1,10 @@
 //! The network of a guest (`guest -n`): the guest sits alone on a made-up network with this as its router. It answers
 //! ARP, DHCP and pings itself and translates the guest's TCP, UDP and echo requests to the host's address, on ports of
-//! a range of their own. Nothing from outside reaches the guest but the answers to what it sent. Every packet of the
-//! guest is hostile. Uses nothing of the kernel, so `derptool` tests it.
+//! a range of their own. Nothing from outside reaches the guest but the answers to what it sent, unless the user let
+//! it listen (`dos -n --listen`): then TCP connections from other machines to the host's ports from 1024 up that the
+//! host does not use reach it under the same number, and its address is the host's (FTP's active mode names it to the
+//! server). Every packet of the guest and of the network is hostile. Uses nothing of the kernel, so `derptool` tests
+//! it.
 
 extern crate alloc;
 
@@ -14,6 +17,14 @@ pub const GUEST_IP: Ip = [192, 168, 77, 2];
 const ROUTER_IP: Ip = [192, 168, 77, 1];
 /// The host's ports (and echo identifiers) that belong to the guest.
 pub const PORTS: core::ops::Range<u16> = 40000..40256;
+/// No port below this one is reached from outside: no program passes itself off as a name or address server.
+const LOWEST_INCOMING: u16 = 1024;
+/// Connections from outside at a time.
+const INCOMING: usize = 64;
+const FIN: u8 = 0x01;
+const SYN: u8 = 0x02;
+const RST: u8 = 0x04;
+const ACK: u8 = 0x10;
 /// The largest IP packet.
 const MTU: usize = 1500;
 const ICMP: u8 = 1;
@@ -37,12 +48,41 @@ struct Flow {
     remote_port: u16,
 }
 
+/// Can a connection from outside reach the guest on this port?
+pub fn reachable(port: u16) -> bool {
+    port >= LOWEST_INCOMING && !PORTS.contains(&port)
+}
+
+/// How far a connection from outside is; the lowest one makes room first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Progress {
+    Asked,
+    Closing,
+    /// The guest answered and the peer acknowledged that.
+    Open,
+}
+
+/// A connection from outside to `port`, which the guest's answers keep.
+#[derive(Clone, Copy)]
+struct Incoming {
+    remote: Ip,
+    remote_port: u16,
+    port: u16,
+    answered: bool,
+    progress: Progress,
+}
+
 #[derive(Default)]
 pub struct Nat {
     /// The flow of port `PORTS.start + i`.
     flows: Vec<Flow>,
     /// The port that is taken over next when all are in use.
     next: usize,
+    /// Connections from outside are let in.
+    listen: bool,
+    /// The address the guest was last seen to use.
+    address: Option<Ip>,
+    incoming: Vec<Incoming>,
 }
 
 fn be16(data: &[u8], at: usize) -> u16 {
@@ -132,6 +172,66 @@ fn barred(to: Ip, host: Ip) -> bool {
 }
 
 impl Nat {
+    /// A translator that lets connections from outside in.
+    pub fn listening() -> Nat {
+        Nat { listen: true, ..Nat::default() }
+    }
+
+    /// The guest's address; before it has sent anything, the one DHCP offers it.
+    fn address(&self, host: Ip) -> Ip {
+        self.address.unwrap_or(if self.listen { host } else { GUEST_IP })
+    }
+
+    /// A segment of a connection from outside: is it one to hand to the guest?
+    fn accept(&mut self, remote: Ip, segment: &[u8]) -> bool {
+        let (remote_port, port, flags) = (be16(segment, 0), be16(segment, 2), segment[13]);
+        let same = |i: &Incoming| (i.remote, i.remote_port, i.port) == (remote, remote_port, port);
+        if let Some(known) = self.incoming.iter_mut().find(|i| same(i)) {
+            if flags & FIN != 0 {
+                known.progress = Progress::Closing;
+            } else if flags & (SYN | ACK) == ACK && known.answered && known.progress == Progress::Asked {
+                known.progress = Progress::Open;
+            }
+            return true;
+        }
+        // only a request for a connection makes one
+        if flags & (FIN | SYN | RST | ACK) != SYN {
+            return false;
+        }
+        if self.incoming.len() >= INCOMING {
+            // the oldest of those that are the least far
+            if let Some((at, _)) = self.incoming.iter().enumerate().min_by_key(|(_, i)| i.progress) {
+                self.incoming.remove(at);
+            }
+        }
+        self.incoming.push(Incoming { remote, remote_port, port, answered: false, progress: Progress::Asked });
+        true
+    }
+
+    /// A segment of the guest: does it answer a connection from outside (and so keep its port)?
+    fn answers(&mut self, remote: Ip, segment: &[u8]) -> bool {
+        let (port, remote_port, flags) = (be16(segment, 0), be16(segment, 2), segment[13]);
+        let same = |i: &Incoming| (i.remote, i.remote_port, i.port) == (remote, remote_port, port);
+        let Some(at) = self.incoming.iter().position(same) else { return false };
+        // a connection the guest opens itself, or the end of this one
+        if flags & (SYN | ACK) == SYN {
+            self.incoming.remove(at);
+            return false;
+        }
+        if flags & RST != 0 {
+            self.incoming.remove(at);
+            return true;
+        }
+        let known = &mut self.incoming[at];
+        if flags & (SYN | ACK) == SYN | ACK {
+            known.answered = true;
+        }
+        if flags & FIN != 0 {
+            known.progress = Progress::Closing;
+        }
+        true
+    }
+
     /// The host's port for a flow of the guest.
     fn port(&mut self, flow: Flow) -> u16 {
         let at = match self.flows.iter().position(|f| *f == flow) {
@@ -154,22 +254,25 @@ impl Nat {
     pub fn outbound(&mut self, data: &[u8], host: Ip, dns: Ip) -> Out {
         let Some(body) = data.get(14..) else { return Out::Nothing };
         match be16(data, 12) {
-            0x0806 => return arp(body),
+            0x0806 => return arp(body, self.address(host)),
             0x0800 => {}
             _ => return Out::Nothing,
         }
         let Some((protocol, source, to, segment)) = parse(body) else { return Out::Nothing };
         if protocol == UDP && be16(segment, 2) == 67 {
-            return dhcp(&segment[8..], dns);
+            let offered = if self.listen { host } else { GUEST_IP };
+            return dhcp(&segment[8..], offered, dns);
         }
-        if source != GUEST_IP {
+        // when it listens, also with the address of a configuration made without
+        if source != GUEST_IP && !(self.listen && source == host) {
             return Out::Nothing;
         }
+        self.address = Some(source);
         if to == ROUTER_IP {
             if protocol == ICMP && segment[0] == 8 {
                 let mut echo = segment.to_vec();
                 echo[0] = 0;
-                return Out::Reply(frame(0x0800, &packet(ROUTER_IP, GUEST_IP, ICMP, echo)));
+                return Out::Reply(frame(0x0800, &packet(ROUTER_IP, source, ICMP, echo)));
             }
             return Out::Nothing;
         }
@@ -177,6 +280,9 @@ impl Nat {
             return Out::Nothing;
         }
         let mut segment = segment.to_vec();
+        if protocol == TCP && self.answers(to, &segment) {
+            return Out::Send(packet(host, to, protocol, segment));
+        }
         // where the guest's port (or echo identifier) is
         let at = if protocol == ICMP { 4 } else { 0 };
         if protocol == ICMP && segment[0] != 8 {
@@ -188,7 +294,8 @@ impl Nat {
         Out::Send(packet(host, to, protocol, segment))
     }
 
-    /// An IPv4 packet that came for one of the guest's ports: the frame for the guest, if it answers a flow of it.
+    /// An IPv4 packet that came for the guest: the frame for it, if it answers a flow of it or belongs to a
+    /// connection that may come from outside.
     pub fn inbound(&mut self, body: &[u8]) -> Option<Vec<u8>> {
         let (protocol, source, to, segment) = parse(body)?;
         let good = match protocol {
@@ -199,6 +306,10 @@ impl Nat {
         if !good || protocol == ICMP && segment[0] != 0 {
             return None;
         }
+        if protocol == TCP && self.listen && reachable(be16(segment, 2)) {
+            let guest = self.address(to);
+            return self.accept(source, segment).then(|| frame(0x0800, &packet(source, guest, TCP, segment.to_vec())));
+        }
         let (at, remote_port) = if protocol == ICMP { (4, 0) } else { (2, be16(segment, 0)) };
         let port = be16(segment, at);
         let flow = self.flows.get(usize::from(port.checked_sub(PORTS.start)?))?;
@@ -207,13 +318,13 @@ impl Nat {
         }
         let mut segment = segment.to_vec();
         segment[at..at + 2].copy_from_slice(&flow.guest_port.to_be_bytes());
-        Some(frame(0x0800, &packet(source, GUEST_IP, protocol, segment)))
+        Some(frame(0x0800, &packet(source, self.address(to), protocol, segment)))
     }
 }
 
 /// Every address of the made-up network but the guest's own is the router.
-fn arp(body: &[u8]) -> Out {
-    if body.len() < 28 || body[..8] != [0, 1, 8, 0, 6, 4, 0, 1] || body[24..28] == GUEST_IP {
+fn arp(body: &[u8], own: Ip) -> Out {
+    if body.len() < 28 || body[..8] != [0, 1, 8, 0, 6, 4, 0, 1] || body[24..28] == GUEST_IP || body[24..28] == own {
         return Out::Nothing;
     }
     let mut p = alloc::vec![0, 1, 8, 0, 6, 4, 0, 2];
@@ -224,7 +335,7 @@ fn arp(body: &[u8]) -> Out {
 }
 
 /// Offers and confirms the one address.
-fn dhcp(message: &[u8], dns: Ip) -> Out {
+fn dhcp(message: &[u8], offered: Ip, dns: Ip) -> Out {
     if message.len() < 240 || message[0] != 1 || message[236..240] != [99, 130, 83, 99] {
         return Out::Nothing;
     }
@@ -253,7 +364,7 @@ fn dhcp(message: &[u8], dns: Ip) -> Out {
     reply[..4].copy_from_slice(&[2, 1, 6, 0]);
     reply[4..8].copy_from_slice(&message[4..8]); // transaction
     reply[10..12].copy_from_slice(&message[10..12]); // flags
-    reply[16..20].copy_from_slice(&GUEST_IP);
+    reply[16..20].copy_from_slice(&offered);
     reply[20..24].copy_from_slice(&ROUTER_IP);
     reply[28..44].copy_from_slice(&message[28..44]); // hardware address
     reply[236..240].copy_from_slice(&[99, 130, 83, 99]);

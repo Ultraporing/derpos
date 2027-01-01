@@ -104,3 +104,47 @@ fn the_address_comes_by_dhcp() {
     message.extend_from_slice(&[53, 200, 1]);
     assert!(matches!(nat.outbound(&framed(udp([0; 4], [255; 4], 68, 67, &message)), HOST, DNS), Out::Nothing));
 }
+
+const PEER: Ip = [10, 0, 2, 2];
+
+/// An IPv4 packet with a TCP segment that has `flags`.
+fn tcp(source: Ip, to: Ip, from_port: u16, to_port: u16, flags: u8) -> Vec<u8> {
+    let mut p = vec![0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0];
+    p.extend_from_slice(&source);
+    p.extend_from_slice(&to);
+    p.extend_from_slice(&from_port.to_be_bytes());
+    p.extend_from_slice(&to_port.to_be_bytes());
+    p.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0x50, flags, 0x10, 0, 0, 0, 0, 0]);
+    let check = sum(&[&source, &to, &[0, 6, 0, 20], &p[20..]]);
+    p[36..38].copy_from_slice(&check.to_be_bytes());
+    p
+}
+
+#[test]
+fn connections_from_outside_reach_only_a_guest_that_listens() {
+    let syn = tcp(PEER, HOST, 20, 3000, 0x02);
+    assert!(Nat::default().inbound(&syn).is_none());
+    let mut nat = Nat::listening();
+    // no connection without a request for one, and none on low ports or the translator's own
+    assert!(nat.inbound(&tcp(PEER, HOST, 20, 3000, 0x10)).is_none());
+    assert!(nat.inbound(&tcp(PEER, HOST, 20, 80, 0x02)).is_none());
+    assert!(nat.inbound(&tcp(PEER, HOST, 20, PORTS.start, 0x02)).is_none());
+    let frame = nat.inbound(&syn).unwrap();
+    assert_eq!(frame[14 + 16..14 + 20], HOST);
+    // the answer keeps the port and leaves from the host
+    let out = sent(&mut nat, tcp(HOST, PEER, 3000, 20, 0x12)).unwrap();
+    assert_eq!((&out[12..16], u16::from_be_bytes([out[20], out[21]])), (&HOST[..], 3000));
+    assert!(nat.inbound(&tcp(PEER, HOST, 20, 3000, 0x10)).is_some());
+    // what the guest opens itself goes through the translator's ports as ever
+    let out = sent(&mut nat, tcp(HOST, SERVER, 3000, 80, 0x02)).unwrap();
+    assert!(PORTS.contains(&u16::from_be_bytes([out[20], out[21]])));
+    // a flood of requests pushes out the half-open ones, not the open one
+    for from in 1000..2000 {
+        assert!(nat.inbound(&tcp(PEER, HOST, from, 3000, 0x02)).is_some());
+    }
+    assert!(nat.inbound(&tcp(PEER, HOST, 20, 3000, 0x10)).is_some());
+    assert!(nat.inbound(&tcp(PEER, HOST, 1000, 3000, 0x10)).is_none());
+    // after the guest's reset nothing more belongs to it
+    sent(&mut nat, tcp(HOST, PEER, 3000, 20, 0x04)).unwrap();
+    assert!(nat.inbound(&tcp(PEER, HOST, 20, 3000, 0x10)).is_none());
+}

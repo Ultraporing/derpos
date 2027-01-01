@@ -39,6 +39,7 @@ pub struct Parent {
 impl<H: Host> Dos<H> {
     /// The end of the running program: back to its parent, or the end of the whole run.
     pub(super) fn end_program(&mut self, code: u8) {
+        self.packet_program_ended();
         // a protected mode program that another one started: the parent goes on in real mode
         if self.dpmi.active && !self.parents.is_empty() && self.parents.len() == self.dpmi.depth {
             self.dpmi_leave();

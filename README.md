@@ -249,7 +249,7 @@ temporary file (`snapshot=on`).
 | `native <program> [args]`, `testreport [-o <file>] <program\|folder>...` | native DerpOS programs built with the SDK; `testreport` runs tests and writes a report without private data for an issue ([docs/sdk.md](docs/sdk.md)) |
 | `linux [-s <volume>] [--listen] <program> [args]` | start a program of an installed Linux with its libraries; `linux -l [part]` lists them ([docs/linux-programs.md](docs/linux-programs.md)) |
 | `limits [check \| program <MiB>\|all\|default]` | the bounds that come from this machine's RAM and devices, and the grant of memory per program ([docs/limits.md](docs/limits.md)) |
-| `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com`, `.exe` or batch file `.bat`/`.cmd`, whose programs run by kind) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V or VT-x, console programs so far; `docs/dos.md`) |
+| `dos [-n [--listen]] [-e NAME=value] [-a <floppy>] [-d <cd>] <program> [args]` (a `.com`, `.exe` or batch file `.bat`/`.cmd`, whose programs run by kind) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:; `-n`: network through a packet driver, `--listen`: other machines may connect to it) (AMD-V or VT-x, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `firmware [list \| get <name> [folder] \| licence <name> \| remove <name>]` | device firmware on request from linux-firmware, after you accept its licence (`docs/linux-drivers.md`) |

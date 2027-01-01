@@ -20,6 +20,8 @@ pub fn ephemeral_port() -> u16 {
 
 struct Capture {
     ports: Range<u16>,
+    /// Also TCP from other machines to ports the host does not use.
+    listen: bool,
     packets: VecDeque<Vec<u8>>,
 }
 
@@ -33,7 +35,7 @@ pub struct GuestLink {
 }
 
 impl GuestLink {
-    pub fn open(ports: Range<u16>) -> Result<GuestLink, &'static str> {
+    pub fn open(ports: Range<u16>, listen: bool) -> Result<GuestLink, &'static str> {
         let address = {
             let mut guard = NET.lock();
             let net = guard.as_mut().ok_or("no network card")?;
@@ -42,9 +44,9 @@ impl GuestLink {
         };
         let mut capture = CAPTURE.lock();
         if capture.is_some() {
-            return Err("another guest uses the network");
+            return Err("another guest or DOS program uses the network");
         }
-        *capture = Some(Capture { ports, packets: VecDeque::new() });
+        *capture = Some(Capture { ports, listen, packets: VecDeque::new() });
         Ok(GuestLink { address: Some(address) })
     }
 
@@ -90,8 +92,9 @@ impl Drop for GuestLink {
     }
 }
 
-/// Is this IPv4 packet one of the machine's? Then it is kept for it.
-pub(super) fn take(packet: &[u8]) -> bool {
+/// Is this IPv4 packet one of the machine's? Then it is kept for it. `peer`: it came from one other machine to this
+/// one; `host_uses(port, remote_port)`: the host listens on the port or has this connection there.
+pub(super) fn take(packet: &[u8], peer: bool, host_uses: impl Fn(u16, u16) -> bool) -> bool {
     let mut guard = CAPTURE.lock();
     let Some(capture) = guard.as_mut() else { return false };
     let header = usize::from(packet[0] & 15) * 4;
@@ -102,7 +105,12 @@ pub(super) fn take(packet: &[u8]) -> bool {
         1 if packet.get(header) == Some(&0) => port(4),
         _ => None,
     };
-    if !ours.is_some_and(|p| capture.ports.contains(&p)) {
+    let incoming = capture.listen && peer && packet[9] == 6;
+    let wanted = ours.is_some_and(|p| {
+        capture.ports.contains(&p)
+            || incoming && crate::vm::guest::nat_reachable(p) && port(0).is_some_and(|from| !host_uses(p, from))
+    });
+    if !wanted {
         return false;
     }
     if capture.packets.len() < WAITING {

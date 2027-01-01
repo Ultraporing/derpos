@@ -532,10 +532,14 @@ erase only its own text), and DR0-DR3 are swapped around every entry of this and
 kernel file and RAM disk are untrusted: every header field is bounds checked. With `-g` the guest has a frame buffer
 of its own RAM that the host only reads; with firmware the guest names its place through `fw_cfg` (the only thing it
 may write there), and a picture of another format, outside 320x200 to 1920x1200 or not wholly in the guest's RAM is
-not shown. With `-n` it has a network card whose frames a translator checks: it answers
+not shown. With `-n` it has a network card whose frames a translator checks (DOS programs with `dos -n` send
+their packet driver's frames through the same one): it answers
 ARP and DHCP itself and lets only TCP, UDP and echo out, from the host's address and a port range of its own; only
 answers to those come back, and the host, its link, multicast and broadcast are barred. The local network is reachable
-(that is what `-n` asks for). Not covered: side channels between guest
+(that is what `-n` asks for). `dos -n --listen` alone opens it from outside, for TCP: a SYN sent by one other
+machine to this machine's address, on a port from 1024 up that the host does not listen on or use, reaches the DOS
+program (the host then answers nothing there), and later segments only of such a connection, at most 64 of them (a
+flood pushes out the half-open ones first). The program's answers keep that port. Not covered: side channels between guest
 and host (no flushing of predictors or caches at exits beyond the processor's own).
 
 ## Sockets of Linux programs

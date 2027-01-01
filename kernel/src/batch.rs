@@ -124,6 +124,16 @@ impl Batch {
         &self.args
     }
 
+    /// The variables there are at the start.
+    pub fn seed(&mut self, variables: &[(String, String)]) {
+        self.vars = variables.iter().take(MAX_VARS).cloned().collect();
+    }
+
+    /// What `SET` has set, as (name, value).
+    pub fn variables(&self) -> &[(String, String)] {
+        &self.vars
+    }
+
     fn var(&self, name: &str) -> Option<&str> {
         self.vars.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }

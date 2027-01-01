@@ -13,14 +13,15 @@ pub struct Network {
 }
 
 impl Network {
-    pub fn open(wanted: bool) -> Result<Network, &'static str> {
+    /// `listen`: TCP connections from other machines reach it too.
+    pub fn open(wanted: bool, listen: bool) -> Result<Network, &'static str> {
         if !wanted {
             return Ok(Network { link: None, looked: 0 });
         }
         if !policy::refuse_unless(Right::Network) {
             return Err("the network is not allowed");
         }
-        GuestLink::open(NAT_PORTS).map(|link| Network { link: Some(link), looked: 0 })
+        GuestLink::open(NAT_PORTS, listen).map(|link| Network { link: Some(link), looked: 0 })
     }
 }
 
