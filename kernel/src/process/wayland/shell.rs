@@ -3,6 +3,7 @@
 use super::conn::{Conn, Object};
 use super::globals::unknown;
 use super::output;
+use super::popup::FAR;
 use super::surface::Role;
 use super::wire::{self, Args, Event, Fault};
 use super::*;
@@ -51,7 +52,8 @@ impl Conn {
             }
             2 => self.new_popup(id, surface, args)?,
             3 => {
-                let geometry = [args.int()?, args.int()?, args.int()?, args.int()?];
+                let mut near = || Ok::<_, Fault>(args.int()?.clamp(-FAR, FAR));
+                let geometry = [near()?, near()?, near()?, near()?];
                 if let Some(s) = self.surface(surface) {
                     s.geometry = (geometry[2] > 0 && geometry[3] > 0).then_some(geometry);
                 }

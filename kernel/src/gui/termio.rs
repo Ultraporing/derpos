@@ -26,6 +26,7 @@ impl Term {
 
 /// The most characters one paste types into a terminal.
 const PASTE: usize = 4096;
+const SPARE: usize = 32;
 
 impl Desktop<'_> {
     /// Runs a command line of the desktop itself on the worker task (`reboot` and `shutdown` on the desktop's CPU).
@@ -107,6 +108,9 @@ impl Desktop<'_> {
     /// A key for terminal `n`: to the program the explorer started there, else to the terminal's shell.
     pub(super) fn type_in_terminal(&mut self, n: usize, c: char) {
         self.out = n;
+        if c == '\x03' {
+            self.pasting = None;
+        }
         if let Some(id) = self.terms[n].job {
             // normally the keys of a window with a program go to the program directly (sync_focus)
             if c != '\x03' || !process::interrupt(Target::job(id)) {
@@ -129,11 +133,29 @@ impl Desktop<'_> {
         input::send_char(target, c);
     }
 
-    /// Types the clipboard's text (Ctrl+Shift+V, Shift+Insert), as much of it as a line editor takes at once.
+    /// Starts to type the clipboard's text (Ctrl+Shift+V, Shift+Insert) into terminal `n`.
     pub(super) fn paste_into_terminal(&mut self, n: usize) {
         let Some(text) = crate::clipboard::get() else { return };
-        for c in text.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).take(PASTE) {
+        let typed = text.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).take(PASTE);
+        self.pasting = Some((n, typed.collect()));
+    }
+
+    /// Types on what is pasted, as far as the queue of keys has room: none of it is pushed out.
+    pub(super) fn feed_paste(&mut self) {
+        let Some((n, mut text)) = self.pasting.take() else { return };
+        let target = match self.terms.get(n) {
+            Some(Term { job: Some(id), .. }) => Target::job(*id),
+            Some(Term { slot: Some(slot), .. }) => Target::console(*slot),
+            _ => return,
+        };
+        // some room stays for what is typed meanwhile
+        let Some(room) = input::room(target) else { return };
+        for _ in 0..room.saturating_sub(SPARE) {
+            let Some(c) = text.pop_front() else { return };
             self.type_in_terminal(n, c);
+        }
+        if !text.is_empty() {
+            self.pasting = Some((n, text));
         }
     }
 

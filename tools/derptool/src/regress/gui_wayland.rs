@@ -29,6 +29,14 @@ pub fn g_gui_wayland(r: &mut R) {
             "expect:wayland: button 272 up",
             "key:c",
             "expect:wayland: burst served",
+            // a grab without a fresh input serial is refused
+            "key:g",
+            "expect:wayland: popup done",
+            // a popup that gets a subsurface after its picture keeps both
+            "key:p",
+            "expect:wayland: popup composed",
+            "wait:1",
+            "screen:wayland-popup-parts:1280x800:FF00FF:2000",
             // the source goes: the clipboard keeps the text
             "expect:wayland: kept 'copied as text/plain",
             // Caps Lock switched while the terminal has the keyboard: the window hears it when it gets it back
@@ -58,12 +66,32 @@ pub fn g_gui_wayland(r: &mut R) {
             // the clipboard is one with that of Windows programs and of the terminal
             "type:run winstd.exe clipboard get",
             "expect:clipboard: got 'copied as text/plain",
+            "expect:clipboard: same memory true",
             "type:run winstd.exe clipboard set derpwindows",
             "expect:clipboard: set true",
             "wait:1",
             "key:shift-insert",
             "key:ret",
             "new:derpwindows",
+            // a paste longer than a queue of keys arrives from its start
+            "type:run winstd.exe clipboard long",
+            "expect:clipboard: set true",
+            "wait:1",
+            "key:shift-insert",
+            "wait:3",
+            "key:ret",
+            "new:headmark aaaaaaaaaa",
+            "new:aaaaaaaaaa tail",
+            // nothing is pasted past the start menu into the terminal under it
+            "move:47,785",
+            "click",
+            "wait:1",
+            "key:shift-insert",
+            "wait:1",
+            "key:esc",
+            "wait:1",
+            "type:echo unpasted",
+            "expect:> echo unpasted",
         ],
     );
     r.check("desktop: a Wayland client's window gets keys, pointer, clipboard and a new size", ok);
@@ -71,7 +99,7 @@ pub fn g_gui_wayland(r: &mut R) {
     let mut steps = steps.to_vec();
     steps.extend(["expect:wayland hostile: client limit"]);
     let (done, out) = r.gui("hostile", Some(&udisk), &steps);
-    let all = out.contains("wayland hostile: 19 of 19 refused")
+    let all = out.contains("wayland hostile: 21 of 21 refused")
         && out.contains("wayland hostile: pipe as pool true")
         && [
             "flood and a cut file true",

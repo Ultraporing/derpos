@@ -22,7 +22,7 @@ fn buffer(c: &mut Connection, words: [u32; 5]) {
 
 type Case = (&'static str, fn(&mut Connection));
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 21] = [
     ("length 4", |c| c.send_bytes(&[3, 0, 0, 0, 0, 0, 4, 0], None)),
     ("length 65535", |c| c.send_bytes(&[3, 0, 0, 0, 0, 0, 0xFF, 0xFF], None)),
     ("unknown object", |c| c.send(Message::new(999, 0))),
@@ -47,6 +47,19 @@ const CASES: [Case; 19] = [
             c.send(Message::new(COMPOSITOR, 0).uint(NEW + 2 * i));
             c.send(subsurface(NEW + 2 * i + 1, NEW + 2 * i, parent));
             parent = NEW + 2 * i;
+        }
+    }),
+    ("subsurface twice", |c| {
+        c.send(Message::new(COMPOSITOR, 0).uint(NEW));
+        c.send(subsurface(NEW + 1, NEW, SURFACE));
+        c.send(subsurface(NEW + 2, NEW, SURFACE));
+    }),
+    ("subsurfaces too deep from below", |c| {
+        let mut child = SURFACE;
+        for i in 0..12 {
+            c.send(Message::new(COMPOSITOR, 0).uint(NEW + 2 * i));
+            c.send(subsurface(NEW + 2 * i + 1, child, NEW + 2 * i));
+            child = NEW + 2 * i;
         }
     }),
     ("empty positioner", |c| {
@@ -107,6 +120,7 @@ pub fn run() {
     }
     println!("wayland hostile: {refused} of {} refused", CASES.len());
     println!("wayland hostile: pipe as pool {}", pipe_as_pool());
+    println!("wayland hostile: things far away {}", far_away());
     println!("wayland hostile: flood and a cut file {}", flood());
     println!("wayland hostile: keymaps never taken {}", keymaps());
     println!("wayland hostile: descriptors of one message {}", descriptors());
@@ -115,6 +129,34 @@ pub fn run() {
     println!("wayland hostile: windows of many connections {}", many_windows());
     println!("wayland hostile: reconnects {}", reconnects());
     println!("wayland hostile: client limit {}", client_limit());
+}
+
+/// Subsurfaces, a window geometry and a popup as far off as numbers go: nothing of them is shown, and nothing breaks.
+fn far_away() -> bool {
+    let Ok((mut c, _memory)) = client(4096) else { return false };
+    window_of(&mut c);
+    buffer(&mut c, [0, 16, 16, 64, 1]);
+    let (part, sub) = (NEW + 1, NEW + 2);
+    c.send(Message::new(COMPOSITOR, 0).uint(part));
+    c.send(subsurface(sub, part, SURFACE));
+    c.send(Message::new(sub, 5)); // desynchronized
+    c.send(Message::new(SURFACE, 1).uint(NEW).uint(0).uint(0));
+    c.send(Message::new(SURFACE, 6));
+    c.send(Message::new(part, 1).uint(NEW).uint(0).uint(0));
+    let (low, high) = (i32::MIN as u32, i32::MAX as u32);
+    for (x, y) in [(high, low), (low, high), (1000, 0), (0, 1000), (low, 0)] {
+        c.send(Message::new(sub, 1).uint(x).uint(y));
+        c.send(Message::new(part, 6));
+        c.send(Message::new(SURFACE, 6));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for geometry in [[high, high, 5, 5], [low, low, high, high]] {
+        let set = geometry.iter().fold(Message::new(XDG_SURFACE, 3), |m, &v| m.uint(v));
+        c.send(set);
+        c.send(Message::new(SURFACE, 6));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    answered(&mut c, 500)
 }
 
 fn pipe_as_pool() -> bool {

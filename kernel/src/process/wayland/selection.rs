@@ -34,6 +34,8 @@ struct Fetch {
     from: PipeEnd,
     data: Vec<u8>,
     until: u64,
+    /// `clipboard::generation` when it was asked for: a copy made since then wins.
+    generation: u64,
 }
 
 /// The clipboard's text on its way to a client.
@@ -90,10 +92,13 @@ impl Clipboard {
         fetch.data.extend_from_slice(&piece);
         let full = fetch.data.len() > clipboard::MOST;
         if full || closed && piece.is_empty() {
-            let data = core::mem::take(&mut fetch.data);
+            let (data, asked) = (core::mem::take(&mut fetch.data), fetch.generation);
             self.fetch = None;
             // the selection stays the client's, with all its types; the clipboard now has the same text
-            self.seen = clipboard::set(String::from_utf8_lossy(&data).into_owned());
+            let text = String::from_utf8_lossy(&data).into_owned();
+            if let Some(generation) = clipboard::set_if(asked, text) {
+                self.seen = generation;
+            }
         } else if cpu::ticks() > fetch.until {
             self.fetch = None;
         }
@@ -128,6 +133,9 @@ impl Server {
             return;
         }
         (self.clipboard.seen, self.clipboard.lost) = (generation, false);
+        if clipboard::get().is_none() {
+            self.clipboard.feeds.clear(); // emptied, perhaps by a logout: nothing of it goes on
+        }
         self.cancel_source(None);
         self.clipboard.selection = None;
         if let Some(text) = clipboard::get() {
@@ -175,6 +183,8 @@ impl Server {
         });
         self.cancel_source(source.map(|s| (id, s)));
         self.clipboard.fetch = None;
+        // what was set elsewhere before is older than this
+        self.clipboard.seen = clipboard::generation();
         let (Some(source), Some(types)) = (source, types) else {
             // the clipboard was cleared by whoever may
             self.clipboard.selection = None;
@@ -196,7 +206,8 @@ impl Server {
         let (from, into) = (PipeEnd::new(&pipe, false), OpenFile::of_pipe(PipeEnd::new(&pipe, true)));
         let Some(conn) = self.client(id) else { return };
         if conn.send_with(Event::new(source, 1).string(mime), into, conn::WAITING / 2) {
-            self.clipboard.fetch = Some(Fetch { from, data: Vec::new(), until: cpu::ticks() + PATIENCE });
+            let (until, generation) = (cpu::ticks() + PATIENCE, self.clipboard.seen);
+            self.clipboard.fetch = Some(Fetch { from, data: Vec::new(), until, generation });
         }
     }
 

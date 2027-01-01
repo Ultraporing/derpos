@@ -80,6 +80,7 @@ pub(super) struct State {
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
     cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
     clipboard_open: bool,
+    clipboard_copies: [(u64, u64); 2], // address and room of what GetClipboardData gave, narrow and wide
     key_mods: u8,                      // Shift, Ctrl and Alt of the last key message the program took
     focus_window: u32,                 // the window of that message or of `SetFocus`, for `GetFocus`
     notify: notifycalls::Ring,         // the structures of WM_NOTIFY (notifycalls.rs)

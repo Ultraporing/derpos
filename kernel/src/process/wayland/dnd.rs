@@ -283,7 +283,7 @@ impl Server {
         let icon = drag.icon?;
         let Some(Object::Surface(s)) = conn.objects.get(&icon) else { return None };
         (s.role == Role::Icon).then_some(())?;
-        Some((s.content.as_ref()?, x + s.position.0, y + s.position.1))
+        Some((s.content.as_ref()?, x.saturating_add(s.position.0), y.saturating_add(s.position.1)))
     }
 }
 

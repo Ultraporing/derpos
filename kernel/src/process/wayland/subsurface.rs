@@ -3,6 +3,7 @@
 
 use super::conn::{Conn, Object};
 use super::globals::unknown;
+use super::popup::FAR;
 use super::surface::Role;
 use super::wire::{self, Args, Fault};
 use super::*;
@@ -22,21 +23,25 @@ impl Conn {
                 if self.surface(surface).is_none() || self.surface(parent).is_none() {
                     return Err(bad());
                 }
-                // neither itself nor below itself, and not too deep
-                let mut at = parent;
-                for depth in 0.. {
-                    if at == surface || depth >= DEPTH {
+                // neither itself nor below itself, and not too deep with what already hangs on it
+                let (mut at, mut above) = (parent, 1);
+                loop {
+                    if at == surface || above > DEPTH {
                         return Err(bad());
                     }
                     match self.surface(at).map(|s| s.role) {
-                        Some(Role::Sub { parent, .. }) => at = parent,
+                        Some(Role::Sub { parent, .. }) => (at, above) = (parent, above + 1),
                         _ => break,
                     }
+                }
+                if above + self.height(surface, 0) > DEPTH {
+                    return Err(bad());
                 }
                 if self.surface(parent).is_some_and(|p| p.stack.len() > PARTS) {
                     return Err(wire::fault(id, wire::NO_MEMORY, "too many subsurfaces"));
                 }
-                if self.surface(surface).is_some_and(|s| s.xdg.is_some()) {
+                // once only: a surface in two stacks, or twice in one, would be drawn over and over
+                if self.surface(surface).is_some_and(|s| s.xdg.is_some() || s.role != Role::None) {
                     return Err(bad());
                 }
                 self.give_role(surface, Role::Sub { object: new, parent }, id)?;
@@ -77,7 +82,7 @@ impl Conn {
                 self.remove(id);
             }
             1 => {
-                let position = (args.int()?, args.int()?);
+                let position = (args.int()?.clamp(-FAR, FAR), args.int()?.clamp(-FAR, FAR));
                 if let Some(s) = self.surface(surface) {
                     s.position_pending = Some(position);
                 }
@@ -110,6 +115,13 @@ impl Conn {
             _ => return Err(unknown(id)),
         }
         Ok(())
+    }
+
+    /// How many levels of subsurfaces hang on a surface.
+    fn height(&mut self, id: u32, depth: usize) -> usize {
+        let parts = self.surface(id).map_or_else(Vec::new, |s| s.stack.clone());
+        let below = parts.into_iter().filter(|&part| part != id && depth < DEPTH);
+        below.map(|part| 1 + self.height(part, depth + 1)).max().unwrap_or(0)
     }
 
     /// After a surface's state was applied: its subsurfaces' places, and what synchronized ones committed.

@@ -16,7 +16,7 @@ const INVALID_POPUP_PARENT: u32 = 3;
 const NOT_THE_TOPMOST: u32 = 2;
 const INVALID_POSITIONER: u32 = 5;
 /// The farthest a positioner's numbers reach: sums of them fit.
-const FAR: i32 = 1 << 16;
+pub(super) const FAR: i32 = 1 << 16;
 
 /// Where a popup wants to be, relative to its parent's window.
 #[derive(Clone, Copy, Default)]
@@ -38,7 +38,9 @@ pub struct Popup {
     pub grab: bool,
     /// Done with: it is shown no longer and only waits to be destroyed.
     pub dismissed: bool,
-    /// The composed picture.
+    /// It has a picture and is not dismissed.
+    pub shown: bool,
+    /// The picture composed with its subsurfaces; a popup without any shows its surface's own.
     pub layer: Option<Image>,
 }
 
@@ -168,7 +170,8 @@ impl Conn {
         self.add(new, Object::Popup(surface))?;
         self.popups.push(surface);
         if let Some(s) = self.surface(surface) {
-            let popup = Popup { parent, positioner, place: [0; 4], grab: false, dismissed: false, layer: None };
+            let popup =
+                Popup { parent, positioner, place: [0; 4], grab: false, dismissed: false, shown: false, layer: None };
             (s.popup, s.configured) = (Some(alloc::boxed::Box::new(popup)), false);
         }
         Ok(())
@@ -193,9 +196,9 @@ impl Conn {
                 native::touch();
             }
             1 => {
-                let (_seat, _serial) = (args.uint()?, args.uint()?);
-                // only for the program the user works with
-                if self.focus.is_none() && self.pointed.is_none() {
+                let (_seat, serial) = (args.uint()?, args.uint()?);
+                // only for the program the user works with, and only for something the user just did there
+                if self.focus.is_none() && self.pointed.is_none() || !self.inputs.contains(&serial) {
                     self.dismiss(surface);
                 } else if let Some(popup) = self.popup_mut(surface) {
                     popup.grab = true;
@@ -282,15 +285,8 @@ impl Conn {
         let Some(s) = self.surface(surface) else { return };
         let (size, stack) = (s.size, s.stack.len());
         let Some(popup) = s.popup.as_mut() else { return };
-        popup.layer = None;
-        let Some((width, height)) = size.filter(|_| !popup.dismissed) else { return };
-        if stack < 2 {
-            let content = s.content.take();
-            if let Some(popup) = s.popup.as_mut() {
-                popup.layer = content;
-            }
-            return;
-        }
+        (popup.shown, popup.layer) = (size.is_some() && !popup.dismissed, None);
+        let Some((width, height)) = size.filter(|_| popup.shown && stack >= 2) else { return };
         let Some(mut image) = Image::clear(&account, width, height) else { return };
         self.draw_tree(&mut image, surface, 0, 0, 0);
         if let Some(popup) = self.popup_mut(surface) {
@@ -300,11 +296,7 @@ impl Conn {
 
     /// The popup whose grab holds: the newest.
     pub fn grabbing(&self) -> Option<u32> {
-        self.popups
-            .iter()
-            .rev()
-            .copied()
-            .find(|&s| self.popup_of(s).is_some_and(|p| p.grab && !p.dismissed && p.layer.is_some()))
+        self.popups.iter().rev().copied().find(|&s| self.popup_of(s).is_some_and(|p| p.grab && p.shown))
     }
 
     /// `popup_done` for the popup and those that hang on it, newest first.
@@ -312,7 +304,7 @@ impl Conn {
         let Some(Role::Popup(object)) = self.surface(surface).map(|s| s.role) else { return };
         let Some(popup) = self.popup_mut(surface).filter(|p| !p.dismissed) else { return };
         // first, so that no chain of popups can lead back here
-        (popup.dismissed, popup.layer) = (true, None);
+        (popup.dismissed, popup.shown, popup.layer) = (true, false, None);
         self.dismiss_children(surface);
         self.forget_surface(surface);
         self.send(Event::new(object, 1));
@@ -345,10 +337,11 @@ impl Conn {
     /// The picture of a popup that is shown, and where its corner lies on the screen.
     pub fn layer(&self, surface: u32) -> Option<(&Image, i32, i32)> {
         let Some(Object::Surface(s)) = self.objects.get(&surface) else { return None };
-        let image = s.popup.as_ref()?.layer.as_ref()?;
+        let popup = s.popup.as_ref().filter(|p| p.shown)?;
+        let image = popup.layer.as_ref().or(s.content.as_ref())?;
         let (x, y) = self.screen_place(surface)?;
         let (left, top) = s.origin();
-        Some((image, x - left, y - top))
+        Some((image, x.saturating_sub(left), y.saturating_sub(top)))
     }
 
     pub fn content(&self, surface: u32) -> Option<&Image> {

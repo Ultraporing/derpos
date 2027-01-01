@@ -141,7 +141,13 @@ impl Desktop<'_> {
     fn paste_chord(&mut self, key: &crate::input::KeyEvent) -> bool {
         let ctrl_v = key.mods.has(Mods::CTRL | Mods::SHIFT) && key.typed() == Some('\x16');
         let insert = key.mods.has(Mods::SHIFT) && crate::input::codes::set1(key) == INSERT;
-        if !key.pressed || !(ctrl_v || insert) || self.key_window().is_some() {
+        // a box or menu over the terminal has the keys
+        let covered = self.start.open
+            || self.notice.is_some()
+            || self.login.is_some()
+            || self.unlock_box_open()
+            || super::native_menu::shown().is_some();
+        if !key.pressed || !(ctrl_v || insert) || covered || self.key_window().is_some() {
             return false;
         }
         let Some(App::Terminal(n)) = self.windows.last().map(|w| w.app) else { return false };
@@ -182,6 +188,7 @@ impl Desktop<'_> {
             self.sync_focus(); // the event may have raised another window
             any = true;
         }
+        self.feed_paste();
         // one line of autorun.txt at a time, once the terminal is free for it
         if self.login.is_none() && input::focus() == Target::DESKTOP {
             while let Some(c) = input::script::next() {

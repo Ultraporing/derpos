@@ -32,17 +32,28 @@ impl Process {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// New memory of the program that holds the clipboard's text in `format`.
+    /// Memory of the program that holds the clipboard's text in `format`. One block for each encoding, used again
+    /// while the text fits and doubled when not: however often a program asks, it costs no more.
     fn clipboard_data(&mut self, format: u64) -> u64 {
         let Some(text) = clipboard::get() else { return 0 };
         let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
-        let bytes: Vec<u8> = if format == CF_UNICODETEXT {
+        let wide = format == CF_UNICODETEXT;
+        let bytes: Vec<u8> = if wide {
             text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
         } else {
             text.bytes().chain([0]).collect()
         };
-        let address = self.heap_alloc(bytes.len() as u64);
-        if address == 0 || self.copy_out(address, &bytes).is_err() {
+        let (mut address, mut room) = self.winx.clipboard_copies[usize::from(wide)];
+        if address == 0 || room < bytes.len() as u64 {
+            room = (bytes.len() as u64).next_power_of_two();
+            address = self.heap_alloc(room);
+            if address == 0 {
+                return 0;
+            }
+            self.winx.clipboard_copies[usize::from(wide)] = (address, room);
+        }
+        self.store_qword(address - 16, bytes.len() as u64); // GlobalSize
+        if self.copy_out(address, &bytes).is_err() {
             return 0;
         }
         address

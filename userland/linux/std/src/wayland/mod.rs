@@ -3,6 +3,7 @@
 //! `hello-std wayland hostile`: what a broken or hostile client sends, each answered by an error.
 
 mod hostile;
+mod popup;
 mod wire;
 
 use wire::{Connection, Message};
@@ -116,8 +117,12 @@ fn window() -> Result<(), String> {
     c.send_with(Message::new(SHM, 0).uint(POOL).uint(8 << 20), pool.file);
     let mut window = Window { size: (320, 200), buffer: 0, pool, keys: 0, locked: 0 };
     let (mut offer, mut gone) = (0, false);
+    let mut popups = popup::Popups::default();
     loop {
         let event = c.receive()?;
+        if popups.event(&mut c, &event) {
+            continue;
+        }
         let mut args = event.args();
         match (event.object, event.opcode) {
             (TOPLEVEL, 0) => {
@@ -139,6 +144,10 @@ fn window() -> Result<(), String> {
                 let (serial, _, key, down) = (args.uint(), args.uint(), args.uint(), args.uint());
                 println!("wayland: key {key} {}", if down != 0 { "down" } else { "up" });
                 window.keys += 1;
+                // P: a popup that gets a subsurface; G: a popup whose grab no input is behind
+                if down != 0 && (key == 25 || key == 34) {
+                    popups.open(&mut c, key == 34);
+                }
                 // C copies: this client offers text, is offered it back and reads it through a pipe
                 if key == 46 && down != 0 {
                     c.send(Message::new(DATA_MANAGER, 0).uint(SOURCE));
@@ -153,7 +162,10 @@ fn window() -> Result<(), String> {
                     println!("wayland: locked {locked}");
                 }
             }
-            (POINTER, 0) => println!("wayland: pointer entered"),
+            (POINTER, 0) => {
+                println!("wayland: pointer entered");
+                popups.far_cursor(&mut c, args.uint());
+            }
             (POINTER, 3) => {
                 let (_, _, button, down) = (args.uint(), args.uint(), args.uint(), args.uint());
                 println!("wayland: button {button} {}", if down != 0 { "down" } else { "up" });

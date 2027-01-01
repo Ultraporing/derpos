@@ -130,6 +130,8 @@ pub struct Conn {
     /// The pointer buttons held, and the serial and surface of the last press.
     pub held: u32,
     pub press: Option<(u32, u32)>,
+    /// The serials of the last keys and buttons.
+    pub inputs: [u32; 8],
     pub cursor: Option<Cursor>,
     /// Surfaces that are popups, in the order they were made.
     pub popups: Vec<u32>,
@@ -165,6 +167,7 @@ impl Conn {
             pointed: None,
             held: 0,
             press: None,
+            inputs: [0; 8],
             cursor: None,
             popups: Vec::new(),
             work: (0, 0),

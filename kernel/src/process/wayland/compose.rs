@@ -57,10 +57,14 @@ impl Image {
         let (left, top) = (x.max(0), y.max(0));
         let right = x.saturating_add(over.width).min(self.width);
         let bottom = y.saturating_add(over.height).min(self.height);
+        // wholly beside the picture
+        if right <= left || bottom <= top {
+            return;
+        }
         for row in top..bottom {
             let from = ((row - y) * over.width + left - x) as usize;
             let to = (row * self.width + left) as usize;
-            let count = (right - left).max(0) as usize;
+            let count = (right - left) as usize;
             for (out, &source) in self.pixels[to..to + count].iter_mut().zip(&over.pixels[from..from + count]) {
                 *out = over_pixel(source, *out);
             }

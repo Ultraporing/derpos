@@ -121,6 +121,8 @@ struct Desktop<'a> {
     login: Option<login::LoginScreen>,    // covers everything while the DerpOS login is on and nobody is in
     wallpaper: rat::Wallpaper,
     quit: bool,
+    /// The terminal that is being pasted into, and what is still to type.
+    pasting: Option<(usize, alloc::collections::VecDeque<char>)>,
 }
 
 impl Desktop<'_> {
@@ -433,6 +435,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             crate::process::screen_changing();
             crate::process::screen_lost();
             let mut desktop = Desktop {
+                pasting: None,
                 canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
                 files,
                 runtime,

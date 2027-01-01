@@ -3,6 +3,7 @@
 //! surface under it, and while a button is held the one it went down in.
 
 use super::conn::{Conn, Object};
+use super::popup::FAR;
 use super::surface::Role;
 use super::wire::{self, Args, Event, Fault};
 use super::*;
@@ -72,6 +73,12 @@ impl Conn {
         self.ids(|o| matches!(o, Object::Surface(s) if s.window == Some(window))).first().copied()
     }
 
+    /// The serial of a key or button the client is told of: what it may ask a popup grab with.
+    fn used(&mut self, serial: u32) {
+        self.inputs.rotate_right(1);
+        self.inputs[0] = serial;
+    }
+
     /// The surface is gone: it has no keyboard or pointer any more.
     pub fn forget_surface(&mut self, id: u32) {
         self.focus = self.focus.filter(|&f| f != id);
@@ -85,7 +92,7 @@ impl Conn {
         match opcode {
             0 => {
                 let (_serial, surface) = (args.uint()?, args.uint()?);
-                let hotspot = (args.int()?, args.int()?);
+                let hotspot = (args.int()?.clamp(-FAR, FAR), args.int()?.clamp(-FAR, FAR));
                 if surface != 0 {
                     if self.surface(surface).is_none() {
                         return Err(wire::fault(id, wire::INVALID_OBJECT, "not a surface"));
@@ -109,7 +116,8 @@ impl Conn {
         if let Some(cursor) = &mut self.cursor
             && cursor.surface == Some(surface)
         {
-            cursor.hotspot = (cursor.hotspot.0.saturating_sub(dx), cursor.hotspot.1.saturating_sub(dy));
+            let moved = |at: i32, by: i32| at.saturating_sub(by).clamp(-FAR, FAR);
+            cursor.hotspot = (moved(cursor.hotspot.0, dx), moved(cursor.hotspot.1, dy));
         }
     }
 
@@ -269,6 +277,7 @@ impl Conn {
         }
         for keyboard in self.keyboards() {
             let serial = self.next_serial();
+            self.used(serial);
             self.send(Event::new(keyboard, 3).uint(serial).uint(now()).uint(code.into()).uint(down.into()));
             if changed {
                 self.send_modifiers(keyboard);
@@ -341,6 +350,7 @@ impl Conn {
         self.held = if down { self.held | bit } else { self.held & !bit };
         for pointer in self.pointers() {
             let serial = self.next_serial();
+            self.used(serial);
             if down {
                 self.press = Some((serial, surface));
             }

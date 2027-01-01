@@ -143,6 +143,7 @@ pub const LOGIN: Group = Group {
         "login: a second login is refused until logout",
         "login: user list needs the session",
         "login: logout ends the session",
+        "login: the clipboard is empty for the next session",
         "login: logout ends the session's programs",
         "login: after logout everything is refused again, scripts included",
         "login: more accounts; passwd asks for the old password and changes it",

@@ -214,6 +214,7 @@ pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
         }
     })?;
     *STATE.lock().user_mut() = Some(String::from(name));
+    crate::clipboard::set(String::new()); // what someone else copied is not the new user's to paste
     Ok(())
 }
 
@@ -224,7 +225,11 @@ pub fn confirm(password: &secret::Secret) -> Result<(), LoginError> {
 
 /// Ends the session. True if there was one.
 pub fn logout() -> bool {
-    STATE.lock().user_mut().take().is_some()
+    let had = STATE.lock().user_mut().take().is_some();
+    if had {
+        crate::clipboard::set(String::new());
+    }
+    had
 }
 
 /// The login state in words, for `security` and `whoami`.

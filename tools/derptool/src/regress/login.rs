@@ -123,12 +123,14 @@ pub fn g_login(r: &mut R) {
     s.c("echo -");
     let list1 = s.c("user list");
     s.c("run musl.elf sleep 60 &");
+    s.c("run winstd.exe clipboard set alicesclip");
     let logout = s.c("logout");
     s.c("sleep 2");
     let after: Vec<usize> = ["mount d0p1", "ls", "ds S.DS", "./S.DS", "echo hi > x.txt"].map(|c| s.c(c)).to_vec();
     let who_out = s.c("whoami");
     s.c("sleep 2");
     let back = s.login("alice", PW);
+    let pasted = s.c("run winstd.exe clipboard get");
     let jobs_out = s.c("ps");
     let bob = s.typed("user add bob", &[(NEW, BOB), (AGAIN, BOB)]);
     let list2 = s.c("user list");
@@ -192,6 +194,7 @@ pub fn g_login(r: &mut R) {
     );
     r.check("login: a second login is refused until logout", b1[twice].contains("is logged in"));
     r.check("login: user list needs the session", b1[list1].contains("alice"));
+    r.check("login: the clipboard is empty for the next session", b1[pasted].contains("clipboard: got ''"));
     r.check("login: logout ends the session's programs", !b1[jobs_out].contains("running"));
     r.check(
         "login: logout ends the session",

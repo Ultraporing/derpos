@@ -1,4 +1,4 @@
-//! `winstd clipboard set <text>` and `winstd clipboard get`: the clipboard of user32, which is DerpOS's.
+//! `winstd clipboard set <text>`, `winstd clipboard long` (more than a queue of keys holds) and `winstd clipboard get`: the clipboard of user32, which is DerpOS's.
 
 use core::ffi::c_void;
 
@@ -54,9 +54,28 @@ fn get() -> Option<String> {
     }
 }
 
+/// Asking again and again takes no new memory.
+fn same_memory() -> bool {
+    // SAFETY: the clipboard is open while the handles are asked for
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return false;
+        }
+        let first = GetClipboardData(CF_UNICODETEXT);
+        let same = (0..1000).all(|_| GetClipboardData(CF_UNICODETEXT) == first);
+        CloseClipboard() != 0 && same
+    }
+}
+
 pub fn run(args: &[String]) {
     match args {
         [set_word, text] if set_word == "set" => println!("clipboard: set {}", set(text)),
-        _ => println!("clipboard: got '{}'", get().unwrap_or_default()),
+        [long] if long == "long" => {
+            println!("clipboard: set {}", set(&format!("echo headmark {} tail", "a".repeat(600))))
+        }
+        _ => {
+            println!("clipboard: got '{}'", get().unwrap_or_default());
+            println!("clipboard: same memory {}", same_memory());
+        }
     }
 }
