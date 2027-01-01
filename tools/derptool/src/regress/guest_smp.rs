@@ -31,10 +31,10 @@ fn write(register: u16, value: u32) -> Vec<u8> {
     out
 }
 
-/// Starts processor 1, which prints A and halts; then halts.
+/// Starts processor 1, which prints # and halts; then halts. No command line and no message has a #.
 pub(super) fn started() -> Vec<u8> {
-    // mov dx,0x3F8; mov al,'A'; out dx,al; cli; hlt
-    let mut code = place([0xBA, 0xF8, 0x03, 0xB0, b'A', 0xEE, 0xFA, 0xF4]);
+    // mov dx,0x3F8; mov al,'#'; out dx,al; cli; hlt
+    let mut code = place([0xBA, 0xF8, 0x03, 0xB0, b'#', 0xEE, 0xFA, 0xF4]);
     code.extend(write(0x310, 1 << 24));
     code.extend(write(0x300, 0xC500));
     code.extend(write(0x300, 0x4608));
@@ -110,7 +110,7 @@ pub(super) fn run(r: &mut R) {
         ],
     );
     o.0.iter().for_each(|t| eprintln!("=====\n{t}"));
-    r.check(NAMES[0], o[3].contains("A") && o[3].contains("guest: the guest halted for good"));
+    r.check(NAMES[0], o[3].contains('#') && o[3].contains("guest: the guest halted for good"));
     r.check(NAMES[1], o[4].contains("guest: stopped by the user"));
     r.check(NAMES[2], o[5].contains("usage: guest") && o[6].contains("usage: guest"));
     r.check(NAMES[5], [&o[1], &o[2]].iter().all(|t| t.contains("guest: the guest halted for good")));

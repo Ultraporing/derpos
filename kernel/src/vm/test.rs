@@ -46,7 +46,6 @@ fn run() -> Result<(), &'static str> {
                 return if stored && written == [0x45, 0x23, 0x99] { Ok(()) } else { Err("wrong results") };
             }
             Exit::Out { .. } | Exit::In { .. } => return Err("unexpected port access"),
-            Exit::TaskSwitch => return Err("unexpected task switch"),
             Exit::Other(code) => {
                 println!("exit code {code:#x}");
                 return Err("unexpected exit");

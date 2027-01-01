@@ -303,6 +303,16 @@ impl Hardware for Vmx {
         ss.rights = ss.rights & !(3 << 5) | u32::from(level & 3) << 5;
     }
 
+    fn load_task_state(&mut self, flags: u64, pdpte: Option<[u64; 4]>, trap: bool) {
+        self.guest.rflags = flags;
+        if let Some(entries) = pdpte {
+            self.guest.pdpte = entries;
+        }
+        self.guest.dr7 &= !0x155; // the local breakpoint enables belong to the old task
+        self.guest.dr6 |= u64::from(trap) << 15;
+        self.guest.interruptibility &= !BY_STI_OR_MOV;
+    }
+
     fn shadow(&self) -> bool {
         self.guest.interruptibility & BY_STI_OR_MOV != 0
     }

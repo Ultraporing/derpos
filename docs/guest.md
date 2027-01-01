@@ -147,15 +147,18 @@ incoming connections and IPv6 for the network, AMD-Vi and VT-d with device passt
 
 ## Intel VT-x
 
-Hardware task switches (32 bit task gates, `TR` loads by `JMP`/`CALL`) always leave a VT-x guest and are not carried
-out: the guest is ended with a message. AMD-V carries them out itself.
+Hardware task switches (task gates, `JMP`, `CALL` and `IRET` to a TSS) always leave a VT-x guest. The host carries them
+out as the processor manuals say (`vm/hv/task.rs`): 16 and 32 bit TSSes, busy and NT bits, the faults of the checks
+(before the switch in the old task, after it in the new one), error codes on the new stack, the T bit, virtual 8086
+tasks. Not done: the accessed and dirty bits of the page tables for the TSS. AMD-V carries switches out itself.
 
 QEMU's TCG does not emulate VMX, so VT-x is tested in [Bochs](https://github.com/bochs-emu/Bochs), which does: set
 `BOCHS_DIR` to the folder of a Bochs that has `bochs` and `RELEASEX64_OVMF.fd` (the Windows release does) and run
 `derptool regress --only vtx`; without it the group is skipped. `derptool bochs --work <dir> [--disk image] command...`
 boots the built kernel there and types the commands; on Windows Bochs runs on a desktop of its own, so none of its
 dialogs appears. Tried there: `vmtest`, the DOS and DPMI test programs, the misbehaving kernel images, a guest that
-spins with interrupts off, Alpine Linux on four processors (one taken offline and started again, reboot; with the
+spins with interrupts off, hardware task switches (also on Bochs' AMD-V model, by hand; QEMU's AMD-V emulation
+hangs where a switch faults after it), Alpine Linux on four processors (one taken offline and started again, reboot; with the
 kernel of `derptool linuxvm`), and by hand OVMF with four processors to its shell. Not tried: real Intel hardware.
 
 Every entry ends after 10 ms at the latest (the VMX preemption timer, where the processor has one). The host's own

@@ -5,7 +5,7 @@ use super::Vmx;
 use super::caps::read;
 use super::fields::*;
 use super::guest::{CR0_NE, CR4_HIDDEN, CR4_PKE};
-use crate::vm::hv::{Event, Hardware, Io, Reason, Registers};
+use crate::vm::hv::{Event, Hardware, Io, Reason, Registers, TaskSource, TaskSwitch};
 use core::arch::asm;
 
 const INTERRUPTIBILITY_NMI: u32 = 1 << 3;
@@ -23,6 +23,10 @@ impl Vmx {
             crate::println!("[VT-x: the guest's state is invalid, exit reason {}]", reason & 0xFFFF);
             return Reason::Other(reason.into());
         }
+        // what a task gate was invoked by is consumed by the switch, not delivered again
+        if reason & 0xFFFF == 9 {
+            return self.task_switch(qualification);
+        }
         self.keep_cut_event(qualification);
         match reason & 0xFFFF {
             0 => self.exception(qualification),
@@ -39,7 +43,6 @@ impl Vmx {
                 self.nmi_window = false;
                 Reason::NmiWindow
             }
-            9 => Reason::TaskSwitch,
             10 => Reason::Cpuid,
             12 => Reason::Halt,
             13 => Reason::CacheDrop,
@@ -68,6 +71,24 @@ impl Vmx {
             55 => Reason::Xsetbv,
             code => Reason::Other(code.into()),
         }
+    }
+
+    fn task_switch(&mut self, qualification: u64) -> Reason {
+        let source = match qualification >> 30 & 3 {
+            0 => TaskSource::Call,
+            1 => TaskSource::Iret,
+            2 => TaskSource::Jump,
+            _ => TaskSource::Gate,
+        };
+        let cut = read(CUT_EVENT) as u32;
+        let event = (source == TaskSource::Gate && cut >> 31 != 0).then(|| (cut, read(CUT_ERROR_CODE) as u32));
+        // an NMI through a gate blocks the next ones, an IRET ends that
+        if event.is_some_and(|(info, _)| info >> 8 & 7 == 2) {
+            self.guest.interruptibility |= INTERRUPTIBILITY_NMI;
+        } else if source == TaskSource::Iret {
+            self.guest.interruptibility &= !INTERRUPTIBILITY_NMI;
+        }
+        Reason::TaskSwitch(TaskSwitch { selector: qualification as u16, source, event, length: self.length })
     }
 
     /// An event whose delivery the exit cut off is put in again; an IRET that faulted has not ended the NMI.

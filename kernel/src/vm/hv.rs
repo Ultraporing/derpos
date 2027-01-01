@@ -3,6 +3,7 @@
 //! XCR0 and debug address registers) is swapped here.
 
 mod long;
+pub mod task;
 mod world;
 
 use super::memory::Block;
@@ -54,12 +55,33 @@ pub enum Reason {
     Undefined,
     /// Triple fault.
     Shutdown,
-    /// A hardware task switch, which the processor leaves to the host (VT-x).
-    TaskSwitch,
+    /// A hardware task switch, which the processor leaves to the host (VT-x); `task::switch` carries it out.
+    TaskSwitch(TaskSwitch),
     /// #MC while the guest ran: the host's hardware failed (`run_raw` stops the host).
     MachineCheck,
     /// Anything else, by the vendor's exit code.
     Other(u64),
+}
+
+/// What asked for a task switch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TaskSource {
+    Call,
+    Iret,
+    Jump,
+    /// A task gate of the IDT.
+    Gate,
+}
+
+#[derive(Clone, Copy)]
+pub struct TaskSwitch {
+    /// Of the new task's TSS.
+    pub selector: u16,
+    pub source: TaskSource,
+    /// The event that came through the task gate: the vendor's information word (VT-x layout) and error code.
+    pub event: Option<(u32, u32)>,
+    /// Of the instruction that asked.
+    pub length: u64,
 }
 
 /// An `IN` or `OUT` that left the guest.
@@ -119,6 +141,9 @@ pub trait Hardware: Send {
     fn set_pat(&mut self, value: u64);
     fn cpl(&self) -> u8;
     fn set_cpl(&mut self, level: u8);
+    /// What only a task switch carried out by the host writes (VT-x): EFLAGS with VM, the PAE page directory pointers,
+    /// the debug registers a switch changes (`trap`: the new TSS asks for a debug trap).
+    fn load_task_state(&mut self, _flags: u64, _pdpte: Option<[u64; 4]>, _trap: bool) {}
 
     /// STI or a load of SS keeps interrupts out for one instruction.
     fn shadow(&self) -> bool;

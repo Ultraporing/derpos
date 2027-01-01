@@ -18,7 +18,7 @@ const CHECKS: [&str; 7] = [
 ];
 
 /// (name on the disk, code, what its output has).
-const DOS: [(&str, &[u8], &str); 13] = [
+const DOS: [(&str, &[u8], &str); 14] = [
     ("T1.COM", T1, "exit code 7"),
     ("T2.COM", T2, "Hello from FAT32!"),
     ("T3.COM", T3, "Timer ticks arrived"),
@@ -32,6 +32,8 @@ const DOS: [(&str, &[u8], &str); 13] = [
     ("T26.COM", T26, "exit code 16"),
     ("T28.COM", T28, "exit code 33"),
     ("T21.COM", T21, "exit code 192"),
+    // hardware task switches, which the host carries out on VT-x
+    ("T53.COM", T53, "exit code 255"),
 ];
 
 /// (made-up kernel of the `guest` group, what the output of running it has).
@@ -171,7 +173,7 @@ pub fn g_vtx(r: &mut R) {
     r.check(
         CHECKS[5],
         spin.contains("guest: stopped by the user")
-            && two.contains('A')
+            && two.contains('#')
             && two.contains("guest: the guest halted for good"),
     );
 

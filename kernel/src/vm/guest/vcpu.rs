@@ -6,7 +6,7 @@ use super::apic::Apic;
 use super::lapics::{Events, NOWHERE};
 use super::mtrr::Mtrr;
 use super::{Machine, Outside, apic};
-use crate::vm::hv::{Control, Reason, Registers};
+use crate::vm::hv::{self, Control, Reason, Registers};
 use crate::{cpu, task};
 use alloc::format;
 use alloc::string::String;
@@ -295,7 +295,10 @@ impl Vcpu {
             Reason::Shutdown => return Err("the guest reset the processor".into()),
             Reason::Xsetbv => self.xsetbv(),
             Reason::MemoryFault { address, error, fetch, walk } => self.memory_fault(address, error, fetch || walk)?,
-            Reason::TaskSwitch => return Err("the guest switched tasks in hardware, which is not carried out".into()),
+            Reason::TaskSwitch(switch) => {
+                let space = self.shared.ram.space();
+                hv::task::switch(&mut self.control, &mut self.registers, &space, &switch)?;
+            }
             // `run_raw` does not come back from it
             Reason::MachineCheck => {}
             Reason::Other(code) => return Err(format!("unsupported exit {code:#x} at {:#x}", self.control.rip_full())),
