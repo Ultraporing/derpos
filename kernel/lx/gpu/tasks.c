@@ -55,10 +55,17 @@ int hmm_range_fault(struct hmm_range *range)
 }
 EXPORT_SYMBOL(hmm_range_fault);
 
-// no reference to a program's memory is ever handed out, so none is dropped
+// NVIDIA's unified memory asks for this one; refused like the one above, so it watches no memory
+int __mmu_notifier_register(struct mmu_notifier *subscription, struct mm_struct *mm)
+{
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(__mmu_notifier_register);
+
+// the last user of an address space is gone (mmdrop): it was made with kmalloc
 void __mmdrop(struct mm_struct *mm)
 {
-	WARN_ON_ONCE(1);
+	kfree(mm);
 }
 EXPORT_SYMBOL(__mmdrop);
 

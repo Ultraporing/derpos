@@ -85,6 +85,13 @@ long get_user_pages_remote(struct mm_struct *mm, unsigned long start, unsigned l
 }
 EXPORT_SYMBOL(get_user_pages_remote);
 
+long pin_user_pages_remote(struct mm_struct *mm, unsigned long start, unsigned long count, unsigned int flags,
+			   struct page **pages, int *locked)
+{
+	return get_user_pages_remote(mm, start, count, flags, pages, locked);
+}
+EXPORT_SYMBOL(pin_user_pages_remote);
+
 void unpin_user_pages_dirty_lock(struct page **pages, unsigned long count, bool dirty)
 {
 	unsigned long i;
