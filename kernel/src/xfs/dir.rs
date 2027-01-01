@@ -21,7 +21,7 @@ impl Xfs {
                 at += length + self.ftype as usize;
                 let number = if width == 8 { be64(d, at)? } else { be32(d, at)? as u64 };
                 at += width;
-                out.push((String::from_utf8_lossy(name).into_owned(), number));
+                crate::fs::push_entry(&mut out, (crate::fs::entry_name(name)?, number))?;
             }
             return Ok(out);
         }
@@ -78,7 +78,7 @@ impl Xfs {
                 let number = be64(block, at)?;
                 let name_length = *block.get(at + 8).ok_or(BAD)? as usize;
                 let name = block.get(at + 9..at + 9 + name_length).ok_or(BAD)?;
-                out.push((String::from_utf8_lossy(name).into_owned(), number));
+                crate::fs::push_entry(&mut out, (crate::fs::entry_name(name)?, number))?;
                 at += (8 + 1 + name_length + self.ftype as usize + 2).next_multiple_of(8);
             }
         }

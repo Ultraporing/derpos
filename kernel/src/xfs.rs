@@ -100,8 +100,12 @@ impl Xfs {
         // the volume reads whole 512 byte sectors
         let first = offset / 512;
         let skip = (offset % 512) as usize;
+        // whole sectors go straight to the caller: a piece may be as large as a file
+        if skip == 0 && out.len() % 512 == 0 {
+            return self.volume.read(first, out);
+        }
         let sectors = (skip + out.len()).div_ceil(512);
-        let mut buffer = alloc::vec![0u8; sectors * 512];
+        let mut buffer = crate::mem::file_buffer(sectors * 512)?;
         self.volume.read(first, &mut buffer)?;
         out.copy_from_slice(&buffer[skip..skip + out.len()]);
         Ok(())
@@ -129,8 +133,11 @@ impl Xfs {
     fn write_raw(&self, offset: u64, data: &[u8]) -> Result<()> {
         let first = offset / 512;
         let skip = (offset % 512) as usize;
+        if skip == 0 && data.len() % 512 == 0 {
+            return self.volume.write(first, data);
+        }
         let sectors = (skip + data.len()).div_ceil(512);
-        let mut buffer = alloc::vec![0u8; sectors * 512];
+        let mut buffer = crate::mem::file_buffer(sectors * 512)?;
         if skip != 0 || data.len() % 512 != 0 {
             self.volume.read(first, &mut buffer)?;
         }

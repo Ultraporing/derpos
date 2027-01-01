@@ -49,13 +49,13 @@ pub struct Report {
 }
 
 /// One state the disk can be left in: the first `whole` events, then some of the writes after them.
-struct Cut {
-    whole: usize,
-    also: Vec<(usize, usize)>,
-    what: &'static str,
+pub(crate) struct Cut {
+    pub whole: usize,
+    pub also: Vec<(usize, usize)>,
+    pub what: &'static str,
 }
 
-fn cuts(events: &[Event]) -> Vec<Cut> {
+pub(crate) fn cuts(events: &[Event]) -> Vec<Cut> {
     let mut out = Vec::new();
     let mut start = 0;
     while start < events.len() {
@@ -89,7 +89,7 @@ fn cuts(events: &[Event]) -> Vec<Cut> {
 
 /// The cuts to try: of every kind between every two flushes about the same number, the first and the last of each
 /// among them.
-fn sample(all: &[Cut], per_change: usize) -> Vec<usize> {
+pub(crate) fn sample(all: &[Cut], per_change: usize) -> Vec<usize> {
     let mut kinds: BTreeMap<(usize, &str), Vec<usize>> = BTreeMap::new();
     for (n, cut) in all.iter().enumerate() {
         kinds.entry((cut.whole, cut.what)).or_default().push(n);
@@ -103,7 +103,7 @@ fn sample(all: &[Cut], per_change: usize) -> Vec<usize> {
     out.into_iter().collect()
 }
 
-fn apply(disk: &mut Disk, event: &Event, sectors: usize) {
+pub(crate) fn apply(disk: &mut Disk, event: &Event, sectors: usize) {
     if let Event::Write { lba, data } = event {
         disk.patch(*lba, &data[..sectors * 512]);
     }
@@ -124,6 +124,39 @@ fn differences(tree: &Tree, old: &Tree, new: &Tree) -> String {
         out.push("a mix of the old and the new state".into());
     }
     out.join("; ")
+}
+
+/// A power cut while a journal is replayed: the next writing mount must end where the whole replay ended, and a
+/// read-only mount must refuse the volume or show a whole state, never half of one.
+fn replay_cuts(mount: Mount, disk: &Disk, events: &[Event], done: &Tree, whole: [&Tree; 2]) -> Option<String> {
+    let all = cuts(events);
+    for n in sample(&all, 12) {
+        let cut = &all[n];
+        let mut state = disk.clone();
+        let sectors = |i: usize| match &events[i] {
+            Event::Write { data, .. } => data.len() / 512,
+            Event::Flush => 0,
+        };
+        for i in 0..cut.whole {
+            apply(&mut state, &events[i], sectors(i));
+        }
+        for &(i, sectors) in &cut.also {
+            apply(&mut state, &events[i], sectors);
+        }
+        if let Ok(read) = walk::read(mount, &state)
+            && !whole.contains(&&read)
+        {
+            return Some(format!("replay cut {n} ({}): a read-only mount shows a mix", cut.what));
+        }
+        let volume = Volume::new(state);
+        if let Err(e) = mount(&volume, true) {
+            return Some(format!("replay cut {n} ({}): refused: {e}", cut.what));
+        }
+        if walk::read(mount, &volume.disk.lock().unwrap()).ok().as_ref() != Some(done) {
+            return Some(format!("replay cut {n} ({}): another state after the next replay", cut.what));
+        }
+    }
+    None
 }
 
 pub fn run(fs_name: &str, mount: Mount, image: &[u8], settings: &Settings) -> Result<Report, String> {
@@ -193,10 +226,19 @@ pub fn run(fs_name: &str, mount: Mount, image: &[u8], settings: &Settings) -> Re
             // what may still be written must be sound
             let watch = Watch::new(Step::Cut, report.cuts as u64);
             let written = state.writes;
+            let before_mount = state.clone();
             let mounted = Volume::new(state);
+            let replay = Arc::new(Mutex::new(Vec::new()));
+            mounted.disk.lock().unwrap().log = Some(replay.clone());
             let writable = mount(&mounted, true).map(|found| found.is_some());
             // a writing mount replays a journal: look at what it leaves
             let tree = walk::read(mount, &mounted.disk.lock().unwrap());
+            let replay = std::mem::take(&mut *replay.lock().unwrap());
+            if let (false, Ok(done)) = (replay.is_empty(), &tree)
+                && let Some(wrong) = replay_cuts(mount, &before_mount, &replay, done, [&old, &new])
+            {
+                report.failures.push(format!("{name}, cut {n}/{total}, then {wrong}"));
+            }
             // a replayed journal is for the file system's tools too: what the replay left
             if let Some((folder, every)) = &settings.keep
                 && report.cuts % every == 0

@@ -21,10 +21,12 @@ mod journal;
 mod name;
 mod node;
 mod nodemap;
+mod replay;
 mod space;
 mod txn;
 mod write;
 
+use journal::BAD_JOURNAL;
 use node::{Key, data_at};
 
 fn max_file() -> u64 {
@@ -408,11 +410,12 @@ impl Hfs {
             self.check_locks()?;
             self.check_size()?;
         }
-        let mut journal = self.open_journal(writing)?;
+        let mut journal = self.open_journal()?;
         if journal.pending() {
             if !writing {
                 return Err("HFS+: the journal holds changes: mount with -w to replay them, or eject it in macOS");
             }
+            self.journal_apart(&journal)?;
             self.replay(&mut journal)?;
             // the header is part of what a transaction changes
             let size = (self.block_size, self.total_blocks);
@@ -480,6 +483,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     }
     if writable {
         hfs.check_writable()?;
+        hfs.init_journal()?;
         hfs.writable = true;
     }
     Ok(Some(Box::new(hfs)))

@@ -20,19 +20,20 @@ const HAS_ATTRIBUTES: u16 = 0x0004;
 const LINK_CHAIN: u16 = 0x0020;
 const MODE_TYPE: u16 = 0xF000;
 
-/// The folders of hard links and their contents, and the files that are the journal.
-fn private(name: &[u16]) -> bool {
+/// The folders of hard links and their contents, and (in the root folder) the files that are the journal.
+fn private(parent: u32, name: &[u16]) -> bool {
     let named = |text: &str| name.iter().copied().eq(text.encode_utf16());
     name.first() == Some(&0)
-        || [".HFS+ Private Directory Data\r", ".journal", ".journal_info_block"].into_iter().any(named)
+        || named(".HFS+ Private Directory Data\r")
+        || parent == ROOT && (named(".journal") || named(".journal_info_block"))
 }
 
 /// May this item (the data of its record) be changed at all?
-fn changeable(found: &Found) -> Result<()> {
+fn changeable(parent: u32, found: &Found) -> Result<()> {
     let data = &found.data;
     let flags = be16(data, 2)?;
     // SF_IMMUTABLE and SF_APPEND in the admin flags, UF_IMMUTABLE and UF_APPEND in the owner flags
-    if private(&found.name) {
+    if private(parent, &found.name) {
         return Err("HFS+: a folder of the file system itself");
     }
     if flags & LOCKED != 0 && be16(data, 0)? == FILE || data[40] & 0x06 != 0 || data[41] & 0x06 != 0 {
@@ -63,7 +64,7 @@ impl Hfs {
             if be16(&found.data, 0)? != FOLDER {
                 return Err("not a directory");
             }
-            changeable(&found)?;
+            changeable(folder, &found)?;
             folder = be32(&found.data, 8)?;
             walk.enter(u64::from(folder))?;
             ids.push(folder);
@@ -143,7 +144,7 @@ impl Hfs {
         if be16(&found.data, 0)? != FILE {
             return Err("is a directory");
         }
-        changeable(&found)?;
+        changeable(parent, &found)?;
         let mode = be16(&found.data, 42)? & MODE_TYPE;
         if mode != 0 && mode != 0x8000 {
             return Err("not a regular file");
@@ -173,7 +174,7 @@ impl Hfs {
     pub(super) fn plan_remove(&mut self, path: &str) -> Freed {
         let (parent, _, leaf) = self.parent_of(path)?;
         let found = self.child(parent, leaf)?.ok_or("not found")?;
-        changeable(&found)?;
+        changeable(parent, &found)?;
         let folder = be16(&found.data, 0)? == FOLDER;
         let id = be32(&found.data, 8)?;
         if id < 16 {
@@ -208,7 +209,7 @@ impl Hfs {
     pub(super) fn plan_rename(&mut self, from: &str, to: &str) -> Freed {
         let (old_parent, _, old_leaf) = self.parent_of(from)?;
         let found = self.child(old_parent, old_leaf)?.ok_or("not found")?;
-        changeable(&found)?;
+        changeable(old_parent, &found)?;
         let (parent, way, leaf) = self.parent_of(to)?;
         let folder = be16(&found.data, 0)? == FOLDER;
         let id = be32(&found.data, 8)?;

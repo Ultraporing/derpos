@@ -137,7 +137,7 @@ impl Txn<'_> {
     /// The current content of the file blocks `from..to`, zeros where nothing is written and from byte `end` on.
     fn old_blocks(&self, list: &[Extent], from: u64, to: u64, end: u64) -> Result<Vec<u8>> {
         let size = self.fs.block_size;
-        let mut out = alloc::vec![0u8; ((to - from) * size) as usize];
+        let mut out = crate::mem::file_buffer(((to - from) * size) as usize)?;
         for e in list {
             let (s, t) = (e.start.max(from), (e.start + e.count).min(to));
             if e.unwritten || s >= t || s * size >= end {
@@ -164,7 +164,7 @@ impl Txn<'_> {
         while at < end {
             let (block, count) = self.alloc(near, (end - at).min(0x1F_FFFF) as u32, inode.number, at)?;
             let first = ((at - from) * size) as usize;
-            let data = content[first..first + (count as u64 * size) as usize].to_vec();
+            let data = crate::mem::copy(&content[first..first + (count as u64 * size) as usize])?;
             self.write_new(self.fs.block_offset(block)?, data);
             insert(list, Extent { start: at, block, count: count as u64, unwritten: false });
             at += count as u64;

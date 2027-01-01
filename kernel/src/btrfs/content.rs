@@ -200,7 +200,6 @@ impl Btrfs {
             return Err("not a regular file");
         }
         Self::unprotected(&inode)?;
-        self.keep_reserve();
         let sector = self.sector_size()?;
         // far below the point where offsets could overflow
         if size > 1 << 60 {
@@ -210,6 +209,10 @@ impl Btrfs {
         // nothing to change: no new times, no rights taken away, no extent written again
         if patch.is_empty() && size == old_size {
             return Ok(());
+        }
+        // cutting a file frees room: a full volume must not refuse it
+        if !patch.is_empty() || size > old_size {
+            self.keep_reserve();
         }
         let sums = le64(&inode, 64)? & NODATASUM == 0;
         let end = offset.checked_add(patch.len() as u64).ok_or("file too large")?;

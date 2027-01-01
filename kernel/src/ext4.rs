@@ -153,7 +153,7 @@ impl Ext4 {
             }
             let inode = rd32(&data, at);
             if inode != 0 && name_length != 0 {
-                out.push((inode, String::from_utf8_lossy(&data[at + 8..at + 8 + name_length]).into_owned()));
+                crate::fs::push_entry(&mut out, (inode, crate::fs::entry_name(&data[at + 8..at + 8 + name_length])?))?;
             }
             at += length;
         }
@@ -205,7 +205,7 @@ impl FileSystem for Ext4 {
         let mut out = Vec::new();
         for (number, name) in self.entries(&directory)? {
             let inode = self.inode(number)?;
-            out.push(DirEntry { name, kind: self.kind(&inode), size: inode.size });
+            crate::fs::push_entry(&mut out, DirEntry { name, kind: self.kind(&inode), size: inode.size })?;
         }
         Ok(out)
     }

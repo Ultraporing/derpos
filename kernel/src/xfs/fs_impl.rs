@@ -42,7 +42,7 @@ impl FileSystem for Xfs {
         let mut out = Vec::new();
         for (name, number) in self.entries(&directory)? {
             let inode = self.inode(number)?;
-            out.push(DirEntry { name, kind: self.kind(&inode), size: inode.size });
+            crate::fs::push_entry(&mut out, DirEntry { name, kind: self.kind(&inode), size: inode.size })?;
         }
         Ok(out)
     }

@@ -3,7 +3,7 @@
 //! machine that made it (`endian`). DerpOS writes one transaction at a time and empties the journal once the blocks
 //! are in place, so no old copy is ever replayed over a block that has been given away.
 
-use super::{Hfs, be32, be64};
+use super::{Fork, Hfs, ROOT, be32, be64};
 use crate::block::Result;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -15,39 +15,47 @@ const ENDIAN: u32 = 0x1234_5678;
 const IN_VOLUME: u32 = 1;
 const NEEDS_INIT: u32 = 4;
 // block list flags: each block has a checksum; the first list of a transaction
-const CHECK_BLOCKS: u32 = 1;
-const FIRST_LIST: u32 = 2;
+pub(super) const CHECK_BLOCKS: u32 = 1;
+pub(super) const FIRST_LIST: u32 = 2;
 /// The biggest journal taken over: macOS makes them up to 512 MiB.
 const MAX_SIZE: u64 = 1 << 30;
-const BAD: &str = "damaged HFS+ journal: let macOS or fsck.hfsplus repair the volume";
+/// How much of a journaled block is read at a time.
+pub(super) const PIECE: usize = 64 << 10;
+pub(super) const BAD_JOURNAL: &str = "damaged HFS+ journal: let macOS or fsck.hfsplus repair the volume";
+const BAD: &str = BAD_JOURNAL;
 
 #[derive(Clone)]
 pub(super) struct Journal {
     /// Where the journal lies on the volume, and its length, in bytes.
-    at: u64,
-    size: u64,
+    pub(super) at: u64,
+    pub(super) size: u64,
     /// The header's size; also the unit of block numbers and of everything in the ring.
-    unit: u64,
-    list_size: u64,
-    little: bool,
+    pub(super) unit: u64,
+    pub(super) list_size: u64,
+    pub(super) little: bool,
     sequence: u32,
-    start: u64,
-    end: u64,
+    pub(super) start: u64,
+    pub(super) end: u64,
     /// The journal info block, as a block number of the volume.
     info: u32,
+    /// Never set up: there is no header yet.
+    pub(super) fresh: bool,
+}
+
+pub(super) fn add_to_checksum(sum: u32, bytes: &[u8]) -> u32 {
+    bytes.iter().fold(sum, |sum, &b| (sum << 8) ^ sum.wrapping_add(u32::from(b)))
 }
 
 fn checksum(bytes: &[u8]) -> u32 {
-    let sum = bytes.iter().fold(0u32, |sum, &b| (sum << 8) ^ sum.wrapping_add(u32::from(b)));
-    !sum
+    !add_to_checksum(0, bytes)
 }
 
-fn get32(b: &[u8], at: usize, little: bool) -> Result<u32> {
+pub(super) fn get32(b: &[u8], at: usize, little: bool) -> Result<u32> {
     let bytes = b.get(at..at + 4).ok_or(BAD)?.try_into().unwrap();
     Ok(if little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) })
 }
 
-fn get64(b: &[u8], at: usize, little: bool) -> Result<u64> {
+pub(super) fn get64(b: &[u8], at: usize, little: bool) -> Result<u64> {
     let bytes = b.get(at..at + 8).ok_or(BAD)?.try_into().unwrap();
     Ok(if little { u64::from_le_bytes(bytes) } else { u64::from_be_bytes(bytes) })
 }
@@ -72,7 +80,7 @@ impl Journal {
         [(self.at / block_size, (self.at + self.size).div_ceil(block_size)), (info, info + 1)]
     }
 
-    fn header(&self) -> Vec<u8> {
+    pub(super) fn header(&self) -> Vec<u8> {
         let mut out = alloc::vec![0u8; self.unit as usize];
         let little = self.little;
         put32(&mut out, 0, MAGIC, little);
@@ -89,7 +97,7 @@ impl Journal {
     }
 
     /// The position in the ring `length` bytes after `at`.
-    fn advance(&self, at: u64, length: u64) -> u64 {
+    pub(super) fn advance(&self, at: u64, length: u64) -> u64 {
         self.unit + (at - self.unit + length) % (self.size - self.unit)
     }
 
@@ -100,9 +108,9 @@ impl Journal {
 }
 
 impl Hfs {
-    /// Reads the journal of a journaled volume. With `writing`, a journal that was never set up (a freshly made
-    /// volume) is initialized.
-    pub(super) fn open_journal(&mut self, writing: bool) -> Result<Journal> {
+    /// Reads the journal of a journaled volume. Nothing is written: a journal that was never set up (a freshly made
+    /// volume) is marked as `fresh`, for `init_journal`.
+    pub(super) fn open_journal(&self) -> Result<Journal> {
         let info = be32(&self.header, 12)?;
         if info == 0 || u64::from(info) >= self.total_blocks {
             return Err(BAD);
@@ -117,16 +125,19 @@ impl Hfs {
         if at % 512 != 0 || !(64 << 10..=MAX_SIZE).contains(&size) || at.checked_add(size).is_none_or(|e| e > volume) {
             return Err(BAD);
         }
-        let mut journal =
-            Journal { at, size, unit: 512, list_size: 4096, little: true, sequence: 0, start: 512, end: 512, info };
-        if flags & NEEDS_INIT != 0 {
-            if writing {
-                self.volume.write(at / 512, &journal.header())?;
-                self.volume.flush()?;
-                block[0..4].copy_from_slice(&IN_VOLUME.to_be_bytes());
-                self.volume.write(u64::from(info) * self.block_size / 512, &block)?;
-                self.volume.flush()?;
-            }
+        let mut journal = Journal {
+            at,
+            size,
+            unit: 512,
+            list_size: 4096,
+            little: true,
+            sequence: 0,
+            start: 512,
+            end: 512,
+            info,
+            fresh: flags & NEEDS_INIT != 0,
+        };
+        if journal.fresh {
             return Ok(journal);
         }
         let mut head = [0u8; 512];
@@ -162,7 +173,59 @@ impl Hfs {
         Ok(journal)
     }
 
-    fn ring_read(&self, journal: &Journal, at: u64, out: &mut [u8]) -> Result<()> {
+    /// The journal area holds neither a volume header nor a file of the file system, as far as the volume header
+    /// says: what may be written before the trees can be trusted.
+    pub(super) fn journal_apart(&self, journal: &Journal) -> Result<()> {
+        let [(first, end), (info, _)] = journal.areas(self.block_size);
+        let alternate = (self.volume.sectors - 2) * 512 / self.block_size;
+        let mut taken = alloc::vec![
+            (0, 1536u64.div_ceil(self.block_size)),
+            ((self.total_blocks * self.block_size - 1024) / self.block_size, self.total_blocks),
+            (alternate, alternate + 1),
+            (info, info + 1),
+        ];
+        for fork in [112, 192, 272, 352, 432] {
+            for &(start, count) in &Fork::read(&self.header, fork)?.extents {
+                taken.push((u64::from(start), u64::from(start) + u64::from(count)));
+            }
+        }
+        if end > self.total_blocks || taken.iter().any(|&(a, b)| first < b && end > a) {
+            return Err(BAD);
+        }
+        Ok(())
+    }
+
+    /// Sets up a fresh journal, only where the volume's own files `.journal` and `.journal_info_block` lie. Called
+    /// once everything else of the volume has been checked.
+    pub(super) fn init_journal(&mut self) -> Result<()> {
+        let Some(mut journal) = self.journal.clone().filter(|j| j.fresh) else { return Ok(()) };
+        let fork_of = |hfs: &Hfs, name: &str| -> Result<Fork> {
+            let found = hfs.child(ROOT, name)?.ok_or(BAD)?;
+            Fork::read(&found.data, 88)
+        };
+        let (ring, info) = (fork_of(self, ".journal")?, fork_of(self, ".journal_info_block")?);
+        let one = |fork: &Fork| fork.extents.first().filter(|_| fork.extents.len() == 1).copied().ok_or(BAD);
+        let ((start, count), (info_start, _)) = (one(&ring)?, one(&info)?);
+        if u64::from(start) * self.block_size != journal.at
+            || u64::from(count) * self.block_size < journal.size
+            || info_start != journal.info
+        {
+            return Err(BAD);
+        }
+        self.volume.write(journal.at / 512, &journal.header())?;
+        self.volume.flush()?;
+        let lba = u64::from(journal.info) * self.block_size / 512;
+        let mut block = [0u8; 512];
+        self.volume.read(lba, &mut block)?;
+        block[0..4].copy_from_slice(&IN_VOLUME.to_be_bytes());
+        self.volume.write(lba, &block)?;
+        self.volume.flush()?;
+        journal.fresh = false;
+        self.journal = Some(journal);
+        Ok(())
+    }
+
+    pub(super) fn ring_read(&self, journal: &Journal, at: u64, out: &mut [u8]) -> Result<()> {
         let first = (journal.run(at).min(out.len() as u64)) as usize;
         let (head, tail) = out.split_at_mut(first);
         self.volume.read((journal.at + at) / 512, head)?;
@@ -182,7 +245,7 @@ impl Hfs {
     }
 
     /// The block list at `at`, if it is whole.
-    fn list_at(&self, journal: &Journal, at: u64) -> Result<Option<Vec<u8>>> {
+    pub(super) fn list_at(&self, journal: &Journal, at: u64) -> Result<Option<Vec<u8>>> {
         let mut list = alloc::vec![0u8; journal.list_size as usize];
         self.ring_read(journal, at, &mut list)?;
         let sum = get32(&list, 8, journal.little)?;
@@ -190,72 +253,6 @@ impl Hfs {
         first.copy_from_slice(&list[..32]);
         first[8..12].fill(0);
         Ok((checksum(&first) == sum).then_some(list))
-    }
-
-    /// Puts the blocks of all pending transactions in their places and empties the journal. Everything is read and
-    /// checked before the first write; what does not check leaves the volume as it is.
-    pub(super) fn replay(&mut self, journal: &mut Journal) -> Result<()> {
-        let little = journal.little;
-        let volume = self.volume.sectors * 512;
-        let mut blocks: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
-        let mut at = journal.start;
-        let mut last = 0;
-        // no pending part is longer than the ring
-        let mut left = journal.size - journal.unit;
-        while at != journal.end {
-            let list = self.list_at(journal, at)?.ok_or(BAD)?;
-            let count = u16::from_le_bytes([list[2], list[3]]);
-            let count = usize::from(if little { count } else { count.swap_bytes() });
-            let flags = get32(&list, 12, little)?;
-            last = get32(&list, 28, little)?;
-            if count == 0 || 16 + count * 16 > list.len() {
-                return Err(BAD);
-            }
-            left = left.checked_sub(journal.list_size).ok_or(BAD)?;
-            at = journal.advance(at, journal.list_size);
-            // the first entry only links the lists of a transaction
-            for i in 1..count {
-                let entry = 16 + i * 16;
-                let number = get64(&list, entry, little)?;
-                let size = u64::from(get32(&list, entry + 8, little)?);
-                if size == 0 || size % journal.unit != 0 {
-                    return Err(BAD);
-                }
-                left = left.checked_sub(size).ok_or(BAD)?;
-                // a block the file system gave up again
-                if number != u64::MAX {
-                    let mut data = crate::mem::file_buffer(size as usize)?;
-                    self.ring_read(journal, at, &mut data)?;
-                    let expected = get32(&list, entry + 12, little)?;
-                    if flags & CHECK_BLOCKS != 0 && expected != 0 && checksum(&data) != expected {
-                        return Err(BAD);
-                    }
-                    let place = number.checked_mul(journal.unit).ok_or(BAD)?;
-                    let end = place.checked_add(size).filter(|&end| end <= volume).ok_or(BAD)?;
-                    if place < journal.at + journal.size && end > journal.at {
-                        return Err(BAD);
-                    }
-                    for (n, sector) in data.chunks(512).enumerate() {
-                        blocks.insert(place / 512 + n as u64, sector.to_vec());
-                    }
-                }
-                at = journal.advance(at, size);
-            }
-        }
-        // xnu writes its header lazily: a later transaction may be there and partly in place already. It goes by the
-        // sequence numbers to find it.
-        if last != 0
-            && let Some(list) = self.list_at(journal, journal.end)?
-            && get32(&list, 12, little)? & FIRST_LIST != 0
-            && get32(&list, 28, little)?.wrapping_sub(last) <= 1
-        {
-            return Err("HFS+: the journal holds more than its header says: let macOS replay it");
-        }
-        self.write_sectors(&blocks)?;
-        self.volume.flush()?;
-        journal.start = journal.end;
-        self.volume.write(journal.at / 512, &journal.header())?;
-        self.volume.flush()
     }
 
     /// Refuses a change that does not fit into the journal, before anything of it is on the disk.
