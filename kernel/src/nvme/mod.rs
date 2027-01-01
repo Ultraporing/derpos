@@ -32,6 +32,10 @@ struct Controller {
     dead: bool,
     /// faults in a row (no answer in time, nonsense); too many and the controller is given up
     strikes: u32,
+    /// one bit per namespace id: written since its last successful flush
+    dirty: u32,
+    /// see `BlockDevice::losses`
+    losses: u64,
 }
 
 impl Controller {
@@ -209,6 +213,9 @@ impl BlockDevice for Namespace {
         let flush = Command { opcode: 0, nsid: self.nsid, ..Default::default() };
         c.run(&[flush])
     }
+    fn losses(&self) -> u64 {
+        self.controller.lock().losses
+    }
 }
 
 fn start(function: pci::Function, base: usize) -> Option<()> {
@@ -223,6 +230,8 @@ fn start(function: pci::Function, base: usize) -> Option<()> {
         ready_ms: 0,
         dead: false,
         strikes: 0,
+        dirty: 0,
+        losses: 0,
     };
     let (cap_low, cap_high) = (c.read32(0), c.read32(4));
     c.bells.stride = 4 << (cap_high & 0xF);

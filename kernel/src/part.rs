@@ -27,6 +27,12 @@ pub struct Volume {
     pub unique: [u8; 16],
     /// GPT only (`None` on MBR and on disks without a table): the partition name as stored, not yet checked.
     pub gpt_name: Option<String>,
+    /// `BlockDevice::losses` as this volume last saw it (shared by its clones).
+    seen: Arc<AtomicU64>,
+}
+
+fn seen_now(device: &Arc<dyn BlockDevice>) -> Arc<AtomicU64> {
+    Arc::new(AtomicU64::new(device.losses()))
 }
 
 impl Volume {
@@ -34,7 +40,8 @@ impl Volume {
     pub fn in_memory(sectors: usize) -> Volume {
         let device = crate::cache::ram(sectors);
         let (start, disk, number, unique, gpt_name) = (0, 99, 1, [0; 16], None);
-        Volume { device, start, sectors: sectors as u64, disk, number, kind: "memory", unique, gpt_name }
+        let seen = seen_now(&device);
+        Volume { device, start, sectors: sectors as u64, disk, number, kind: "memory", unique, gpt_name, seen }
     }
 
     fn write_count(&self) -> &'static AtomicU64 {
@@ -129,8 +136,17 @@ impl Volume {
         let sectors = device.sector_count();
         Volume { device, start: 0, sectors, kind, ..self.clone() }
     }
+    /// Flushes the disk. Also an error, once, when writes may have been lost since this volume's last flush, even if
+    /// another volume or the disk's cache was told first.
     pub fn flush(&self) -> Result<()> {
-        self.device.flush()
+        let result = self.device.flush();
+        let losses = self.device.losses();
+        let before = self.seen.swap(losses, Ordering::AcqRel);
+        result?;
+        if losses != before { Err("I/O error: earlier writes may be lost") } else { Ok(()) }
+    }
+    pub fn losses(&self) -> u64 {
+        self.device.losses()
     }
     /// Opens the write lock of a `readonly` build for part of this volume.
     pub fn allow_writes(&self, first: u64, count: u64) {
@@ -181,6 +197,9 @@ impl BlockDevice for Emulated {
     fn flush(&self) -> Result<()> {
         self.device.flush()
     }
+    fn losses(&self) -> u64 {
+        self.device.losses()
+    }
 }
 
 const GPT_TYPES: [(u128, &str); 8] = [
@@ -226,7 +245,8 @@ fn add(
     let (Some(start), Some(sectors)) = (start.checked_mul(ratio), sectors.checked_mul(ratio)) else { return };
     let total = view.sector_count();
     if start != 0 && sectors != 0 && start < total && sectors <= total - start {
-        out.push(Volume { device: view.clone(), start, sectors, disk, number, kind, unique, gpt_name });
+        let seen = seen_now(view);
+        out.push(Volume { device: view.clone(), start, sectors, disk, number, kind, unique, gpt_name, seen });
     }
 }
 
@@ -326,6 +346,7 @@ pub fn scan() -> Vec<Volume> {
                 kind: "ISO 9660",
                 unique: [0; 16],
                 gpt_name: None,
+                seen: seen_now(&view),
             });
             continue;
         }
@@ -341,6 +362,7 @@ pub fn scan() -> Vec<Volume> {
                 kind: "FAT12/16",
                 unique: [0; 16],
                 gpt_name: None,
+                seen: seen_now(&view),
             });
             continue;
         }

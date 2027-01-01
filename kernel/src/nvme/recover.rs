@@ -6,6 +6,7 @@
 use super::Controller;
 use super::queue::{self, BATCH, Command, DEPTH, Fault};
 use crate::block::Result;
+use crate::cpu::delay_us;
 use crate::println;
 
 /// Attempts at one command.
@@ -13,6 +14,11 @@ const ATTEMPTS: u32 = 4;
 /// Faults in a row after which the controller is given up: a timeout costs the callers half a minute.
 const MAX_FAULTS: u32 = 3;
 const FLUSH: u8 = 0;
+const WRITE: u8 = 1;
+/// The pause before a retry, doubled each time.
+const BACKOFF_MS: u64 = 100;
+/// How long a controller that is given up may take to stop, before its bus mastering is switched off anyway.
+const STOP_MS: u64 = 1000;
 
 impl Controller {
     /// One admin command, without retries (used to set the controller up).
@@ -46,9 +52,15 @@ impl Controller {
         }
         let mut pending = (1u32 << commands.len()) - 1;
         let mut failed = 0u32;
-        for _ in 0..ATTEMPTS {
+        for c in commands.iter().filter(|c| c.opcode == WRITE) {
+            self.dirty |= 1 << (c.nsid % 32);
+        }
+        for attempt in 0..ATTEMPTS {
             if pending == 0 {
                 break;
+            }
+            if attempt > 0 {
+                delay_us((BACKOFF_MS << (attempt - 1)) * 1000);
             }
             let mut batch = [Command::default(); BATCH];
             let mut of = [0; BATCH]; // which command each entry of the batch is
@@ -86,10 +98,26 @@ impl Controller {
                         self.give_up();
                         return Err("I/O error");
                     }
+                    // A flush that met a reset while writes were in the cache does not say they are safe.
+                    for (i, c) in commands.iter().enumerate() {
+                        if pending & 1 << i != 0 && c.opcode == FLUSH && self.dirty & 1 << (c.nsid % 32) != 0 {
+                            pending &= !(1 << i);
+                            failed |= 1 << i;
+                        }
+                    }
                 }
             }
         }
-        Ok(failed | pending)
+        failed |= pending;
+        for (i, c) in commands.iter().enumerate().filter(|(_, c)| c.opcode == FLUSH || c.opcode == WRITE) {
+            if failed & 1 << i != 0 {
+                self.losses += 1;
+            }
+            if c.opcode == FLUSH {
+                self.dirty &= !(1 << (c.nsid % 32));
+            }
+        }
+        Ok(failed)
     }
 
     /// Turns the controller on with the admin queues (it must be off).
@@ -126,8 +154,13 @@ impl Controller {
     /// The end of the controller: a command that is still out could otherwise write into a buffer that its caller has
     /// given back by then.
     fn give_up(&mut self) {
+        if self.dead {
+            return;
+        }
         self.dead = true;
-        self.disable();
+        self.losses += 1;
+        self.write32(0x14, self.read32(0x14) & !1);
+        self.wait_ready(0, STOP_MS);
         // no more DMA even if the controller ignored the reset (only the command half; the status half is
         // write-1-clear)
         let command = self.bells.function.read(0x04) & 0xFFFF;

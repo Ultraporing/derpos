@@ -83,6 +83,10 @@ pub struct Port {
     pub ident: Dma,
     /// timeouts in a row; too many and the drive is given up
     pub strikes: u32,
+    /// written since the last successful flush
+    pub dirty: bool,
+    /// see `BlockDevice::losses`
+    pub losses: u64,
 }
 
 impl Port {
@@ -162,9 +166,12 @@ impl Port {
         }
         assert!(commands.len() <= self.slots);
         let queued = self.ncq && !write && commands.iter().all(|c| c.command == READ_DMA_EXT);
+        let flush = commands.iter().any(|c| c.command == FLUSH_CACHE_EXT);
+        self.dirty |= write;
         let first = self.attempt(commands, write, queued);
         if first == Outcome::Done {
             self.strikes = 0;
+            self.dirty &= !flush;
             return Ok(0);
         }
         self.recover(first, commands[0]);
@@ -172,13 +179,24 @@ impl Port {
         let mut failed = 0u32;
         for (i, c) in commands.iter().enumerate() {
             // A flush the drive refused is not repeated: the data it could not write is gone, and the next flush
-            // would succeed without it.
-            let refused = first == Outcome::Error && c.command == FLUSH_CACHE_EXT;
+            // would succeed without it. Nor is one that met a reset while writes were in the cache.
+            let refused = c.command == FLUSH_CACHE_EXT && (first == Outcome::Error || self.dirty);
             if refused || !self.retry(*c, write) {
                 failed |= 1 << i;
             }
         }
+        if failed != 0 && (write || flush) {
+            self.lose();
+        } else if flush {
+            self.dirty = false;
+        }
         Ok(failed)
+    }
+
+    /// Acknowledged writes may be gone.
+    pub fn lose(&mut self) {
+        self.losses += 1;
+        self.dirty = false;
     }
 
     /// One command, Err if it failed.

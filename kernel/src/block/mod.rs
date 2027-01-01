@@ -50,6 +50,11 @@ pub trait BlockDevice: Send + Sync {
     fn read_many(&self, requests: &mut [Request<'_>]) {
         read_each(self, requests);
     }
+    /// Counts the times acknowledged writes may have been lost (a write or flush failed for good, or a flush met a
+    /// reset): every volume of the drive fails its next flush after a change (`part::Volume::flush`).
+    fn losses(&self) -> u64 {
+        0
+    }
     /// False once a removable device (USB stick) was pulled out: every access fails at once, the entry stays so
     /// that the numbers of the other disks do not change.
     fn present(&self) -> bool {
@@ -180,6 +185,9 @@ impl BlockDevice for Guarded {
     fn flush(&self) -> Result<()> {
         self.check()?;
         self.device.flush()
+    }
+    fn losses(&self) -> u64 {
+        self.device.losses()
     }
     fn present(&self) -> bool {
         self.device.present()

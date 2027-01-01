@@ -88,6 +88,9 @@ impl BlockDevice for Decrypted {
     fn flush(&self) -> Result<()> {
         self.volume.flush()
     }
+    fn losses(&self) -> u64 {
+        self.volume.losses()
+    }
 }
 
 impl Decrypted {

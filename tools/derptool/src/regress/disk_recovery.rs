@@ -44,6 +44,7 @@ fn one_kind(r: &mut R, kind: &str) {
     let files = [format!("ONCE.TXT={}", once.display()), format!("BAD.BIN={}", bad.display())];
     r.tool_ok("mkdisk", &[s_(&disks[0]), files[0].clone(), files[1].clone()]);
     r.tool_ok("mkdisk", &[s_(&disks[1])]);
+    r.tool_ok("mkext4", &[s_(&disks[1]), "--journal".into()]); // a second volume on the drive whose flush fails
     r.tool_ok("mkdisk", &[s_(&disks[2])]);
 
     let rules = [
@@ -73,9 +74,13 @@ fn one_kind(r: &mut R, kind: &str) {
         "sha256 bad.bin",
         "write later.txt the drive is still there",
         "cat later.txt",
+        "mount d1p2 -w",
         "mount d1p1 -w",
         "write lost.txt x",
         "write kept.txt after the failed flush",
+        "mount d1p2 -w",
+        "write other.txt x",
+        "write other.txt after its error",
         "mount d2p1 -w",
         "write early.txt x"
     ];
@@ -87,6 +92,14 @@ fn one_kind(r: &mut R, kind: &str) {
         Step::M("block_set_io_throttle slow 0 0 0 0 0 0".into()),
         Step::U("derp> ", 120.0),
         Step::C("cat late.txt".into()),
+    ]);
+    // the limit stays: three timeouts in a row, and the drive is given up
+    steps.extend([
+        Step::M("block_set_io_throttle slow 0 0 1 0 0 0".into()),
+        Step::N(b"write never.txt x\r".to_vec()),
+        Step::U("derp> ", 170.0),
+        Step::C("write again.txt x".into()),
+        Step::M("block_set_io_throttle slow 0 0 0 0 0 0".into()),
     ]);
     let o = r.boot(extra, steps);
 
@@ -102,18 +115,32 @@ fn one_kind(r: &mut R, kind: &str) {
     );
     r.check(
         &format!("{kind} recovery: a failed flush is reported, not repeated"),
-        o[7].contains("I/O error") && !o[8].contains("I/O error") && holds(&disks[1], "after the failed flush"),
+        o[8].contains("I/O error") && !o[9].contains("I/O error") && holds(&disks[1], "after the failed flush"),
     );
     // the hung write and the `cat` after it are one output
-    let (write, read) = o[11].split_once("cat late.txt").unwrap_or_default();
+    let (write, read) = o[15].split_once("cat late.txt").unwrap_or_default();
     r.check(
         &format!("{kind} recovery: a hung write is reset and repeated"),
-        write.contains("timed out") && !o[11].contains("I/O error") && read.contains("written after a timeout"),
+        write.contains("timed out") && !o[15].contains("I/O error") && read.contains("written after a timeout"),
     );
-    let sound = disks.iter().all(|d| r.disk_ok(d)) && holds(&disks[2], "written after a timeout");
+    r.check(
+        &format!("{kind} recovery: a lost write fails the next flush of every volume on the drive"),
+        o[11].contains("I/O error") && !o[12].contains("I/O error"),
+    );
+    // the write that hangs for good and the one after it are one output
+    let end = &o[16];
+    r.check(
+        &format!("{kind} recovery: a drive that stays silent is given up, once"),
+        end.matches("disabled").count() == 1
+            && end
+                .split_once("write again.txt x")
+                .is_some_and(|(_, after)| after.contains("I/O error") && !after.contains("resetting")),
+    );
+    // the third was cut off in the middle of a write by the last check
+    let sound = disks[..2].iter().all(|d| r.disk_ok(d)) && holds(&disks[2], "written after a timeout");
     r.check(&format!("{kind} recovery: the file systems are sound afterwards"), sound);
     if !(written && sound && write.contains("timed out")) {
-        r.say((0..12).map(|i| o[i].clone()).collect::<Vec<_>>().join("\n---\n"));
+        r.say((0..17).map(|i| o[i].clone()).collect::<Vec<_>>().join("\n---\n"));
     }
 }
 

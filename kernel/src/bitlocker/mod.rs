@@ -114,6 +114,9 @@ impl BlockDevice for Decrypted {
     fn flush(&self) -> Result<()> {
         self.volume.flush()
     }
+    fn losses(&self) -> u64 {
+        self.volume.losses()
+    }
 }
 
 /// The decrypting view of the volume and a line about it (method and protector), or why there is none.

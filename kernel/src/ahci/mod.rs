@@ -183,6 +183,9 @@ impl BlockDevice for Drive {
     fn flush(&self) -> Result<()> {
         self.port.lock().one(Command { command: FLUSH_CACHE_EXT, ..Default::default() }, false)
     }
+    fn losses(&self) -> u64 {
+        self.port.lock().losses
+    }
 }
 
 fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'static Hba, usize)>) {
@@ -229,6 +232,8 @@ fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'stati
         identity: None,
         ident,
         strikes: 0,
+        dirty: false,
+        losses: 0,
     };
     let identify = Command { command: IDENTIFY, buffer: port.bounce.phys(), bytes: 512, ..Default::default() };
     let usable = regs.read(SIG) == 0x101 && port.one(identify, false).is_ok();

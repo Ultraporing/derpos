@@ -346,6 +346,10 @@ impl BlockDevice for Cached {
     fn flush(&self) -> Result<()> {
         self.disk.flush()
     }
+
+    fn losses(&self) -> u64 {
+        self.disk.losses()
+    }
 }
 
 /// A disk in memory that counts its read commands.
