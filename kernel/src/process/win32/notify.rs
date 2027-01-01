@@ -175,6 +175,14 @@ impl Win32 {
         self.ops.iter().find(|o| o.0 == tid).map_or(0, |o| o.1.len())
     }
 
+    /// The list listed last ends with this error.
+    pub(in crate::process) fn fail_after(&mut self, error: u32) {
+        let tid = task::current_tid();
+        if let Some(op) = self.ops.iter_mut().find(|o| o.0 == tid).and_then(|o| o.1.last_mut()) {
+            op.error = error;
+        }
+    }
+
     /// The procedures listed last run for a message sent to a window of thread `owner`.
     pub(in crate::process) fn mark_sent(&mut self, owner: u32) {
         let tid = task::current_tid();

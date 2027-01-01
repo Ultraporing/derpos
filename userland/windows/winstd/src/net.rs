@@ -413,6 +413,7 @@ pub fn run(web: &str, echo: &str) {
         Ok(ok) => said("bulk", ok),
         Err(e) => println!("net bulk: {e}"),
     }
+    crate::netasync::run(web);
     // last: it closes every socket
     said("cleanup", unsafe { cleanup() });
 }

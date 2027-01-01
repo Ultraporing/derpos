@@ -1,7 +1,12 @@
 //! The socket calls: making and closing, bind, connect, listen, accept, send, receive and the names of the ends.
 
+use super::overlapped::Receive;
 use super::*;
 use crate::process::sock::Stage;
+use crate::process::winapi::ioops;
+use crate::process::winapi::overlapped::Call;
+
+const EINPROGRESS: i64 = -115;
 
 /// The most bytes one call moves, and the most `WSABUF`s of one call.
 const CHUNK: u64 = 64 << 10;
@@ -11,7 +16,8 @@ const ADDRESS: u64 = 128;
 const MSG_OOB: u64 = 1;
 const MSG_PEEK: u64 = 2;
 const MSG_WAITALL: u64 = 8;
-/// WSA_FLAG_NO_HANDLE_INHERIT
+/// WSA_FLAG_OVERLAPPED and WSA_FLAG_NO_HANDLE_INHERIT
+const OVERLAPPED_FLAG: u64 = 1;
 const NO_INHERIT: u64 = 0x80;
 /// The size of `WSAPROTOCOL_INFOW`, and the mark `WSADuplicateSocket` leaves in it.
 const PROTOCOL_INFO: usize = 628;
@@ -27,14 +33,14 @@ impl Process {
     }
 
     /// The `SOCKET` of a fresh descriptor.
-    fn hand_out(&mut self, descriptor: i64, inherit: bool) -> Result<u64, u32> {
+    fn hand_out(&mut self, descriptor: i64, inherit: bool, overlapped: bool) -> Result<u64, u32> {
         if descriptor < 0 {
             return Err(wsa_error(descriptor));
         }
         let descriptor = descriptor as u64;
         self.winx.wsa.ready.forget(descriptor);
         self.set_inherit(descriptor, inherit);
-        self.set_overlapped(descriptor, false);
+        self.set_overlapped(descriptor, overlapped);
         Ok(descriptor + HANDLE_BASE)
     }
 
@@ -55,7 +61,7 @@ impl Process {
     }
 
     /// Writes an address into the program's buffer, whose size is the `int` at `length`.
-    fn put_address(&mut self, address: u64, length: u64, mut raw: Vec<u8>) -> Result<(), u32> {
+    pub(super) fn put_address(&mut self, address: u64, length: u64, mut raw: Vec<u8>) -> Result<(), u32> {
         if raw.first() == Some(&KERNEL_INET6) {
             raw[0] = AF_INET6 as u8;
         }
@@ -104,7 +110,14 @@ impl Process {
     }
 
     /// Sends the buffers, to the address at `to` if given: the bytes sent.
-    fn transmit(&mut self, socket: u64, buffers: &[(u64, u64)], flags: u64, to: u64, size: u64) -> Result<u64, u32> {
+    pub(super) fn transmit(
+        &mut self,
+        socket: u64,
+        buffers: &[(u64, u64)],
+        flags: u64,
+        to: u64,
+        size: u64,
+    ) -> Result<u64, u32> {
         let descriptor = self.socket_of(socket)?;
         if flags & MSG_OOB != 0 {
             return Err(WSAEOPNOTSUPP);
@@ -170,7 +183,7 @@ impl Process {
         }
     }
 
-    fn make(&mut self, family: u64, kind: u64, protocol: u64, inherit: bool) -> Result<u64, u32> {
+    fn make(&mut self, family: u64, kind: u64, protocol: u64, inherit: bool, overlapped: bool) -> Result<u64, u32> {
         self.started()?;
         let v6 = match family as u32 as u64 {
             AF_INET => false,
@@ -183,15 +196,16 @@ impl Process {
             _ => return Err(WSAEPROTONOSUPPORT),
         };
         let descriptor = self.open_inet(v6, udp);
-        self.hand_out(descriptor, inherit)
+        self.hand_out(descriptor, inherit, overlapped)
     }
 
     /// `WSASocket(family, type, protocol, &info, group, flags)`: with `info`, another number for a socket that
     /// `WSADuplicateSocket` named (in this program only).
     fn wsa_socket(&mut self, rsp: u64, a: [u64; 4]) -> Result<u64, u32> {
-        let inherit = self.stack_argument(rsp, 1) & NO_INHERIT == 0;
+        let flags = self.stack_argument(rsp, 1);
+        let inherit = flags & NO_INHERIT == 0;
         if a[3] == 0 {
-            return self.make(a[0], a[1], a[2], inherit);
+            return self.make(a[0], a[1], a[2], inherit, flags & OVERLAPPED_FLAG != 0);
         }
         self.started()?;
         let [mark, number] = [20, 24].map(|at| a[3].checked_add(at).ok_or(WSAEFAULT));
@@ -237,10 +251,11 @@ impl Process {
             })?;
             Ok::<_, u32>(descriptor)
         })?;
-        let new = self.hand_out(descriptor, true)?;
+        let overlapped = self.is_overlapped(listener);
+        let new = self.hand_out(descriptor, true, overlapped)?;
         let descriptor = descriptor as u64;
         // the new socket has the listener's event selection
-        self.winx.wsa.ready.inherit(listener, descriptor);
+        self.winx.wsa.ready.inherit(listener, descriptor, new);
         if address != 0 {
             let peer = self.inet_name(descriptor, true).unwrap_or_default();
             if let Err(e) = self.put_address(address, length, peer) {
@@ -252,16 +267,30 @@ impl Process {
     }
 
     fn connect_socket(&mut self, socket: u64, address: u64, length: u64) -> Result<u64, u32> {
-        let descriptor = self.socket_of(socket)?;
+        let descriptor = self.unreserved(socket)?;
         let raw = self.address_at(address, length)?;
+        if self.inet_connecting(descriptor) {
+            return Err(10037); // WSAEALREADY
+        }
+        let nonblock = self.file(descriptor).is_some_and(|f| f.nonblock());
+        let stream = self.inet_stage(descriptor) != Stage::Datagram;
+        self.winx.wsa.ready.connecting(descriptor);
         let result = self.blocking(&[descriptor], |p| {
             let result = p.connect_inet(descriptor, &raw);
             p.still_open().map(|()| result)
         })?;
         match result {
+            // one that does not wait hears of the end later, also over loopback
+            0 if nonblock && stream => Err(WSAEWOULDBLOCK),
             0 => Ok(0),
+            EINPROGRESS => Err(WSAEWOULDBLOCK),
             // every connection the program may have is taken
             -11 if self.inet_stage(descriptor) == Stage::Idle => Err(WSAENOBUFS),
+            // refused, no answer, unreachable
+            e @ (-111 | -110 | -101) if nonblock && stream => {
+                self.inet_set_failure(descriptor, e);
+                Err(WSAEWOULDBLOCK)
+            }
             e => Err(wsa_error(e)),
         }
     }
@@ -299,32 +328,66 @@ impl Process {
         self.put_address(a[1], a[2], name).map(|()| 0)
     }
 
-    /// The overlapped forms are refused; with none they are the plain ones with several buffers.
+    /// WSASend, WSARecv and their datagram forms: several buffers, and with an OVERLAPPED the call may return
+    /// before the data is moved (overlapped.rs).
     fn many(&mut self, rsp: u64, name: &str, a: [u64; 4]) -> Result<u64, u32> {
         let [flags, fifth, sixth] = [0, 1, 2].map(|i| self.stack_argument(rsp, i));
         let datagram = name.ends_with("To") || name.ends_with("From");
-        // the addressed forms have the address and its length before it
-        let overlapped = if datagram { self.stack_argument(rsp, 3) } else { fifth };
-        if overlapped != 0 {
-            return Err(WSAEOPNOTSUPP);
-        }
+        // the addressed forms have the address and its length before the OVERLAPPED
+        let (ov, routine) =
+            if datagram { (self.stack_argument(rsp, 3), self.stack_argument(rsp, 4)) } else { (fifth, sixth) };
+        let (address, size) = if datagram { (fifth, sixth) } else { (0, 0) };
         let buffers = self.wsa_buffers(a[1], a[2])?;
-        if !self.accessible(a[3], 4, true) {
+        let count = a[3];
+        if (count != 0 || ov == 0) && !self.accessible(count, 4, true) {
             return Err(WSAEFAULT);
         }
-        if name.starts_with("WSASend") {
-            let (to, size) = if datagram { (fifth, sixth) } else { (0, 0) };
-            let sent = self.transmit(a[0], &buffers, flags & 0xFFFF_FFFF, to, size)?;
-            self.store_dword(a[3], sent as u32);
-            return Ok(0);
+        let send = name.starts_with("WSASend");
+        // the flags of a receive are given by address
+        if !send && !self.accessible(flags, 4, true) {
+            return Err(WSAEFAULT);
         }
-        // the flags are given by address
-        let value = self.peek32(flags) as u64;
-        let (from, size) = if datagram { (fifth, sixth) } else { (0, 0) };
-        let (n, cut) = self.receive(a[0], &buffers, value, from, size)?;
-        self.store_dword(a[3], n as u32);
-        self.store_dword(flags, if cut { 0x8000 } else { 0 }); // MSG_PARTIAL
+        let descriptor = self.socket_of(a[0])?;
+        let value = if send { flags & 0xFFFF_FFFF } else { u64::from(self.peek32(flags)) };
+        let call = Call { descriptor, ov, count, routine, wsa: true };
+        if ov != 0 && self.is_overlapped(descriptor) {
+            if value & !(MSG_PEEK | if send { 0 } else { MSG_WAITALL }) != 0 {
+                return Err(WSAEOPNOTSUPP);
+            }
+            if send {
+                let to = if address == 0 { None } else { Some(self.address_at(address, size)?) };
+                return self.send_overlapped(&call, &buffers, to).map(|()| 0);
+            }
+            let receive =
+                Receive { buffers, flags: value & MSG_PEEK, from: address, from_size: size, flags_out: flags };
+            return self.receive_overlapped(&call, receive).map(|()| 0);
+        }
+        // a socket that is not for overlapped use does the call at once, and then says so in the OVERLAPPED; one
+        // that fails leaves it as it was
+        if ov != 0 {
+            self.may_start_socket(&call)?;
+        }
+        let (n, cut) = if send {
+            (self.transmit(a[0], &buffers, value, address, size)?, false)
+        } else {
+            self.receive(a[0], &buffers, value, address, size)?
+        };
+        if !send {
+            self.store_dword(flags, if cut { 0x8000 } else { 0 }); // MSG_PARTIAL
+        }
+        if ov != 0 {
+            self.begin_overlapped(&call);
+            self.end_at_once(&call, if cut { ioops::OVERFLOW } else { 0 }, n as u32);
+        } else {
+            self.store_dword(count, n as u32);
+        }
         if cut { Err(WSAEMSGSIZE) } else { Ok(0) }
+    }
+
+    /// The socket, unless a waiting `AcceptEx` has it for its connection.
+    fn unreserved(&mut self, handle: u64) -> Result<u64, u32> {
+        let descriptor = self.socket_of(handle)?;
+        if self.accept_reserved(descriptor) { Err(WSAEINVAL) } else { Ok(descriptor) }
     }
 
     fn one(&mut self, rsp: u64, name: &str, a: [u64; 4]) -> Result<u64, u32> {
@@ -348,20 +411,20 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Option
     let failed = |value: u64| move |error: u32| (error, value);
     let zero = |result: i64| if result < 0 { Err(wsa_error(result)) } else { Ok(0) };
     Some(match name {
-        "socket" => p.make(a[0], a[1], a[2], true).map_err(failed(INVALID_SOCKET)),
+        "socket" => p.make(a[0], a[1], a[2], true, true).map_err(failed(INVALID_SOCKET)),
         "WSASocketA" | "WSASocketW" => p.wsa_socket(rsp, a).map_err(failed(INVALID_SOCKET)),
         "WSADuplicateSocketA" | "WSADuplicateSocketW" => {
             p.duplicate_socket(a, name.ends_with('W')).map_err(failed(SOCKET_ERROR))
         }
         "closesocket" => p.close_socket(a[0]).map_err(failed(SOCKET_ERROR)),
         "bind" => p
-            .socket_of(a[0])
+            .unreserved(a[0])
             .and_then(|d| p.address_at(a[1], a[2]).and_then(|raw| zero(p.bind_inet(d, &raw))))
             .map_err(failed(SOCKET_ERROR)),
         // WSAConnect's further arguments are for data sent along, which TCP does not have
         "connect" | "WSAConnect" => p.connect_socket(a[0], a[1], a[2]).map_err(failed(SOCKET_ERROR)),
         "listen" => p
-            .socket_of(a[0])
+            .unreserved(a[0])
             .and_then(|d| zero(p.listen_inet(d, (a[1] as u32 as i32).max(1) as u64)))
             .map_err(failed(SOCKET_ERROR)),
         // a condition function is not called

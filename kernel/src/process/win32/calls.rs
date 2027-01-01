@@ -32,6 +32,10 @@ const HANDLES: &[&str] = &[
     "TerminateProcess",
     "SetHandleInformation",
     "GetHandleInformation",
+    "WaitForSingleObjectEx",
+    "GetQueuedCompletionStatus",
+    "GetQueuedCompletionStatusEx",
+    "PostQueuedCompletionStatus",
 ];
 
 fn read32(p: &mut Process, address: u64) -> Option<u32> {
@@ -84,7 +88,12 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     let mut inherit = false;
     match name {
         // the structures of overlapped I/O and of security differ between 32 and 64 bits
-        "ReadFile" | "WriteFile" if args[4] != 0 => return Ok(refuse(p, 0)),
+        "ReadFile" | "WriteFile" if args[4] != 0 && !p.socket_handle(args[0]) => return Ok(refuse(p, 0)),
+        // (file or -1, port or 0, key, threads)
+        "CreateIoCompletionPort" => {
+            args[0] = if args[0] == u32::MAX as u64 { u64::MAX } else { args[0] };
+            args[1] = threads::handle(args[1]);
+        }
         "CreateFileA" | "CreateFileW" => {
             if args[5] as u32 & OVERLAPPED != 0 {
                 return Ok(refuse(p, u32::MAX as u64));
@@ -113,7 +122,7 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     }
     // the lists may only be looked at under the process's lock, which functions that wait do not hold: none of those
     // calls back
-    let depth = if function.calls_back { p.win32.as_ref().map_or(0, |w| w.depth()) } else { 0 };
+    let depth = if function.calls_back { locked(p, |w| w.depth()) } else { 0 };
     let result = winapi::call32(p, rsp, name, [args[0], args[1], args[2], args[3]]);
     if let (true, Ok(handle)) = (inherit, result)
         && let Some(descriptor) = p.descriptor_of(handle)
@@ -124,10 +133,21 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64) -> Result<u64, i32> {
     // the stub of such a function goes through a list in any case: one with nothing to call holds the answer
     if function.calls_back
         && let Ok(value) = result
-        && let Some(w) = p.win32.as_mut()
-        && w.depth() == depth
     {
-        w.begin_answer(value as u32, 0);
+        locked(p, |w| {
+            if w.depth() == depth {
+                w.begin_answer(value as u32, 0);
+            }
+        });
+    }
+    result
+}
+
+/// Looks at or changes the lists of calls under the process lock, which the alertable waits run without.
+fn locked<T: Default>(p: &mut Process, work: impl Fn(&mut Win32) -> T) -> T {
+    let mut result = T::default();
+    while !p.with_own(|p| result = p.win32.as_mut().map(&work).unwrap_or_default()) {
+        task::yield_now();
     }
     result
 }

@@ -57,15 +57,20 @@ pub fn g_net(r: &mut R) {
         ])
     });
     let echo = udp_echo();
-    let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo}")]);
+    let (sink, sunk) = slow_sink();
+    let (lazy, _lazy_read) = slow_sink(); // only for its silence
+    let sockets =
+        p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo} {lazy}")]);
     let inbound = free_port();
     // on the port that the network is forwarded to: nothing from outside may arrive at a loopback listener
     let local = p.add(steps!["mount d0p1", "dhcp", "run musl.elf loopback", "run musl.elf ping"]);
     let serve = p.add(steps!["mount d0p1", "run --listen musl.elf serve 8080"]);
     let closed = p.add(steps!["mount d0p1", "run musl.elf serve 8081"]);
-    let windows = p.add(steps!["mount d0p1", "dhcp", format!("run --listen winstd.exe net {web_port} {echo}")]);
+    let windows = p.add(steps!["mount d0p1", "dhcp", format!("run --listen winstd.exe net {web_port} {echo} {sink}")]);
     let window_serve = p.add(steps!["mount d0p1", "run --listen winstd.exe netserve 8082"]);
     let window_closed = p.add(steps!["mount d0p1", "run winstd.exe netserve 8083"]);
+    // last, as it starts the desktop: notices by window messages need a window
+    let notices = p.add(steps!["mount d0p1", "gui", "run winstd.exe netnotices"]);
     let asked = ask_server(inbound);
     let window_inbound = free_port();
     let window_asked = ask_server(window_inbound);
@@ -79,6 +84,7 @@ pub fn g_net(r: &mut R) {
     ]);
     let all = r.boot(extra, p.steps);
     let answered = asked.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+    let all_sunk = sunk.recv_timeout(std::time::Duration::from_secs(90)) == Ok(true);
     let window_answered = window_asked.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
 
     let o = all.seg(web);
@@ -116,6 +122,7 @@ pub fn g_net(r: &mut R) {
     avx_check(r, &all.seg(avx));
     let s = &all.seg(sockets)[2];
     r.check("sockets of a Linux program: TCP to a web server", s.contains("tcp ok"));
+    r.check("sockets of a Linux program: an edge triggered writer is told of room", s.contains("writer ok"));
     r.check("sockets of a Linux program: UDP datagrams", s.contains("udp ok"));
     r.check(
         "sockets of a Linux program: low ports and foreign addresses are not bound, bad arguments refused",
@@ -157,6 +164,11 @@ pub fn g_net(r: &mut R) {
     );
 
     windows_sockets(r, &all.seg(windows)[2]);
+    r.check("Winsock: what is sent and closed arrives, whole and without a gap", all_sunk);
+    r.check(
+        "Winsock: WSAAsyncSelect and WSAAsyncGetHostByName tell by window messages",
+        all.seg(notices)[2].contains("net messages ok"),
+    );
     let (served, refused) = (&all.seg(window_serve)[1], &all.seg(window_closed)[1]);
     r.check(
         "Winsock: a listening port is reached from the network only with --listen",
@@ -196,6 +208,19 @@ pub fn g_net(r: &mut R) {
 fn windows_sockets(r: &mut R, out: &str) {
     let said = |words: &[&str]| words.iter().all(|w| out.contains(&format!("net {w} ok")));
     r.check("Winsock: TCP and UDP to the network", said(&["tcp", "udp"]));
+    r.check(
+        "Winsock: connect that does not wait, over loopback and the network: select, SO_ERROR",
+        said(&["connecting"]),
+    );
+    r.check("Winsock: a selected event ends WaitForSingleObject", said(&["waits"]));
+    r.check("Winsock: overlapped I/O with events, ReadFile, CancelIoEx, datagrams", said(&["overlapped"]));
+    r.check("Winsock: completion routines in alertable waits", said(&["routines"]));
+    r.check("Winsock: I/O completion ports, also with a thread that waits", said(&["ports"]));
+    r.check("Winsock: AcceptEx, ConnectEx, DisconnectEx, over loopback and the network", said(&["extensions"]));
+    r.check("Winsock: hostile overlapped requests, freed buffers, the number of operations", said(&["hostile-io"]));
+    r.check("Winsock: AcceptEx reserves its socket, a silent client holds no other up", said(&["reserved"]));
+    r.check("Winsock: moved handles, routines on plain sockets, failed calls, cut datagrams", said(&["moved", "cut"]));
+    r.check("Winsock: the send buffer: nothing waits for the peer, a silent peer is waited for", said(&["buffered"]));
     r.check("Winsock: servers and clients over 127.0.0.1 and ::1, threads, copied sockets", said(&["loop4", "loop6"]));
     r.check("Winsock: non-blocking mode, timeouts, refused and cut datagrams; names", said(&["modes", "names"]));
     r.check("Winsock: select, WSAPoll and event objects", said(&["select", "events"]));
@@ -394,6 +419,24 @@ fn ask_server(port: u16) -> std::sync::mpsc::Receiver<()> {
         }
     });
     receiver
+}
+
+/// A server that reads nothing for eight seconds, then everything: whether it got `a`s (3 MiB or more) and one `Z`.
+fn slow_sink() -> (u16, std::sync::mpsc::Receiver<bool>) {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap_or_else(|e| fatal(&format!("sink: {e}")));
+    let port = listener.local_addr().map_or(0, |a| a.port());
+    let (told, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(60)));
+        let mut all = Vec::new();
+        let whole = stream.read_to_end(&mut all).is_ok();
+        let right = all.split_last().is_some_and(|(&last, rest)| last == b'Z' && rest.iter().all(|&b| b == b'a'));
+        let _ = told.send(whole && right && all.len() > 3 << 20);
+    });
+    (port, receiver)
 }
 
 fn udp_echo() -> u16 {

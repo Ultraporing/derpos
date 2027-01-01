@@ -124,6 +124,7 @@ pub const STICK: Group = Group {
         "32 bit program: mmap follows address hints",
         "32 bit program: environment, also across execv, alarm and setitimer",
         "32 bit Windows program: Winsock's 32 bit structures, imports by number, sockets over loopback",
+        "32 bit Windows program: WSAAsyncSelect tells a window",
         "32 bit Windows program whose DllMain fails does not start",
         "32 bit Windows program with threads: waits, critical sections, thread local storage, DllMain",
         "32 bit Windows program whose thread faults ends as a whole, the system goes on",

@@ -41,7 +41,9 @@ pub(super) fn find(dll: &str, name: &str) -> Option<usize> {
         "gdi32" => (KERNEL32.len() + USER32.len(), GDI32),
         "comctl32" => (KERNEL32.len() + USER32.len() + GDI32.len(), COMCTL32),
         "winmm" => (KERNEL32.len() + USER32.len() + GDI32.len() + COMCTL32.len(), WINMM),
-        "ws2_32" | "wsock32" => (KERNEL32.len() + USER32.len() + GDI32.len() + COMCTL32.len() + WINMM.len(), WS2),
+        "ws2_32" | "wsock32" | "mswsock" => {
+            (KERNEL32.len() + USER32.len() + GDI32.len() + COMCTL32.len() + WINMM.len(), WS2)
+        }
         _ => return None,
     };
     // the two Winsock DLLs are imported by number, too
@@ -215,4 +217,18 @@ const KERNEL32: &[Function] = &[
     f("DerpAudioWrite", 2, 0b01),
     f("DerpAudioQueued", 0, 0),
     f("DerpAudioClose", 0, 0),
+    // overlapped I/O, completion ports and alertable waits (of sockets); the functions that may run completion
+    // routines have their calls made by their stubs
+    f("CreateIoCompletionPort", 4, 0),
+    f("GetQueuedCompletionStatus", 5, 0b01110),
+    Function { calls_back: true, ..f("GetQueuedCompletionStatusEx", 6, 0b001010) },
+    f("PostQueuedCompletionStatus", 4, 0),
+    f("SetFileCompletionNotificationModes", 2, 0),
+    f("GetOverlappedResult", 4, 0b0110),
+    Function { calls_back: true, ..f("GetOverlappedResultEx", 5, 0b0110) },
+    f("CancelIo", 1, 0),
+    f("CancelIoEx", 2, 0b10),
+    Function { calls_back: true, ..f("SleepEx", 2, 0) },
+    Function { calls_back: true, ..f("WaitForSingleObjectEx", 3, 0) },
+    Function { calls_back: true, ..f("WaitForMultipleObjectsEx", 5, 0b0010) },
 ];

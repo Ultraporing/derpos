@@ -246,7 +246,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit program: environment, also across execv, alarm and setitimer",
         timers.iter().all(|w| o[77].contains(w)),
     );
-    let winsock = ["c32net: start ok", "c32net: names ok", "c32net: sockets ok"];
+    let winsock = ["c32net: start ok", "c32net: names ok", "c32net: sockets ok", "c32net: overlapped ok"];
     r.check(
         "32 bit Windows program: Winsock's 32 bit structures, imports by number, sockets over loopback",
         !crate::c32::available() || winsock.iter().all(|w| o[78].contains(w)),

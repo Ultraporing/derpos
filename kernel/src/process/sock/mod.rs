@@ -19,7 +19,7 @@ use super::*;
 use pipe::PipeEnd;
 
 pub(super) use addr::{AF_INET6, Names};
-pub(super) use facade::Stage;
+pub(super) use facade::{Stage, TcpOut};
 pub(super) use inet::Count;
 pub(super) use loopback::Table;
 pub(super) use rights::{Passed, flying_bytes};
@@ -53,6 +53,8 @@ pub(super) const ECONNRESET: i64 = -104;
 pub(super) const EISCONN: i64 = -106;
 pub(super) const ENOTCONN: i64 = -107;
 pub(super) const ECONNREFUSED: i64 = -111;
+pub(super) const EALREADY: i64 = -114;
+pub(super) const EINPROGRESS: i64 = -115;
 pub(super) const EACCES: i64 = -13;
 /// The most bytes one send or receive moves.
 pub(super) const CHUNK: u64 = 64 << 10;
@@ -273,7 +275,7 @@ impl Process {
         match self.sock_of(descriptor).as_deref() {
             Some(Sock::Unix(s)) => self.unix_accept(s, address, length, flags),
             Some(Sock::Inet(s)) => {
-                let new = match self.inet_accept(s, flags & SOCK_NONBLOCK != 0) {
+                let new = match self.inet_accept(s, flags & SOCK_NONBLOCK != 0, true) {
                     Ok(accepted) => accepted,
                     Err(e) => return e,
                 };

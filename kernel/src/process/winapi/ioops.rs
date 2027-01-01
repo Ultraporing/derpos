@@ -1,6 +1,7 @@
 //! What an operation on a pipe does (overlapped.rs queues those that cannot end at once): read, write, a write with
 //! the read of its answer, waiting for a client. Each step does what can be done now and never waits.
 
+use super::winsock::overlapped::SocketOp;
 use super::*;
 use crate::process::named::Instance;
 
@@ -17,7 +18,12 @@ pub(super) const PIPE_BUSY: u32 = 0xC000_00AE;
 pub(super) const PIPE_STATE: u32 = 0xC000_00AD;
 pub(super) const READ_MODE: u32 = 0xC000_00B4;
 pub(super) const INSUFFICIENT: u32 = 0xC000_009A;
-const ERRORS: [(u32, u32); 11] = [
+const ERRORS: [(u32, u32); 15] = [
+    // sockets: reset, refused, unreachable, no answer
+    (0xC000_020D, 64),
+    (0xC000_0236, 1225),
+    (0xC000_023C, 1231),
+    (0xC000_00B5, 121),
     (BROKEN, 109),
     (CLOSING, 232),
     (CANCELLED, 995),
@@ -63,6 +69,8 @@ pub(super) enum Op {
     /// TransactNamedPipe: the request, then the answer.
     Transact(Writing, Reading),
     Connect(Arc<Instance>),
+    /// A receive, `AcceptEx` or `ConnectEx` of a socket (winsock/overlapped.rs).
+    Socket(SocketOp),
 }
 
 impl Op {
@@ -80,11 +88,25 @@ impl Op {
         }
     }
 
+    /// The bytes of the program's data that the operation keeps in the kernel while it waits.
+    pub(super) fn held(&self) -> u64 {
+        match self {
+            Op::Socket(socket) => socket.held(),
+            _ => self.written().map_or(0, |w| w.data.len() as u64),
+        }
+    }
+
+    /// Whether this is an `AcceptEx` that makes the connection in `descriptor`.
+    pub(super) fn accepts_into(&self, descriptor: u64) -> bool {
+        matches!(self, Op::Socket(socket) if socket.accepts_into(descriptor))
+    }
+
     /// Whether both use the same direction of the same pipe, so that the later one has to wait for the earlier one.
     pub(super) fn conflicts(&self, other: &Op) -> bool {
         let reads = self.read().zip(other.read()).is_some_and(|(a, b)| Arc::ptr_eq(&a.pipe, &b.pipe));
         let writes = self.written().zip(other.written()).is_some_and(|(a, b)| Arc::ptr_eq(&a.target, &b.target));
-        reads || writes
+        let sockets = matches!((self, other), (Op::Socket(a), Op::Socket(b)) if a.conflicts(b));
+        reads || writes || sockets
     }
 }
 
@@ -105,6 +127,12 @@ impl Process {
                 self.advance_read(reading)
             }
             Op::Connect(instance) => instance.is_claimed().then_some((0, 0)),
+            // only under the process lock: a thread that waits without it takes it if it is free
+            Op::Socket(socket) => {
+                let mut result = None;
+                self.with_own(|p| result = p.advance_socket(socket));
+                result
+            }
         }
     }
 

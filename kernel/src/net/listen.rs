@@ -15,8 +15,10 @@ const BACKLOG: usize = 4;
 const HALF_OPEN: usize = 8;
 /// How long a SYN waits for the ACK that completes it.
 const HALF_MS: u64 = 10_000;
-/// Inbound connections only take places below this number of the stack's 8.
-const INBOUND: usize = 6;
+/// Inbound connections only take three quarters of the stack's places.
+fn inbound() -> usize {
+    super::send::connections() * 3 / 4
+}
 
 /// Listeners whose socket is gone (it may have been dropped with interrupts off).
 static ABANDONED: Lock<Vec<u32>> = Lock::new(Vec::new());
@@ -89,7 +91,8 @@ impl Net {
                 }
                 // connections that were reset while they waited make room again
                 self.drop_dead();
-                if self.listeners[at].ready.len() >= self.listeners[at].backlog || self.conns.len() >= INBOUND {
+                self.make_room(inbound());
+                if self.listeners[at].ready.len() >= self.listeners[at].backlog || self.conns.len() >= inbound() {
                     return false; // the peer sends it again with its data
                 }
                 let h = self.listeners[at].half.remove(i);
@@ -110,6 +113,8 @@ impl Net {
                     buffer: Vec::new(),
                     reasm: Default::default(),
                     fin: false,
+                    syn: (cpu::Deadline::after_ms(0), 0),
+                    tx: Default::default(),
                 });
                 self.listeners[at].ready.push_back(id);
                 self.listeners[at].arrived += 1;

@@ -27,6 +27,11 @@ pub(super) use image::is_pe32;
 
 use super::*;
 
+/// The address a 32 bit program calls for a function of the DLL `dll`, if DerpOS has it.
+pub(in crate::process) fn function_stub(dll: &str, name: &str) -> Option<u32> {
+    stubs::Stubs::function(dll, name)
+}
+
 /// What a 32 bit Windows program has in addition to a process.
 pub(super) struct Win32 {
     image: u32,
@@ -203,6 +208,11 @@ impl Process {
 /// Functions that may wait: they run without the process's lock, or no other thread could end the wait.
 const FREE: &[&str] = &[
     "Sleep",
+    "SleepEx",
+    "WaitForSingleObjectEx",
+    "WaitForMultipleObjectsEx",
+    "GetQueuedCompletionStatus",
+    "GetQueuedCompletionStatusEx",
     "SwitchToThread",
     "EnterCriticalSection",
     "WaitForSingleObject",

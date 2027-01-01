@@ -36,6 +36,7 @@ pub(crate) const SYSTEM_DLLS: &[&str] = &[
     "bcrypt",
     "bcryptprimitives",
     "ws2_32",
+    "mswsock",
     "shell32",
     "ole32",
     "oleaut32",

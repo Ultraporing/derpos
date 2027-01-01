@@ -122,7 +122,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `SetFileCompletionNotificationModes` (`FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`), for named pipes and files and with any
   number of threads. Limits: 64 ports, 16384 packets per port; when a port is full, posting to it and starting an
   operation on its files fail with error 1450, so no result is lost. The number of threads that may run at once is
-  ignored. No `BindIoCompletionCallback`, no thread pool I/O objects and no sockets
+  ignored. Sockets use ports too (see below). No `BindIoCompletionCallback` and no thread pool I/O objects
 - Completion routines (#92): `ReadFileEx`, `WriteFileEx` and `QueueUserAPC` (at most 1024 waiting). They run in their
   thread while it waits alertably: `SleepEx`, `WaitForSingleObjectEx`, `WaitForMultipleObjectsEx`,
   `SignalObjectAndWait`, `GetOverlappedResultEx` and `GetQueuedCompletionStatusEx`. Unlike on Windows a routine queued
@@ -155,15 +155,20 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `SetConsoleTextAttribute`, ...) fail with "invalid handle", like for a redirected console
 - Network (#312): Winsock (`ws2_32` and `wsock32`, 32 and 64 bit) on the same sockets, rights and limits as Linux
   programs ([linux-programs.md](linux-programs.md)): TCP and UDP over IPv4, loopback over IPv4 and IPv6, `connect`,
-  `bind`, `listen`, `accept`, `send`/`recv` and their `WSA` forms without overlapped I/O, `shutdown`, the usual socket
-  options, non-blocking mode, `select`, `WSAPoll`, event objects (`WSAEventSelect` and its companions), `getaddrinfo`,
-  `gethostbyname` (IPv4 names from the DNS server; `localhost` and `derpos` without it). The network reaches a program
-  only if it was started with `run --listen`, ports below 1024 are not bound, and a program has at most 16 sockets and
-  4 network connections. A child process has Winsock of its own; loopback works between it and its parent.
-  Not there: `WSAAsyncSelect` and the other window message forms, overlapped socket I/O and completion ports on
-  sockets, event objects noticed by `WaitForSingleObject`/`WaitForMultipleObjects` (use
-  `WSAWaitForMultipleEvents`), raw sockets, IPv6 beyond loopback, 16-bit `winsock`. A non-blocking `connect` to
-  another machine finishes before it returns
+  `bind`, `listen`, `accept`, `send`/`recv` and their `WSA` forms, `shutdown`, the usual socket options, non-blocking
+  mode (also a `connect` that does not wait), `select`, `WSAPoll`, `getaddrinfo`, `gethostbyname` (IPv4 names from the
+  DNS server; `localhost` and `derpos` without it). The network reaches a program only if it was started with
+  `run --listen`, ports below 1024 are not bound, and a program has at most 16 sockets and 4 network connections. A
+  child process has Winsock of its own; loopback works between it and its parent.
+- Asynchronous sockets (#312): event objects (`WSAEventSelect` and its companions, noticed by all wait functions),
+  `WSAAsyncSelect` and the `WSAAsyncGetXByY` lookups (window messages, the program needs the desktop), overlapped
+  `WSASend`, `WSARecv`, `WSASendTo`, `WSARecvFrom`, `ReadFile` and `WriteFile` with events, completion routines or a
+  completion port, `WSAGetOverlappedResult`, `CancelIoEx`, and `AcceptEx`, `GetAcceptExSockaddrs`, `ConnectEx` and
+  `DisconnectEx` (from `mswsock` or `SIO_GET_EXTENSION_FUNCTION_POINTER`), for 32 and 64 bit. The limits of overlapped
+  I/O above apply. A send on a network connection copies into the connection's buffer (64 to
+  512 KiB by memory) and is over; the system sends it, also after `shutdown` and `closesocket`. Notices can come up to 10 ms
+  late.
+  Not there: raw sockets, IPv6 beyond loopback, `TransmitFile`, `WSARecvMsg`/`WSASendMsg`, 16-bit `winsock`
 - Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
   and sound input calls say there is no device, `joyGetPosEx` fails; sound output see below), `version` (no file has version data),
   `imm32` (no input context), `setupapi` and `hid` (no device set, `HidD_GetHidGuid` is real), and user32/gdi32:

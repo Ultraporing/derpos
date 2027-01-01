@@ -85,7 +85,10 @@ fn main() {
         Some("trace") if args.get(2).is_some() => std::process::exit(23),
         Some("trace") => trace::run(),
         Some("sample") => sample::run(args.get(2).is_some()),
-        Some("sockets") => net::sockets(args[2].parse().unwrap(), args[3].parse().unwrap()),
+        Some("sockets") => {
+            let sink = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
+            net::sockets(args[2].parse().unwrap(), args[3].parse().unwrap(), sink)
+        }
         Some("unixsock") => net::unix(),
         Some("ping") => ping::run(),
         Some("loopback") => local::run(),

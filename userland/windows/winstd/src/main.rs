@@ -25,6 +25,10 @@ mod menus;
 mod msgbox;
 mod names;
 mod net;
+mod netapi;
+mod netasync;
+mod netoverlapped;
+mod netreview;
 mod once;
 mod overlapped;
 mod pipecalls;
@@ -97,6 +101,7 @@ fn main() {
         Some("wsock") => wsock::run(),
         Some("net") => net::run(&args[2], &args[3]),
         Some("netserve") => net::serve(&args[2]),
+        Some("netnotices") => netasync::notices(),
         Some("sysui") => sysui::run(),
         Some("menus") => menus::run(),
         Some("keys") => keys::run(),
