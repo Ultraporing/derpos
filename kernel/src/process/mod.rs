@@ -113,7 +113,7 @@ pub use space::{user_page, write_to_restricted};
 pub use statfs::encode_space;
 pub use stats::job_stats;
 pub use syscalls::syscall;
-pub use tty::{has_foreground, interrupt, kill};
+pub use tty::{foreground, has_foreground, interrupt, kill};
 pub use wayland::{Image, Pointer, Server as Wayland, World, over_pixel};
 
 use crate::cpu::Frame;

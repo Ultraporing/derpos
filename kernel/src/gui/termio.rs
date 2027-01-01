@@ -28,6 +28,15 @@ impl Term {
 const PASTE: usize = 4096;
 const SPARE: usize = 32;
 
+/// A paste on its way into a terminal, and what its keys' target was like when it started.
+pub(super) struct Paste {
+    terminal: usize,
+    target: Target,
+    foreground: Option<usize>,
+    flushes: u64,
+    text: alloc::collections::VecDeque<char>,
+}
+
 impl Desktop<'_> {
     /// Runs a command line of the desktop itself on the worker task (`reboot` and `shutdown` on the desktop's CPU).
     pub(super) fn start_command(&mut self, line: String) {
@@ -137,25 +146,41 @@ impl Desktop<'_> {
     pub(super) fn paste_into_terminal(&mut self, n: usize) {
         let Some(text) = crate::clipboard::get() else { return };
         let typed = text.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).take(PASTE);
-        self.pasting = Some((n, typed.collect()));
+        let text = typed.collect();
+        let Some(target) = self.terminal_target(n) else { return };
+        let (foreground, flushes) = (process::foreground(target), input::flushes(target));
+        self.pasting = Some(Paste { terminal: n, target, foreground, flushes, text });
+    }
+
+    fn terminal_target(&self, n: usize) -> Option<Target> {
+        match self.terms.get(n)? {
+            Term { job: Some(id), .. } => Some(Target::job(*id)),
+            Term { slot, .. } => slot.map(Target::console),
+        }
     }
 
     /// Types on what is pasted, as far as the queue of keys has room: none of it is pushed out.
     pub(super) fn feed_paste(&mut self) {
-        let Some((n, mut text)) = self.pasting.take() else { return };
-        let target = match self.terms.get(n) {
-            Some(Term { job: Some(id), .. }) => Target::job(*id),
-            Some(Term { slot: Some(slot), .. }) => Target::console(*slot),
-            _ => return,
-        };
+        let Some(mut paste) = self.pasting.take() else { return };
+        let (n, target) = (paste.terminal, paste.target);
+        // dropped, as a terminal flushes its input, after an interrupt and when the program it was for is gone or
+        // another: what is left of it must not run in the shell
+        let foreground = process::foreground(target);
+        if self.terminal_target(n) != Some(target)
+            || input::flushes(target) != paste.flushes
+            || paste.foreground.is_some() && foreground != paste.foreground
+        {
+            return;
+        }
+        paste.foreground = foreground;
         // some room stays for what is typed meanwhile
         let Some(room) = input::room(target) else { return };
         for _ in 0..room.saturating_sub(SPARE) {
-            let Some(c) = text.pop_front() else { return };
+            let Some(c) = paste.text.pop_front() else { return };
             self.type_in_terminal(n, c);
         }
-        if !text.is_empty() {
-            self.pasting = Some((n, text));
+        if !paste.text.is_empty() {
+            self.pasting = Some(paste);
         }
     }
 

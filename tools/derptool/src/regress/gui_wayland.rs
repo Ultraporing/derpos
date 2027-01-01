@@ -8,7 +8,7 @@ use std::path::Path;
 /// The client's window is the first program window: its content starts at (122, 84).
 pub fn g_gui_wayland(r: &mut R) {
     let udisk = r.udisk.clone();
-    let (ok, _) = r.gui(
+    let (ok, out) = r.gui(
         "gui",
         Some(&udisk),
         &[
@@ -95,9 +95,23 @@ pub fn g_gui_wayland(r: &mut R) {
             "wait:1",
             "type:echo un\"\"pasted",
             "new:unpasted",
+            // Ctrl+C to a program drops what is still to be pasted into it: the shell gets none of it
+            "type:run winstd.exe clipboard long",
+            "expect:clipboard: set true",
+            "type:echo sleep\"\"mark",
+            "new:sleepmark",
+            "type:run musl.elf sleep 30",
+            "wait:3",
+            "key:shift-insert",
+            "wait:2",
+            "key:ctrl-c",
+            "wait:3",
+            "type:echo after\"\"break",
+            "new:afterbreak",
         ],
     );
-    r.check("desktop: a Wayland client's window gets keys, pointer, clipboard and a new size", ok);
+    let flushed = out.split("sleepmark").last().is_some_and(|after| !after.contains("echo tailmark"));
+    r.check("desktop: a Wayland client's window gets keys, pointer, clipboard and a new size", ok && flushed);
     let steps = ["cmd:mount d0p1", "cmd:gui trace", "type:gui", "wait:2", "type:run musl.elf wayland hostile"];
     let mut steps = steps.to_vec();
     steps.extend(["expect:wayland hostile: client limit"]);

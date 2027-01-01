@@ -122,7 +122,7 @@ struct Desktop<'a> {
     wallpaper: rat::Wallpaper,
     quit: bool,
     /// The terminal that is being pasted into, and what is still to type.
-    pasting: Option<(usize, alloc::collections::VecDeque<char>)>,
+    pasting: Option<termio::Paste>,
 }
 
 impl Desktop<'_> {
