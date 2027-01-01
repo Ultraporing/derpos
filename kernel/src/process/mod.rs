@@ -55,6 +55,7 @@ mod procmem;
 mod request;
 mod run;
 mod sendfile;
+mod shm;
 mod sigfault;
 mod sigframe;
 mod signalfd;
@@ -306,6 +307,7 @@ struct Shared {
     events: Arc<events::Events>,       // press and release events for event devices and console records
     named: Lock<named::Registry>,      // the named pipes of this run (named.rs)
     unix: sock::Registry,              // the named Unix sockets of this run (sock/unix.rs)
+    shm: shm::Registry,                // the files of /dev/shm (shm.rs)
     loopback: sock::Table,             // the ports of this run's loopback (sock/loopback.rs)
     inet: Arc<sock::Count>,            // how many internet sockets this run holds
     console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll

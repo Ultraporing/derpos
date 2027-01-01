@@ -331,10 +331,11 @@ pub const GUI_WAYLAND: Group = Group {
     name: "gui-wayland",
     needs: PROGS | COPY,
     heavy: false,
-    weight: 60,
+    weight: 110,
     checks: &[
         "desktop: a Wayland client's window gets keys, pointer, clipboard and a new size",
         "desktop: a hostile Wayland client is refused and the desktop goes on",
+        "desktop: unmodified Weston, LVGL and wl-clipboard programs, 32 and 64 bit",
     ],
     run: g_gui_wayland,
 };

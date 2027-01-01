@@ -81,6 +81,12 @@ impl Drop for MemMapping {
 }
 
 impl MemFd {
+    /// An empty file that may be written, mapped and resized, charged to `account` (`/dev/shm`).
+    pub(super) fn empty(account: Arc<AtomicU64>) -> Arc<MemFd> {
+        let inode = INODE.fetch_add(1, Ordering::Relaxed);
+        Arc::new(MemFd { content: Lock::default(), inode, account, writers: AtomicUsize::new(0) })
+    }
+
     /// A file with this content that nobody can change, charged to `account` (the Wayland server's keymap).
     pub(super) fn sealed(content: &[u8], account: Arc<AtomicU64>) -> Option<Arc<MemFd>> {
         let inode = INODE.fetch_add(1, Ordering::Relaxed);

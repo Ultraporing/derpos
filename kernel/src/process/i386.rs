@@ -49,27 +49,28 @@ const CALLS: &[(u32, u64, u8)] = &[
     (214, 106, 0),
     (184, 125, 0b11),
     (185, 126, 0b11),
-    (64, 110, 0),  // getppid
-    (158, 24, 0),  // sched_yield
-    (168, 7, 1),   // poll
-    (220, 217, 2), // getdents64
-    (221, 72, 0),  // fcntl64
-    (295, 257, 2), // openat
-    (183, 79, 1),  // getcwd
-    (192, 9, 1),   // mmap2
-    (199, 102, 0), // getuid32
-    (200, 104, 0), // getgid32
-    (201, 107, 0), // geteuid32
-    (202, 108, 0), // getegid32
-    (219, 28, 1),  // madvise
-    (224, 186, 0), // gettid
-    (252, 231, 0), // exit_group
-    (258, 218, 1), // set_tid_address
-    (355, 318, 1), // getrandom
-    (356, 319, 1), // memfd_create
-    (93, 77, 0),   // ftruncate
-    (336, 298, 1), // perf_event_open: perf_event_attr is the same for both
-    (403, 228, 2), // clock_gettime64
+    (64, 110, 0),       // getppid
+    (158, 24, 0),       // sched_yield
+    (168, 7, 1),        // poll
+    (220, 217, 2),      // getdents64
+    (221, 72, 0),       // fcntl64
+    (295, 257, 2),      // openat
+    (183, 79, 1),       // getcwd
+    (192, 9, 1),        // mmap2
+    (199, 102, 0),      // getuid32
+    (200, 104, 0),      // getgid32
+    (201, 107, 0),      // geteuid32
+    (202, 108, 0),      // getegid32
+    (219, 28, 1),       // madvise
+    (224, 186, 0),      // gettid
+    (252, 231, 0),      // exit_group
+    (258, 218, 1),      // set_tid_address
+    (355, 318, 1),      // getrandom
+    (356, 319, 1),      // memfd_create
+    (93, 77, 0),        // ftruncate
+    (336, 298, 1),      // perf_event_open: perf_event_attr is the same for both
+    (403, 228, 2),      // clock_gettime64
+    (414, 271, 0b1101), // ppoll_time64 (a 64 bit timespec, as the 64 bit call takes it)
     // what a dynamic linker and a newer C library use
     (85, 89, 0b11),      // readlink
     (163, 25, 0b10001),  // mremap (the new address with MREMAP_FIXED)

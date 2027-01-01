@@ -211,8 +211,8 @@ impl Process {
     pub(super) fn send_change(&mut self, path: String, make: fn(String) -> Request) -> i64 {
         let request = make(path.clone());
         let removes = matches!(request, Request::Remove(_));
-        if removes && self.shared.unix.remove(&path) {
-            return 0; // a named socket is only in memory
+        if removes && (self.shared.unix.remove(&path) || self.shared.shm.remove(&path)) {
+            return 0; // a named socket or shared memory file is only in memory
         }
         if let Err(e) = self.ask(request) {
             return Self::errno(e);

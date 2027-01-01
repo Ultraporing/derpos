@@ -33,6 +33,12 @@ pub struct World {
     pub screen: (i32, i32),
 }
 
+/// The folders programs of a desktop expect to find, whatever volume is current: where the socket lies, and the XKB
+/// data folder, which libxkbcommon wants to see before it makes a context (the keymap comes from `wl_keyboard`).
+pub(super) fn folder(path: &str) -> bool {
+    matches!(path.trim_end_matches('/'), "/run/user/0" | "/usr/share/X11/xkb")
+}
+
 impl Process {
     /// `connect` to the compositor: the descriptor becomes the client's end of the connection.
     pub(super) fn wayland_connect(&mut self, descriptor: u64, nonblock: bool) -> i64 {
