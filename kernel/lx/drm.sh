@@ -17,22 +17,24 @@ list_exports() {
 }
 
 # the folders of Linux that hold the GPU drivers and what they sit on
-gpu_dirs="drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/gpu"
+gpu_dirs="drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/char/agp drivers/gpu"
 
 # The GPU drivers (#321): DRM core, its helpers, virtio-gpu and Linux's virtio core. gpu.lacks names, for every
 # symbol neither the emulation layer nor these modules provide, the Linux file that exports it and who imports it.
 build_gpu() {
-    for sym in VIRTIO_MENU VIRTIO_PCI DRM DRM_VIRTIO_GPU DRM_VIRTIO_GPU_KMS DRM_AMDGPU I2C HWMON; do
+    for sym in VIRTIO_MENU VIRTIO_PCI DRM DRM_VIRTIO_GPU DRM_VIRTIO_GPU_KMS DRM_AMDGPU DRM_I915 DRM_XE I2C HWMON; do
         case $sym in VIRTIO_MENU | DRM_VIRTIO_GPU_KMS) echo "CONFIG_$sym=y" ;; *) echo "CONFIG_$sym=m" ;; esac
     done >>.config
     make -s LLVM=1 olddefconfig || return 1
-    grep -E '^CONFIG_(SMP|MMU|VIRTIO[A-Z_]*|DRM[A-Z_]*|DMA_SHARED_BUFFER|SYNC_FILE|I2C|HWMON)=' .config | tr '\n' ' '
+    grep -E '^CONFIG_(SMP|MMU|VIRTIO[A-Z_]*|DRM[A-Z_]*|DMA_SHARED_BUFFER|SYNC_FILE|I2C|HWMON|AUXILIARY_BUS|INTEL[A-Z_]*|AGP[A-Z_]*|SHMEM)=' .config | tr '\n' ' '
     echo
     make -s LLVM=1 -j"$jobs" modules_prepare || return 1
     # modules of an earlier build must not stand in for ones this build did not make
     find $gpu_dirs -name '*.ko' -delete || return 1
     for dir in $gpu_dirs; do
-        make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 ||
+        # a driver never reaches a program's memory by itself (gpu/uaccess_lx.h)
+        make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 KCFLAGS="-include $work/gpu/uaccess_lx.h" modules \
+            >"$work/make.log" 2>&1 ||
             { grep -m20 -E 'error' "$work/make.log"; echo "the build of $dir failed"; return 1; }
     done
     for name in drm drm_kms_helper drm_shmem_helper drm_panel_orientation_quirks virtio-gpu virtio virtio_ring \
@@ -41,7 +43,8 @@ build_gpu() {
     done
     : >"$work/gpu.defined"
     : >"$work/gpu.modules"
-    for module in $(find $gpu_dirs -name '*.ko'); do
+    # (drm_client_lib is not loaded: DerpOS is the display's client, gpu/kms.c)
+    for module in $(find $gpu_dirs -name '*.ko' ! -name drm_client_lib.ko); do
         name=$(basename "$module" .ko)
         cp "$module" "$out/$name.ko" || return 1
         llvm-strip --strip-debug "$out/$name.ko" || return 1
@@ -52,9 +55,11 @@ build_gpu() {
         echo "$name" >>"$work/gpu.modules"
     done
     make -s LLVM=1 -j"$jobs" M="$work/gpu" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 ||
-        { grep -m20 -E 'error' "$work/make.log"; echo "the build of lxgpu failed"; return 1; }
-    llvm-nm --defined-only --extern-only "$work/gpu/lxgpu.ko" >"$work/nm" || return 1
-    awk '{print $3}' "$work/nm" >>"$work/gpu.defined"
+        { grep -m20 -E 'error:|\*\*\*|ERROR|mismatch' "$work/make.log"; echo "the build of lxgpu failed"; return 1; }
+    for name in lxgpu derpkms lxintel; do
+        llvm-nm --defined-only --extern-only "$work/gpu/$name.ko" >"$work/nm" || return 1
+        awk '{print $3}' "$work/nm" >>"$work/gpu.defined"
+    done
     sort -u "$work/gpu.defined" "$emul_symbols" >"$work/gpu.have"
     list_exports || return 1
     while read -r name; do

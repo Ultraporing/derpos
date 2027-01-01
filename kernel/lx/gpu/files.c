@@ -128,14 +128,7 @@ bool __file_ref_put(file_ref_t *ref, unsigned long count)
 }
 
 // ---- descriptors. DerpOS may make us wait for the program's table: `current` is ours again afterwards.
-#define ACROSS(result, call)                      \
-	do {                                      \
-		struct task_struct *me = derp_current_task; \
-		int count = __preempt_count;      \
-		result = call;                    \
-		derp_current_task = me;           \
-		__preempt_count = count;          \
-	} while (0)
+#define ACROSS LX_ACROSS
 
 int get_unused_fd_flags(unsigned int flags)
 {

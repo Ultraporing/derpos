@@ -110,27 +110,6 @@ char *strnchr(const char *text, size_t count, int c)
 	return NULL;
 }
 
-void memcpy_and_pad(void *to, size_t to_length, const void *from, size_t count, int pad)
-{
-	if (to_length > count) {
-		memcpy(to, from, count);
-		memset(to + count, pad, to_length - count);
-	} else {
-		memcpy(to, from, to_length);
-	}
-}
-
-bool sysfs_streq(const char *a, const char *b)
-{
-	while (*a && *a == *b) {
-		a++;
-		b++;
-	}
-	if (*a == *b)
-		return true;
-	return (!*a && !strcmp(b, "\n")) || (!*b && !strcmp(a, "\n"));
-}
-
 long simple_strtol(const char *text, char **end, unsigned int base)
 {
 	if (*text == '-')
@@ -165,4 +144,25 @@ void unpin_user_page(struct page *page)
 int is_vmalloc_or_module_addr(const void *address)
 {
 	return 0;
+}
+
+void memcpy_and_pad(void *to, size_t to_length, const void *from, size_t count, int pad)
+{
+	if (to_length > count) {
+		memcpy(to, from, count);
+		memset(to + count, pad, to_length - count);
+	} else {
+		memcpy(to, from, to_length);
+	}
+}
+
+bool sysfs_streq(const char *a, const char *b)
+{
+	while (*a && *a == *b) {
+		a++;
+		b++;
+	}
+	if (*a == *b)
+		return true;
+	return (!*a && !strcmp(b, "\n")) || (!*b && !strcmp(a, "\n"));
 }

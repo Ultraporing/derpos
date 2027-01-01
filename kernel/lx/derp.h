@@ -96,6 +96,9 @@ long dk_file_read(const char *path, unsigned long length, unsigned long at, void
 long dk_file_write(const char *path, unsigned long length, unsigned long at, const void *from, unsigned long count);
 long dk_file_truncate(const char *path, unsigned long length, unsigned long size); // makes the file if needed
 // holds the frame of the calling program's page at `address` and backs its struct page; its physical address, or 0
+// shows a mapping's frames (lx_file_mmap) in the program, at `address` (0: anywhere); the mapping is DerpOS's from
+// then on, also if this fails. The address or a negative errno.
+long dk_user_map(void *mapping, const unsigned long *frames, unsigned long pages, unsigned long address);
 unsigned long dk_user_pin(unsigned long address, unsigned int write, unsigned long struct_size);
 void dk_user_unpin(unsigned long frame);
 struct dk_screen {

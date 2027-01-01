@@ -20,7 +20,7 @@ static struct amdgpu_bo *object_of(struct vm_area_struct *vma)
 
 // Pins the object where it is now. In video memory the card's size is the bound; what is pinned in RAM counts against
 // the program's memory limit (`limits program`), which leaves the kernel its share.
-static int pin(struct vm_area_struct *vma, unsigned long *account)
+static int pin(struct file *file, struct vm_area_struct *vma, void **cookie, unsigned long *account)
 {
 	struct amdgpu_bo *bo = object_of(vma);
 	struct amdgpu_device *adev;
@@ -50,7 +50,7 @@ static int pin(struct vm_area_struct *vma, unsigned long *account)
 	return error ? error : 1;
 }
 
-static void unpin(struct vm_area_struct *vma, unsigned long account)
+static void unpin(struct vm_area_struct *vma, void *cookie, unsigned long account)
 {
 	struct amdgpu_bo *bo = object_of(vma);
 
@@ -75,9 +75,11 @@ static int hold(struct drm_gem_object *object, bool hold)
 	return error;
 }
 
+static struct lx_pinner pinner = { .driver = "amdgpu", .pin = pin, .unpin = unpin, .hold = hold };
+
 static int __init derpttm_init(void)
 {
-	lx_set_pinner(pin, unpin, hold);
+	lx_add_pinner(&pinner);
 	return 0;
 }
 module_init(derpttm_init);

@@ -1,6 +1,8 @@
 // DerpOS's display through KMS: an in-kernel DRM client, as Linux's console is one. It takes the place of
 // drm_client_setup, which a display driver calls once its device is registered; DerpOS then asks for a dumb buffer of
 // a size, writes it and reports the rectangles that changed (atomic commits with damage).
+#include <linux/err.h>
+#include <drm/drm_file.h>
 #include <linux/jiffies.h>
 #include <linux/slab.h>
 #include <drm/clients/drm_client_setup.h>
@@ -68,8 +70,27 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 }
 EXPORT_SYMBOL(drm_client_setup);
 
+// i915 and xe set a client up only through Linux's frame buffer console, which is not built: DerpOS's client attaches
+// to the first card node itself that takes a client (a card without displays takes none).
+static void attach(void)
+{
+	unsigned int minor;
+
+	for (minor = 0; minor < 64 && !lx_kms.ready; minor++) {
+		long opened = lx_dri_open(minor);
+		struct file *file = (struct file *)opened;
+
+		if (IS_ERR_VALUE(opened))
+			continue;
+		drm_client_setup(((struct drm_file *)file->private_data)->minor->dev, NULL);
+		lx_file_put(file);
+	}
+}
+
 int lx_kms_ready(void)
 {
+	if (!lx_kms.ready)
+		attach();
 	return lx_kms.ready;
 }
 

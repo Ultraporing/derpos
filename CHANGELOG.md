@@ -6,6 +6,12 @@
   editor, edit controls and the terminal (`Shift+Insert`, `Ctrl+Shift+V`). Unmodified Weston clients with menus and
   drag and drop run, and so do OpenGL ES and Vulkan windows drawn by Mesa's software drivers (`derptool mesa` now
   builds SDL 3 and Weston programs for them).
+- Linux's Intel graphics drivers i915 and xe (#321) build unchanged and link against the driver layer of kernels with
+  Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
+  `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they
+  have never driven one. The old `GEM_MMAP` ioctl and `PWRITE` work; user pointers, aperture mappings and xe's user
+  fences are refused. Also for amdgpu: a driver that asks about the calling program's memory no longer crashes the
+  kernel.
 - Linux programs open windows on the desktop (#313): the kernel is a Wayland compositor for 32 and 64 bit programs,
   with shared memory pictures (`memfd`, `/dev/shm`), keyboard (the desktop's layout), pointer, clipboard between
   programs, resize and close. Unmodified Weston, LVGL and wl-clipboard programs run (`derptool wayland` builds them).

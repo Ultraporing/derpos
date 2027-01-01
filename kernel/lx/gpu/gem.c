@@ -9,6 +9,8 @@
 #include <linux/slab.h>
 #include <linux/swap.h>
 #include <linux/vmalloc.h>
+#include <linux/uio.h>
+#include <linux/uaccess.h>
 #include "derp.h"
 #include "gpu.h"
 
@@ -19,7 +21,92 @@ struct shmem {
 	unsigned long charged; // bytes it pays for
 };
 
-static const struct file_operations shmem_fops;
+// ---- a mapping of the file itself (a dma-buf's, i915): it holds each page it shows until it is gone, also if the
+// object drops it meanwhile
+static vm_fault_t shmem_fault(struct vm_fault *fault)
+{
+	struct vm_area_struct *vma = fault->vma;
+	struct inode *inode = vma->vm_file->f_inode;
+	struct folio *folio;
+	struct page *page;
+
+	if (fault->pgoff >= DIV_ROUND_UP(inode->i_size, PAGE_SIZE))
+		return VM_FAULT_SIGBUS;
+	folio = shmem_read_folio_gfp(inode->i_mapping, fault->pgoff, GFP_KERNEL);
+	if (IS_ERR(folio))
+		return VM_FAULT_OOM;
+	page = folio_page(folio, 0);
+	if (xa_err(xa_store(vma->vm_private_data, fault->pgoff, page, GFP_KERNEL))) {
+		put_page(page);
+		return VM_FAULT_OOM;
+	}
+	return vmf_insert_pfn(vma, fault->address, page_to_pfn(page));
+}
+
+static void shmem_unmapped(struct vm_area_struct *vma)
+{
+	struct xarray *held = vma->vm_private_data;
+	struct page *page;
+	unsigned long index;
+
+	xa_for_each(held, index, page)
+		put_page(page);
+	xa_destroy(held);
+	kfree(held);
+}
+
+static const struct vm_operations_struct shmem_vm_ops = { .fault = shmem_fault, .close = shmem_unmapped };
+
+static int shmem_mmap(struct file *file, struct vm_area_struct *vma)
+{
+	struct xarray *held = kmalloc(sizeof(*held), GFP_KERNEL);
+
+	if (!held)
+		return -ENOMEM;
+	xa_init(held);
+	vma->vm_private_data = held;
+	vma->vm_ops = &shmem_vm_ops;
+	return 0;
+}
+
+// i915's PWRITE writes an object that has no pages yet through its file: from a program's memory, or the kernel's
+static ssize_t shmem_write_iter(struct kiocb *at, struct iov_iter *from)
+{
+	struct file *file = at->ki_filp;
+	loff_t size = i_size_read(file_inode(file));
+	size_t done = 0, count;
+
+	if (!iter_is_ubuf(from) && !(iov_iter_is_kvec(from) && from->nr_segs == 1))
+		return -EINVAL;
+	if (at->ki_pos < 0 || at->ki_pos > size)
+		return -EINVAL;
+	count = min_t(u64, iov_iter_count(from), size - at->ki_pos);
+	while (done < count) {
+		size_t offset = at->ki_pos & ~PAGE_MASK;
+		size_t chunk = min(count - done, PAGE_SIZE - offset);
+		struct page *page = shmem_read_mapping_page(file->f_mapping, at->ki_pos >> PAGE_SHIFT);
+		unsigned long left = 0;
+
+		if (IS_ERR(page))
+			return done ? done : PTR_ERR(page);
+		if (iter_is_ubuf(from))
+			left = copy_from_user(page_address(page) + offset, from->ubuf + from->iov_offset, chunk);
+		else
+			memcpy(page_address(page) + offset, from->kvec->iov_base + from->iov_offset, chunk);
+		put_page(page);
+		chunk -= left;
+		from->iov_offset += chunk;
+		from->count -= chunk;
+		at->ki_pos += chunk;
+		done += chunk;
+		if (left)
+			return done ? done : -EFAULT;
+	}
+	return done;
+}
+
+static const struct file_operations shmem_fops = { .mmap = shmem_mmap, .write_iter = shmem_write_iter };
+static int shmem_mmap(struct file *file, struct vm_area_struct *vma);
 
 struct file *shmem_file_setup(const char *name, loff_t size, unsigned long flags)
 {
@@ -222,6 +309,34 @@ fail:
 	return NULL;
 }
 
+// device memory by its page numbers (i915 maps objects in the card's memory and the aperture this way)
+void *vmap_pfn(unsigned long *pfns, unsigned int count, pgprot_t prot)
+{
+	struct mapped *m = kzalloc(sizeof(*m), GFP_KERNEL);
+	unsigned long *addresses = kvmalloc_array(count, sizeof(*addresses), GFP_KERNEL);
+	unsigned int i;
+
+	if (!m || !addresses)
+		goto fail;
+	for (i = 0; i < count; i++) {
+		if (dk_set_caching(pfns[i] << PAGE_SHIFT, PAGE_SIZE, lx_caching_of(prot)))
+			goto fail;
+		addresses[i] = pfns[i] << PAGE_SHIFT | lx_caching_of(prot);
+	}
+	m->count = count;
+	m->at = dk_vmap(addresses, count);
+	if (!m->at)
+		goto fail;
+	kvfree(addresses);
+	list_add(&m->list, &mappings);
+	return (void *)m->at;
+fail:
+	kvfree(addresses);
+	kfree(m);
+	return NULL;
+}
+EXPORT_SYMBOL(vmap_pfn);
+
 void vunmap(const void *address)
 {
 	struct mapped *m;
@@ -243,7 +358,7 @@ struct page *vmalloc_to_page(const void *address)
 
 	list_for_each_entry(m, &mappings, list)
 		if (at >= m->at && (at - m->at) >> PAGE_SHIFT < m->count)
-			return m->pages[(at - m->at) >> PAGE_SHIFT];
+			return m->pages ? m->pages[(at - m->at) >> PAGE_SHIFT] : NULL;
 	return virt_to_page(address);
 }
 

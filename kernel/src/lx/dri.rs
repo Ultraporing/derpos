@@ -152,12 +152,17 @@ impl File {
         }
         // SAFETY: the mapping holds one frame for each page, in the modules' memory, which the identity map shows
         let frames = unsafe { core::slice::from_raw_parts((calls.frames)(pointer as u64), pages as usize) };
-        let mut mapping = Mapping { pointer: pointer as u64, frames: Vec::new() };
-        if mapping.frames.try_reserve_exact(frames.len()).is_err() {
-            return Err(-12); // ENOMEM; dropping `mapping` closes it
-        }
+        Mapping::adopt(pointer as u64, frames).ok_or(-12) // ENOMEM
+    }
+}
+
+impl Mapping {
+    /// A mapping the drivers hand over, with the frames it holds; `None`: no memory, and the mapping is closed.
+    pub fn adopt(pointer: u64, frames: &[u64]) -> Option<Mapping> {
+        let mut mapping = Mapping { pointer, frames: Vec::new() };
+        mapping.frames.try_reserve_exact(frames.len()).ok()?; // dropping `mapping` closes it
         mapping.frames.extend_from_slice(frames);
-        Ok(mapping)
+        Some(mapping)
     }
 }
 
