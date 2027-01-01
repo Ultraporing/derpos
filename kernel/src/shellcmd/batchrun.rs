@@ -167,6 +167,11 @@ pub fn run_batch(
                 let dos = is_dos_program(files, &path);
                 if dos {
                     command.extend(flags.iter().map(|f| quoted(f)));
+                    // what `SET` made is the program's environment
+                    for (name, value) in batch.variables() {
+                        command.push(String::from("-e"));
+                        command.push(quoted(&format!("{name}={value}")));
+                    }
                 }
                 command.push(quoted(&path));
                 command.extend(params.iter().map(|p| quoted(p)));

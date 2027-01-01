@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS programs get the network (#314): `dos -n` gives them a packet driver (FTP Software's specification, INT 60h, IRQ 3) on a network of their own behind DerpOS's address translator; it needs the network right. mTCP's DHCP, ping and HTGet run unmodified, and DPMI programs reach the driver through real mode calls and callbacks. `dos -e NAME=value` and `SET` in batch files set the program's environment variables. Nothing from the network reaches a DOS program but the answers to what it sent, so it cannot serve others. Still missing: 16-bit winsock.
 - Linux's Intel graphics drivers i915 and xe (#321) build unchanged and link against the driver layer of kernels with
   Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
   `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they

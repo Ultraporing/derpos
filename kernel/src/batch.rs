@@ -124,6 +124,11 @@ impl Batch {
         &self.args
     }
 
+    /// What `SET` has set, as (name, value).
+    pub fn variables(&self) -> &[(String, String)] {
+        &self.vars
+    }
+
     fn var(&self, name: &str) -> Option<&str> {
         self.vars.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }

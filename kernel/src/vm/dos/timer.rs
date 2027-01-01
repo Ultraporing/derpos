@@ -3,6 +3,7 @@
 //! the PIC takes end-of-interrupt writes and a mask, port 60h/64h give scan codes. Interrupts are put into the
 //! guest only if the program hooked the vector (the stubs of the BIOS would do nothing the host does not already).
 
+use super::packet::IRQ;
 use super::{BIOS, Dos, Host};
 use crate::cpu;
 
@@ -99,6 +100,7 @@ impl<H: Host> Dos<H> {
             self.machine.watch_iret(false);
         }
         self.sb_deliver();
+        self.packet_deliver();
         let keyboard = self.hooked(9, DEFAULT_9);
         if keyboard && self.timer.mask & 2 == 0 && !self.keyboard_busy {
             if let Some(&code) = self.scans.front() {
@@ -118,12 +120,15 @@ impl<H: Host> Dos<H> {
             0
         } else if self.keyboard_busy {
             1
+        } else if self.packet.in_service {
+            IRQ
         } else {
             7
         };
         match line.unwrap_or(highest) {
             0 => self.end_of_tick(),
             1 => self.keyboard_busy = false,
+            IRQ => self.packet.in_service = false,
             7 => self.sb_eoi(),
             _ => {}
         }
@@ -161,7 +166,8 @@ impl<H: Host> Dos<H> {
             && (self.hooked(8, DEFAULT_8)
                 || self.hooked(0x1C, DEFAULT_1C)
                 || self.hooked(9, DEFAULT_9)
-                || self.hooked(super::sb::IRQ_VECTOR, DEFAULT_IRET))
+                || self.hooked(super::sb::IRQ_VECTOR, DEFAULT_IRET)
+                || self.packet_listening())
     }
 
     /// Is an interrupt due that a program asked for (a timer tick, a scan code)?
@@ -170,6 +176,7 @@ impl<H: Host> Dos<H> {
         (timer && !self.timer.in_service && self.timer.mask & 1 == 0 && self.timer.due() > 0)
             || (self.hooked(9, DEFAULT_9) && !self.scans.is_empty() && !self.keyboard_busy)
             || self.sb_irq_due()
+            || self.packet_due()
     }
 
     pub(super) fn port_in(&mut self, port: u16) -> u32 {
@@ -209,8 +216,13 @@ impl<H: Host> Dos<H> {
             0x21 => self.timer.mask as u32,
             0xA1 => self.timer.slave_mask as u32,
             0xA0 => 0, // the slave's in-service register: nothing is served there
-            // in-service register (extenders poll it until it is empty): only the Sound Blaster line is tracked
-            0x20 => self.timer.in_service as u32 | (self.keyboard_busy as u32) << 1 | (self.sb.in_service as u32) << 7,
+            // in-service register (extenders poll it until it is empty): the Sound Blaster line and the network card's among them
+            0x20 => {
+                u32::from(self.timer.in_service)
+                    | u32::from(self.keyboard_busy) << 1
+                    | u32::from(self.packet.in_service) << IRQ
+                    | u32::from(self.sb.in_service) << 7
+            }
             _ => 0xFF,
         }
     }

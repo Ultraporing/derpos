@@ -42,7 +42,7 @@ impl GuestLink {
         };
         let mut capture = CAPTURE.lock();
         if capture.is_some() {
-            return Err("another guest uses the network");
+            return Err("another guest or DOS program uses the network");
         }
         *capture = Some(Capture { ports, packets: VecDeque::new() });
         Ok(GuestLink { address: Some(address) })

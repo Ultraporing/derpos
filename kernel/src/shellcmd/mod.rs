@@ -8,6 +8,8 @@ mod date;
 mod display;
 mod dos;
 mod dosgfx;
+mod doskeys;
+mod dosnet;
 #[cfg(feature = "linux-drivers")]
 mod drivers;
 mod edit;

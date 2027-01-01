@@ -31,6 +31,7 @@ mod misc21;
 mod mouse;
 mod opl;
 mod opl_synth;
+mod packet;
 mod sb;
 mod sb_adpcm;
 mod sb_mixer;
@@ -129,6 +130,20 @@ pub trait Host {
     }
     fn record_take(&mut self, _samples: &mut VecDeque<i16>) {}
     fn record_stop(&mut self) {}
+    /// Environment variables the user gave (`dos -e NAME=value`).
+    fn variables(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Is there a network for the program (`dos -n`)? Then it gets a packet driver.
+    fn network(&mut self) -> bool {
+        false
+    }
+    /// An Ethernet frame the program sends.
+    fn net_send(&mut self, _frame: &[u8]) {}
+    /// The next Ethernet frame for the program.
+    fn net_receive(&mut self) -> Option<Vec<u8>> {
+        None
+    }
     /// Offer the DPMI host (INT 2Fh AX=1687h) to protected mode programs.
     fn dpmi(&mut self) -> bool {
         false
@@ -201,6 +216,7 @@ pub struct Dos<H: Host> {
     text: Text,
     ems: Ems,
     dpmi: dpmi::Dpmi,
+    packet: packet::Packet,
     /// A DPMI real mode call is being served: segments are real mode ones, the flags are in `rm_flags`.
     rm_call: bool,
     rm_flags: Option<u16>,
@@ -239,6 +255,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         text: Text::default(),
         ems: Ems::default(),
         dpmi: dpmi::Dpmi::default(),
+        packet: packet::Packet::default(),
         rm_call: false,
         rm_flags: None,
     };
@@ -247,6 +264,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
     dos.init_keyboard();
     dos.init_text();
     dos.install_ems();
+    dos.install_packet();
     if dos.host.dpmi() {
         dos.dpmi_install();
     }
@@ -268,6 +286,7 @@ impl<H: Host> Dos<H> {
             match self.machine.run() {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
                 Exit::Call { cs: BIOS, ip } if ip == xms::ENTRY + 5 => self.xms_call(),
+                Exit::Call { cs: BIOS, ip } if !self.machine.protected() && self.packet_call(ip) => {}
                 Exit::Call { cs: BIOS, ip } if ip == dpmi::SWITCH => self.dpmi_switch(),
                 Exit::Call { cs: BIOS, ip } if self.dpmi.active && ip == dpmi::REAL_RET => self.real_return(),
                 Exit::Call { cs: BIOS, ip }
@@ -303,7 +322,10 @@ impl<H: Host> Dos<H> {
                     }
                     // wait for the next interrupt the program has asked for
                     self.pump_keys();
-                    while !self.interrupt_due() {
+                    let since = crate::cpu::ticks();
+                    // with a network a halt also ends after a BIOS tick, as on a PC: a program that waits for a
+                    // frame with a time limit goes on when none comes
+                    while !self.interrupt_due() && !(self.packet_listening() && crate::cpu::ticks() > since + 5) {
                         if self.host.stop() {
                             return Err(String::from("stopped"));
                         }

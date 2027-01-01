@@ -1,13 +1,14 @@
 //! `dos <program.com|.exe> [arguments]`: runs a DOS program in a real mode guest (docs: vm/dos).
 
 use super::dosgfx::{self, Gfx};
+use super::doskeys::{guest_key, typed_key};
 use crate::efi;
 use crate::files::Files;
 use crate::fs::{FileSystem, Kind};
-use crate::input::{KeyEvent, Mods, Source};
+use crate::input;
 use crate::session::{Right, policy};
 use crate::vm::dos::{self, GuestKey, Host, fileio::Found};
-use crate::{console, input, println, script, task};
+use crate::{console, println, script, task};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -23,6 +24,10 @@ struct Shell<'a> {
     stopped: bool,
     /// Offer the DPMI host (`-p`).
     dpmi: bool,
+    /// The network of `-n`.
+    net: Option<super::dosnet::DosNet>,
+    /// The variables of `-e`.
+    variables: Vec<String>,
     gfx: Gfx,
     title: String,
     /// The program uses the mouse driver: pointer reports come to the queue of its console.
@@ -181,6 +186,24 @@ impl Host for Shell<'_> {
         self.dpmi
     }
 
+    fn variables(&mut self) -> Vec<String> {
+        self.variables.clone()
+    }
+
+    fn network(&mut self) -> bool {
+        self.net.is_some()
+    }
+
+    fn net_send(&mut self, frame: &[u8]) {
+        if let Some(net) = &mut self.net {
+            net.send(frame);
+        }
+    }
+
+    fn net_receive(&mut self) -> Option<Vec<u8>> {
+        self.net.as_mut()?.receive()
+    }
+
     fn has_cd(&mut self) -> bool {
         self.cd.is_some()
     }
@@ -275,14 +298,14 @@ impl Host for Shell<'_> {
     }
 }
 
-/// The place of a batch file among the words of `dos`: the first word that is not an option (`-p`, `-m`, `-a x`,
-/// `-d x`).
+/// The place of a batch file among the words of `dos`: the first word that is not an option (`-p`, `-m`, `-n`,
+/// `-a x`, `-d x`, `-e x`).
 fn batch_at(words: &[String]) -> Option<usize> {
     let mut at = 0;
     while at < words.len() {
         match words[at].as_str() {
-            "-p" | "-m" => at += 1,
-            "-a" | "-d" => at += 2,
+            "-p" | "-m" | "-n" => at += 1,
+            "-a" | "-d" | "-e" => at += 2,
             word => return super::batchrun::is_batch(word).then_some(at),
         }
     }
@@ -307,39 +330,45 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     let mut raw = None;
     let mut cd = None;
     let mut dpmi = false;
-    let mut microphone = false;
-    while let Some(option) = words.first().filter(|w| *w == "-p" || *w == "-m") {
-        match option.as_str() {
-            "-p" => dpmi = true,
-            _ => microphone = true,
+    let (mut microphone, mut network) = (false, false);
+    let mut variables = Vec::new();
+    // `-d <volume>`: a CD or its image is drive D:
+    loop {
+        match words.first().map(String::as_str) {
+            Some("-p") => dpmi = true,
+            Some("-m") => microphone = true,
+            Some("-n") => network = true,
+            Some("-e") if words.len() >= 3 && variables.len() < 64 => variables.push(words.remove(1)),
+            _ => {
+                if words.len() < 3 || !(words[0] == "-a" || words[0] == "-d") {
+                    break;
+                }
+                match files.open_drive(&words[1]) {
+                    Ok((fs, claim)) if words[0] == "-a" => {
+                        claims.push(claim);
+                        floppy = Some(fs);
+                        raw = files.volume_named(&words[1]);
+                    }
+                    Ok((fs, claim)) => {
+                        claims.push(claim);
+                        cd = Some(fs);
+                    }
+                    Err(e) => {
+                        println!("dos: {}: {e}", words[1]);
+                        script::fail();
+                        return;
+                    }
+                }
+                words.remove(1);
+            }
         }
         words.remove(0);
     }
     if microphone && !policy::refuse_unless(Right::Audio) {
         return;
     }
-    // `-d <volume>`: a CD or its image is drive D:
-    while words.len() >= 3 && (words[0] == "-a" || words[0] == "-d") {
-        match files.open_drive(&words[1]) {
-            Ok((fs, claim)) if words[0] == "-a" => {
-                claims.push(claim);
-                floppy = Some(fs);
-                raw = files.volume_named(&words[1]);
-            }
-            Ok((fs, claim)) => {
-                claims.push(claim);
-                cd = Some(fs);
-            }
-            Err(e) => {
-                println!("dos: {}: {e}", words[1]);
-                script::fail();
-                return;
-            }
-        }
-        words.drain(..2);
-    }
     let Some(program) = words.first() else {
-        println!("usage: dos [-p] [-m] [-a <floppy>] [-d <cd>] <program.com|program.exe|file.bat> [arguments]");
+        println!("usage: dos [-p] [-m] [-n] [-e NAME=value] [-a <floppy>] [-d <cd>] <program|file.bat> [arguments]");
         script::fail();
         return;
     };
@@ -352,6 +381,15 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
         Ok(data) => data,
         Err(e) => {
             println!("dos: {program}: {e}");
+            script::fail();
+            return;
+        }
+    };
+    // last, so that the card is taken only for a program that starts
+    let net = match network.then(super::dosnet::DosNet::open).transpose() {
+        Ok(net) => net,
+        Err(e) => {
+            println!("dos: {e}");
             script::fail();
             return;
         }
@@ -371,6 +409,8 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             cd,
             stopped: false,
             dpmi,
+            net,
+            variables,
             gfx: Gfx::default(),
             pointing: false,
             mouse: (0, 0),
@@ -401,77 +441,4 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             script::fail();
         }
     }
-}
-
-/// A character from a script as a key press.
-fn typed_key(c: char) -> KeyEvent {
-    KeyEvent { source: Source::Serial, code: 0, key: c, pressed: true, repeat: false, mods: Mods::NONE }
-}
-
-/// The scan code (set 1) and whether it is an 0xE0 key, for the keys that matter to DOS programs.
-fn scan_of(key: &KeyEvent) -> Option<(u8, bool)> {
-    use crate::text::*;
-    let by_char = match key.key {
-        UP => Some((0x48, true)),
-        DOWN => Some((0x50, true)),
-        LEFT => Some((0x4B, true)),
-        RIGHT => Some((0x4D, true)),
-        HOME => Some((0x47, true)),
-        END => Some((0x4F, true)),
-        PAGE_UP => Some((0x49, true)),
-        PAGE_DOWN => Some((0x51, true)),
-        INSERT => Some((0x52, true)),
-        DELETE => Some((0x53, true)),
-        _ => None,
-    };
-    if by_char.is_some() {
-        return by_char;
-    }
-    match key.source {
-        Source::Ps2 => Some((key.code as u8, key.code > 0xFF)),
-        Source::Usb => match key.code {
-            0xE0 | 0xE4 => Some((0x1D, key.code == 0xE4)),
-            0xE1 => Some((0x2A, false)),
-            0xE5 => Some((0x36, false)),
-            0xE2 | 0xE6 => Some((0x38, key.code == 0xE6)),
-            0x3A..=0x43 => Some((0x3B + (key.code - 0x3A) as u8, false)), // F1 to F10
-            0x44 => Some((0x57, false)),
-            0x45 => Some((0x58, false)),
-            code => crate::keymap::usage_to_scancode(code as u8).map(|s| (s, false)),
-        },
-        Source::Serial => match key.key {
-            c if c.is_ascii() && c != '\0' => Some((scan_for_ascii(c as u8), false)),
-            _ => None,
-        },
-    }
-}
-
-pub(super) fn scan_for_ascii(c: u8) -> u8 {
-    const ROWS: [(&[u8], u8); 3] = [(b"qwertyuiop", 0x10), (b"asdfghjkl", 0x1E), (b"zxcvbnm", 0x2C)];
-    let lower = c.to_ascii_lowercase();
-    for (row, first) in ROWS {
-        if let Some(at) = row.iter().position(|&k| k == lower) {
-            return first + at as u8;
-        }
-    }
-    match c {
-        b'1'..=b'9' => 2 + (c - b'1'),
-        b'0' => 11,
-        b'\r' | b'\n' => 0x1C,
-        27 => 1,
-        b' ' => 0x39,
-        8 => 0x0E,
-        b'\t' => 0x0F,
-        _ => 0,
-    }
-}
-
-fn guest_key(key: &KeyEvent) -> Option<GuestKey> {
-    let (scan, extended) = scan_of(key)?;
-    let ascii = match key.key {
-        '\n' => b'\r',
-        c if c.is_ascii() && c != '\0' => c as u8,
-        _ => 0,
-    };
-    Some(GuestKey { ascii, scan, extended, pressed: key.pressed })
 }

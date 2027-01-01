@@ -182,6 +182,22 @@ pub const DOS_DPMI: Group = Group {
     run: g_dos_dpmi,
 };
 
+pub const DOS_NET: Group = Group {
+    name: "dos-net",
+    needs: 0,
+    heavy: false,
+    weight: 4,
+    checks: &[
+        "DOS: `dos -n` gives real mode programs a packet driver that sends and receives",
+        "DOS: without -n a program finds no packet driver",
+        "DOS: a DPMI program uses the packet driver through a real mode callback",
+        "DOS: the network is free again for the next program",
+        "DOS: `dos -e` sets an environment variable",
+        "DOS: SET in a batch file reaches the environment of its programs",
+    ],
+    run: g_dos_net,
+};
+
 pub const DOS_SOUND: Group = Group {
     name: "dos-sound",
     needs: 0,
