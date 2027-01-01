@@ -238,9 +238,7 @@ impl Net {
             2 => {
                 c.window = window;
                 // an acknowledgement moves forward, and never past what was sent
-                if ack.wrapping_sub(c.una) <= c.seq.wrapping_sub(c.una) {
-                    c.una = ack;
-                }
+                c.acknowledged(ack, window);
                 let mut reply = false;
                 if !data.is_empty() {
                     // in order, or kept until the gap before it is filled; acknowledged either way (a duplicate

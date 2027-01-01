@@ -349,7 +349,8 @@ impl Inet {
         let Some(tcp) = state.tcp else { return HANGUP | failed | (events & OUT) };
         let (waiting, over, _) = net::tcp_status(tcp);
         let readable = waiting > 0 || over || state.read_off;
-        events & (OUT | if readable { IN } else { 0 })
+        let writable = if net::tcp_room(tcp) { OUT } else { 0 };
+        events & (writable | if readable { IN } else { 0 })
     }
 
     pub(super) fn activity(&self) -> u64 {

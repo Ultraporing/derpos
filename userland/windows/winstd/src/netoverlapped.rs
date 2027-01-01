@@ -311,6 +311,6 @@ pub unsafe fn run(web: u16) {
         said("ports", ports());
         said("extensions", extensions(web) == Some(true));
         said("hostile-io", hostile());
-        crate::netreview::run(web);
+        crate::netreview::run();
     }
 }

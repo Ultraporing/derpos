@@ -89,6 +89,7 @@ impl Net {
                 }
                 // connections that were reset while they waited make room again
                 self.drop_dead();
+                self.make_room(INBOUND);
                 if self.listeners[at].ready.len() >= self.listeners[at].backlog || self.conns.len() >= INBOUND {
                     return false; // the peer sends it again with its data
                 }
@@ -111,6 +112,7 @@ impl Net {
                     reasm: Default::default(),
                     fin: false,
                     syn: (cpu::Deadline::after_ms(0), 0),
+                    tx: Default::default(),
                 });
                 self.listeners[at].ready.push_back(id);
                 self.listeners[at].arrived += 1;

@@ -249,12 +249,11 @@ impl Process {
     }
 }
 
-/// A send on a connection to the network that is under way. It holds the socket's turn to send until it is dropped;
-/// what was not acknowledged by then is not sent again.
+/// A send on a connection to the network that waits for room in its buffer. It holds the socket's turn to send until
+/// it is dropped; what it has put into the buffer by then is sent.
 pub(in crate::process) struct TcpOut {
     sock: Arc<Sock>,
-    socket: net::Socket,
-    sending: net::Sending,
+    done: usize,
 }
 
 impl Drop for TcpOut {
@@ -273,8 +272,8 @@ impl Process {
         matches!(&*sock, Sock::Inet(s) if !s.udp && s.state.lock().tcp.is_some())
     }
 
-    /// Goes on with sending `data` on a network connection without ever waiting. None while it is under way (or
-    /// another send of the socket has the turn), then the bytes or a Linux error.
+    /// Goes on with copying `data` into a network connection's buffer, without ever waiting. None while there is no
+    /// room (or another send of the socket has the turn), then the bytes or a Linux error.
     pub(in crate::process) fn tcp_out(
         &mut self,
         descriptor: u64,
@@ -293,19 +292,13 @@ impl Process {
             if s.sending.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
                 return None;
             }
-            match net::tcp_send_start(socket, data.len()) {
-                Ok(sending) => *out = Some(TcpOut { sock: sock.clone(), socket, sending }),
-                Err(_) => {
-                    s.sending.store(false, Ordering::Release);
-                    return Some(EPIPE);
-                }
-            }
+            *out = Some(TcpOut { sock: sock.clone(), done: 0 });
         }
         let going = out.as_mut()?;
-        match net::tcp_send_step(going.socket, data, &mut going.sending)? {
-            Ok(()) => Some(data.len() as i64),
-            Err("connection lost" | "not connected") => Some(EPIPE),
-            Err(_) => Some(ETIMEDOUT),
+        match net::tcp_queue(socket, &data[going.done..]) {
+            Ok(n) => going.done += n,
+            Err(_) => return Some(EPIPE),
         }
+        (going.done == data.len()).then_some(data.len() as i64)
     }
 }

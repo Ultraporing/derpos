@@ -1,6 +1,6 @@
 //! Cases of overlapped socket I/O that a review of #312 found wrong: what a socket reserved for AcceptEx may do, a
 //! client that says nothing, moved handles, routines on sockets that are not overlapped, failed calls, cut datagrams
-//! and large sends to the network.
+//! and the send buffer of network connections.
 
 use crate::netapi::*;
 use crate::netoverlapped::{ACCEPT_EX, extension, packet, result};
@@ -142,36 +142,51 @@ unsafe fn cut() -> bool {
     }
 }
 
-/// A send to the network that is more than the peer's window returns at once and ends later.
-unsafe fn large(web: u16) -> bool {
+/// The send buffer of a network connection, against a server that reads nothing for eight seconds: a send that does
+/// not wait never waits, a blocking one outlasts the silence, a cancelled one leaves no gap, and `closesocket` right
+/// after loses nothing. The server checks the bytes: `a`s, then one `Z`.
+unsafe fn buffered(sink: u16) -> bool {
     unsafe {
         let out = socket(2, 1, 6);
-        let mut ok = step(line!(), connect(out, address([10, 0, 2, 2], web).as_ptr(), 16) == 0);
+        let mut ok = step(line!(), connect(out, address([10, 0, 2, 2], sink).as_ptr(), 16) == 0);
+        let mut data = vec![b'a'; 1 << 20];
+        nonblocking(out);
+        let start = std::time::Instant::now();
+        let mut full = false;
+        for _ in 0..4096 {
+            if send(out, data.as_ptr(), 1 << 16, 0) == -1 {
+                full = WSAGetLastError() == WOULD_BLOCK;
+                break;
+            }
+        }
+        ok &= step(line!(), full && start.elapsed().as_secs() < 4);
+        let mut off = 0;
+        ioctlsocket(out, FIONBIO, &mut off);
+        for _ in 0..3 {
+            ok &= step(line!(), send(out, data.as_ptr(), 1 << 20, 0) == 1 << 20);
+        }
         let event = WSACreateEvent();
-        let mut data = vec![b'x'; 200 * 1024];
         let all = Buffer { length: data.len() as u32, at: data.as_mut_ptr() };
         let mut ov = Overlapped { event, ..NOTHING };
         let mut n = 0;
-        ok &= step(line!(), WSASend(out, &all, 1, &mut n, 0, &mut ov, None) == -1 && WSAGetLastError() == PENDING);
-        // the server takes it or gives the connection up; either way the operation ends
-        ok &= step(line!(), WaitForSingleObject(event, 60_000) == 0 && ov.internal as u32 != 0x103);
-        let mut again = Overlapped { event, ..NOTHING };
-        if WSASend(out, &all, 1, &mut n, 0, &mut again, None) == -1 && WSAGetLastError() == PENDING {
-            closesocket(out);
-            ok &= step(line!(), WaitForSingleObject(event, 5000) == 0 && again.internal as u32 != 0x103);
-        } else {
-            closesocket(out);
+        if WSASend(out, &all, 1, &mut n, 0, &mut ov, None) == -1 {
+            ok &= step(line!(), WSAGetLastError() == PENDING);
+            CancelIoEx(out, &mut ov);
         }
+        ok &= step(line!(), WaitForSingleObject(event, 5000) == 0);
+        ok &= step(line!(), send(out, b"Z".as_ptr(), 1, 0) == 1);
+        closesocket(out);
         WSACloseEvent(event);
         ok
     }
 }
 
-pub unsafe fn run(web: u16) {
+pub unsafe fn run() {
     unsafe {
         said("reserved", accepts() == Some(true));
         said("moved", moved_and_plain());
         said("cut", cut());
-        said("large", large(web));
+        let sink = std::env::args().nth(4).and_then(|a| a.parse().ok()).unwrap_or(0);
+        said("buffered", buffered(sink));
     }
 }

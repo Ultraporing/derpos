@@ -3,7 +3,7 @@
 //! completion ports and the routines of the other overlapped I/O (../overlapped.rs). An operation that cannot end at
 //! once is tried again by whatever of the program runs, under the process lock and without ever waiting.
 //!
-//! The network has no send buffer here: a send to it is over when the peer has acknowledged it.
+//! A send to the network is over when its data is in the connection's buffer, from where the stack sends it.
 
 use super::*;
 use crate::process::sock::Stage;

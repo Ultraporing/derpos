@@ -52,6 +52,7 @@ pub enum Connecting {
 pub fn tcp_connect_start(destination: Ip, port: u16, bound: u16) -> Result<Socket, &'static str> {
     let mut guard = NET.lock();
     let net = guard.as_mut().ok_or("no network card")?;
+    net.make_room(8);
     if net.conns.len() >= 8 {
         return Err("too many connections");
     }
@@ -89,6 +90,7 @@ pub fn tcp_connect_start(destination: Ip, port: u16, bound: u16) -> Result<Socke
         reasm: Default::default(),
         fin: false,
         syn: (cpu::Deadline::after_ms(SYN_MS), 1),
+        tx: Default::default(),
     });
     net.syn(net.conns.len() - 1);
     Ok(Socket(id))
@@ -123,93 +125,8 @@ pub fn tcp_connect_poll(socket: Socket) -> Connecting {
     }
 }
 
-fn forget(id: u32) {
-    if let Some(net) = NET.lock().as_mut() {
-        net.conns.retain(|c| c.id != id);
-    }
-}
-
 /// Most bytes in flight, whatever window the peer offers.
 pub(super) const MAX_IN_FLIGHT: usize = 16 * 1024;
-
-/// How far a send has come: see `tcp_send_step`.
-pub struct Sending {
-    base: u32,
-    sent: usize,
-    tries: u32,
-    /// Without progress until then, everything from the oldest unacknowledged byte is sent again.
-    again: cpu::Deadline,
-    acked: usize,
-    /// Over all of it: a peer that acknowledges a byte now and then would otherwise hold the sender for hours.
-    overall: cpu::Deadline,
-}
-
-/// Begins to send `length` bytes; nothing leaves yet.
-pub fn tcp_send_start(socket: Socket, length: usize) -> Result<Sending, &'static str> {
-    let base = with_conn(socket, |net, at| net.conns[at].seq)?;
-    let (again, overall) = (cpu::Deadline::after_ms(500), cpu::Deadline::after_ms(30_000 + length as u64 / 4));
-    Ok(Sending { base, sent: 0, tries: 0, again, acked: 0, overall })
-}
-
-/// Does what can be done now, without waiting: takes in what arrived and fills the peer's window (at most
-/// `MAX_IN_FLIGHT`; go back N after 500 ms without progress, six times at most). Some when all of `data` is
-/// acknowledged, or the send failed.
-pub fn tcp_send_step(socket: Socket, data: &[u8], s: &mut Sending) -> Option<Result<(), &'static str>> {
-    let seen = with_conn(socket, |net, _| {
-        net.poll();
-        let c = net.conns.iter().find(|c| c.id == socket.0)?;
-        // behind `base`: bytes of a send that was given up are still unacknowledged
-        let acked = (c.una.wrapping_sub(s.base) as i32).max(0) as usize;
-        Some((c.state, acked.min(s.sent), c.window as usize, c.mss))
-    });
-    let (acked, window, mss) = match seen {
-        Ok(Some((_, acked, ..))) if acked == data.len() => return Some(Ok(())),
-        Ok(Some((2, acked, window, mss))) => (acked, window, mss),
-        _ => return Some(Err("connection lost")),
-    };
-    if s.overall.expired() {
-        return Some(Err("the server takes the data too slowly"));
-    }
-    if acked > s.acked {
-        (s.acked, s.tries, s.again) = (acked, 0, cpu::Deadline::after_ms(500));
-    } else if s.sent > acked && s.again.expired() {
-        s.tries += 1;
-        if s.tries > 6 {
-            return Some(Err("the server does not acknowledge"));
-        }
-        s.sent = acked; // send again from the oldest unacknowledged byte
-        s.again = cpu::Deadline::after_ms(500);
-    }
-    // fill the window (at least one byte, even if the peer announced none: a window probe)
-    let limit = window.min(MAX_IN_FLIGHT).max(1);
-    while s.sent < data.len() && s.sent - acked < limit {
-        let n = mss.min(data.len() - s.sent).min(limit - (s.sent - acked));
-        let chunk = &data[s.sent..s.sent + n];
-        let (base, sent) = (s.base, s.sent);
-        let gone = with_conn(socket, |net, at| {
-            net.conns[at].seq = base.wrapping_add(sent as u32);
-            net.tcp_segment(at, 0x18, chunk, &[]); // push, ack
-            net.conns[at].seq = base.wrapping_add((sent + n) as u32);
-        });
-        if gone.is_err() {
-            return Some(Err("connection lost"));
-        }
-        s.sent += n;
-    }
-    None
-}
-
-/// Sends `data` and waits until the peer has all of it (`tcp_send_step`).
-pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
-    let mut sending = tcp_send_start(socket, data.len())?;
-    loop {
-        let seen = arrivals();
-        if let Some(result) = tcp_send_step(socket, data, &mut sending) {
-            return result;
-        }
-        pause(seen);
-    }
-}
 
 /// Received data: Ok(Some) with bytes, Ok(None) when the server has closed,
 /// Err after a reset or after `ms` without anything.
@@ -238,33 +155,4 @@ pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static 
         }
         pause(seen);
     }
-}
-
-pub fn tcp_close(socket: Socket) {
-    let open = with_conn(socket, |net, at| {
-        let c = &net.conns[at];
-        if c.state == 2 {
-            let target = c.seq.wrapping_add(1);
-            net.tcp_segment(at, 0x11, &[], &[]); // FIN, ack
-            net.conns[at].seq = target; // the FIN used one number; its acknowledgement is waited for
-            Some(target)
-        } else {
-            None
-        }
-    });
-    if let Ok(Some(target)) = open {
-        let end = cpu::Deadline::after_ms(1000);
-        while !end.expired() {
-            let seen = arrivals();
-            let waiting = with_conn(socket, |net, _| {
-                net.poll();
-                net.conns.iter().any(|c| c.id == socket.0 && c.state == 2 && c.una != target)
-            });
-            if waiting != Ok(true) {
-                break;
-            }
-            pause(seen);
-        }
-    }
-    forget(socket.0);
 }

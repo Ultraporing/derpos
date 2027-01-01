@@ -173,20 +173,41 @@ impl Process {
             if data.is_empty() {
                 return 0;
             }
+            let nonblock = flags & MSG_DONTWAIT != 0 || sock.nonblock.load(Ordering::Acquire);
+            // one send at a time, so that two do not mix
             while sock.sending.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                if nonblock {
+                    return EAGAIN;
+                }
                 if self.interrupted() {
                     return EINTR;
                 }
                 self.drive_overlapped(); // an overlapped send may have the turn
                 self.sleep_unlocked(key(&sock.sending));
             }
-            let sent = self.unlocked(|| net::tcp_send(tcp, data));
-            sock.sending.store(false, Ordering::Release);
-            return match sent {
-                Ok(()) => data.len() as i64,
-                Err("connection lost" | "not connected") => self.broken_pipe(flags),
-                Err(_) => ETIMEDOUT,
+            // into the connection's buffer: only a full one makes a blocking send wait
+            let mut done = 0;
+            let result = loop {
+                match net::tcp_queue(tcp, &data[done..]) {
+                    Ok(n) => done += n,
+                    Err(_) if done > 0 => break done as i64,
+                    Err(_) => break self.broken_pipe(flags),
+                }
+                if done == data.len() || (done > 0 && (nonblock || self.interrupted())) {
+                    break done as i64;
+                }
+                if nonblock {
+                    break EAGAIN;
+                }
+                if self.interrupted() {
+                    break EINTR;
+                }
+                self.drive_overlapped();
+                self.sleep_unlocked(key(&*self.shared.events));
             };
+            sock.sending.store(false, Ordering::Release);
+            task::wake(key(&sock.sending));
+            return result;
         }
         let to = match to {
             Some(raw) => match Addr::parse(raw, sock.v6) {

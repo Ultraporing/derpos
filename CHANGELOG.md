@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- TCP connections buffer what is sent (64 to 512 KiB by memory): a send is over once the data is copied, also for Linux programs, and the system sends, sends again and closes in the background. Non-blocking sends no longer wait for the peer, a peer that pauses is waited for, and `shutdown` or close right after a send loses nothing.
 - Windows programs have asynchronous sockets (#312), 32 and 64 bit: non-blocking `connect` to the network, `WSAAsyncSelect` and `WSAAsyncGetXByY`, events seen by every wait function, overlapped socket I/O with events, completion routines and completion ports, `AcceptEx`, `ConnectEx`, `DisconnectEx` and `GetAcceptExSockaddrs`. 32 bit programs also get `CreateIoCompletionPort`, `GetQueuedCompletionStatus(Ex)`, `GetOverlappedResult(Ex)`, `CancelIo(Ex)` and the alertable waits. Still missing: 16-bit winsock.
 - Linux's amdgpu (#321, with its display code, TTM and the GPU scheduler) builds unchanged and links against the driver
   layer of kernels with Linux drivers; `display linux` takes it for an AMD card, with firmware from `firmware get
