@@ -19,7 +19,9 @@ pub mod script;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
-pub use target::{Target, close, focus, open, queues, route_serial, set_focus, want_pointer, wants_pointer};
+pub use target::{
+    Target, close, drop_typed, flushes, focus, open, queues, room, route_serial, set_focus, want_pointer, wants_pointer,
+};
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

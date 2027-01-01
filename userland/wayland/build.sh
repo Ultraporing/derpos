@@ -2,7 +2,8 @@
 # Builds unmodified Wayland programs for the desktop's regression test (`derptool wayland`), static with musl, for
 # x86_64 and i386, on an Alpine Linux system:
 #   sh build.sh <work directory> <output directory>
-# weston-simple-shm (Weston), lvgl-widgets (the widgets demo of the LVGL toolkit), wl-copy and wl-paste
+# weston-simple-shm, weston-stacking (popup menus), weston-dnd (drag and drop), weston-clickdot and
+# weston-eventdemo (Weston, with cairo, pixman and libpng), lvgl-widgets (the widgets demo of the LVGL toolkit), wl-copy and wl-paste
 # (wl-clipboard), with libwayland, libxkbcommon and libffi. Every source is pinned by its SHA-256; the compiler and the
 # build tools come from the signed packages of one Alpine release. Output: wayland.img (a GPT disk with one ext4
 # volume: 64/ and 32/ with the programs, bin/cat for wl-clipboard, their licences).
@@ -16,6 +17,9 @@ https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-1.11.0.tar
 https://gitlab.freedesktop.org/wayland/weston/-/releases/14.0.2/downloads/weston-14.0.2.tar.xz b47216b3530da76d02a3a1acbf1846a9cd41d24caa86448f9c46f78f20b6e0ac
 https://github.com/bugaevc/wl-clipboard/archive/refs/tags/v2.2.1.tar.gz 6eb8081207fb5581d1d82c4bcd9587205a31a3d47bea3ebeb7f41aa1143783eb
 https://github.com/lvgl/lvgl/archive/refs/tags/v9.3.0.tar.gz 4933becfd3603b29158a5d04138139582836ef2bc17beb6c39dccda9cb0d32e7
+https://cairographics.org/releases/pixman-0.46.4.tar.gz d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
+https://cairographics.org/releases/cairo-1.18.4.tar.xz 445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb
+https://download.sourceforge.net/libpng/libpng-1.6.50.tar.xz 4df396518620a7aa3651443e87d1b2862e4e88cad135a8b93423e01706232307
 "
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$1" "$2"
@@ -43,7 +47,7 @@ for pair in x86_64:64 x86:32; do
     # the keys of both architectures come from alpine-keys
     apk --arch "$arch" --root "$root" $initdb --allow-untrusted -U add -q alpine-base alpine-keys
     apk --arch "$arch" --root "$root" -U add -q build-base meson samurai linux-headers pkgconf expat-dev \
-        expat-static bison flex
+        expat-static bison flex zlib-dev zlib-static python3
     cp /etc/resolv.conf "$root/etc/resolv.conf"
     mountpoint -q "$root/proc" || mount -t proc proc "$root/proc"
     mountpoint -q "$root/dev" || mount --rbind /dev "$root/dev"
@@ -57,13 +61,17 @@ for pair in x86_64:64 x86:32; do
     cp -r "$root/dist" "$work/dist/$bits"
 done
 cp "$work/dist/64/cat" "$work/dist/bin/cat"
+mkdir -p "$work/dist/usr/share"
+rm -rf "$work/dist/usr/share/weston"
+mv "$work/dist/64/weston-data" "$work/dist/usr/share/weston"
+rm -rf "$work/dist/32/weston-data"
 
 # a GPT disk, partition 1 from 1 MiB on, filled with the programs
 apk add -q e2fsprogs sfdisk
 rm -f "$work/wayland.img"
-truncate -s 64M "$work/wayland.img"
-printf 'label: gpt\nstart=2048, size=126976, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' |
+truncate -s 96M "$work/wayland.img"
+printf 'label: gpt\nstart=2048, size=192512, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' |
     sfdisk -q "$work/wayland.img"
-mkfs.ext4 -q -E offset=1048576 -d "$work/dist" "$work/wayland.img" 63488k
+mkfs.ext4 -q -E offset=1048576 -d "$work/dist" "$work/wayland.img" 96256k
 cp "$work/wayland.img" "$out/"
 (cd "$work/dist" && find . -type f | sort) >"$out/manifest.txt"

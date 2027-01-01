@@ -18,6 +18,7 @@ mod bitlocker;
 mod block;
 mod btrfs;
 mod cache;
+mod clipboard;
 mod clock;
 mod console;
 mod cpu;

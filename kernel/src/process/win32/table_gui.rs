@@ -9,6 +9,15 @@ const fn back(name: &'static str, arguments: u8, pointers: u16) -> Function {
 }
 
 pub(super) const USER32: &[Function] = &[
+    f("OpenClipboard", 1, 0),
+    f("CloseClipboard", 0, 0),
+    f("EmptyClipboard", 0, 0),
+    f("SetClipboardData", 2, 0b10),
+    f("GetClipboardData", 1, 0),
+    f("IsClipboardFormatAvailable", 1, 0),
+    f("CountClipboardFormats", 0, 0),
+    f("EnumClipboardFormats", 1, 0),
+    f("GetClipboardSequenceNumber", 0, 0),
     f("RegisterClassW", 1, 1),
     f("RegisterClassExW", 1, 1),
     f("RegisterClassExA", 1, 1),

@@ -24,6 +24,19 @@ impl Term {
     }
 }
 
+/// The most characters one paste types into a terminal.
+const PASTE: usize = 4096;
+const SPARE: usize = 32;
+
+/// A paste on its way into a terminal, and what its keys' target was like when it started.
+pub(super) struct Paste {
+    terminal: usize,
+    target: Target,
+    foreground: Option<usize>,
+    flushes: u64,
+    text: alloc::collections::VecDeque<char>,
+}
+
 impl Desktop<'_> {
     /// Runs a command line of the desktop itself on the worker task (`reboot` and `shutdown` on the desktop's CPU).
     pub(super) fn start_command(&mut self, line: String) {
@@ -104,6 +117,9 @@ impl Desktop<'_> {
     /// A key for terminal `n`: to the program the explorer started there, else to the terminal's shell.
     pub(super) fn type_in_terminal(&mut self, n: usize, c: char) {
         self.out = n;
+        if c == '\x03' {
+            self.pasting = None;
+        }
         if let Some(id) = self.terms[n].job {
             // normally the keys of a window with a program go to the program directly (sync_focus)
             if c != '\x03' || !process::interrupt(Target::job(id)) {
@@ -124,6 +140,48 @@ impl Desktop<'_> {
             }
         }
         input::send_char(target, c);
+    }
+
+    /// Starts to type the clipboard's text (Ctrl+Shift+V, Shift+Insert) into terminal `n`.
+    pub(super) fn paste_into_terminal(&mut self, n: usize) {
+        let Some(text) = crate::clipboard::get() else { return };
+        let typed = text.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).take(PASTE);
+        let text = typed.collect();
+        let Some(target) = self.terminal_target(n) else { return };
+        let (foreground, flushes) = (process::foreground(target), input::flushes(target));
+        self.pasting = Some(Paste { terminal: n, target, foreground, flushes, text });
+    }
+
+    fn terminal_target(&self, n: usize) -> Option<Target> {
+        match self.terms.get(n)? {
+            Term { job: Some(id), .. } => Some(Target::job(*id)),
+            Term { slot, .. } => slot.map(Target::console),
+        }
+    }
+
+    /// Types on what is pasted, as far as the queue of keys has room: none of it is pushed out.
+    pub(super) fn feed_paste(&mut self) {
+        let Some(mut paste) = self.pasting.take() else { return };
+        let (n, target) = (paste.terminal, paste.target);
+        // dropped, as a terminal flushes its input, after an interrupt and when the program it was for is gone or
+        // another: what is left of it must not run in the shell
+        let foreground = process::foreground(target);
+        if self.terminal_target(n) != Some(target)
+            || input::flushes(target) != paste.flushes
+            || paste.foreground.is_some() && foreground != paste.foreground
+        {
+            return;
+        }
+        paste.foreground = foreground;
+        // some room stays for what is typed meanwhile
+        let Some(room) = input::room(target) else { return };
+        for _ in 0..room.saturating_sub(SPARE) {
+            let Some(c) = paste.text.pop_front() else { return };
+            self.type_in_terminal(n, c);
+        }
+        if !paste.text.is_empty() {
+            self.pasting = Some(paste);
+        }
     }
 
     /// A program opened in the file browser runs in the topmost terminal window, on a thread of its own; its file

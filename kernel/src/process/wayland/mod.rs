@@ -3,19 +3,29 @@
 //! every client in its loop, so a client never makes the kernel wait. Pictures come in shared memory (`memfd`) and are
 //! copied into the program windows of `gui::native`. Everything a client sends is checked (docs/linux-programs.md).
 
+mod compose;
 mod conn;
 mod data;
+mod dnd;
 mod globals;
 mod keymap;
+mod output;
+mod pointer;
+mod popup;
+mod region;
 mod seat;
+mod selection;
 mod shell;
 mod shm;
+mod subsurface;
 mod surface;
 mod wire;
 
 use super::*;
 use crate::sync::Lock;
+pub use compose::{Image, over_pixel};
 use conn::{Conn, Object, Wish};
+pub use pointer::Pointer;
 
 /// The socket programs connect to.
 pub(super) const SOCKET: &str = "/run/user/0/wayland-0";
@@ -34,6 +44,7 @@ static GATE: Lock<Gate> = Lock::new(Gate { pending: Vec::new(), served: 0 });
 /// What the clients are told about the desktop.
 pub struct World {
     pub screen: (i32, i32),
+    pub taskbar: i32,
 }
 
 /// The folders programs of a desktop expect to find, whatever volume is current: where the socket lies, and the XKB
@@ -74,22 +85,20 @@ struct Client {
     owner: u32,
 }
 
-struct Selection {
-    serial: u64,
-    client: u64,
-    source: u32,
-    types: Vec<String>,
-}
-
 /// The compositor of a running desktop. Dropping it ends every connection.
 #[derive(Default)]
 pub struct Server {
     clients: Vec<Client>,
-    selection: Option<Selection>,
-    selections: u64,
+    clipboard: selection::Clipboard,
     accepted: u64,
     layout: usize,
     framed: u64,
+    /// The popup under the pointer, the one a button went down in, and a click that only dismissed popups.
+    over: Option<(u64, u32)>,
+    pressed: Option<(u64, u32)>,
+    swallow: bool,
+    drag: Option<dnd::Drag>,
+    drags: u64,
 }
 
 impl Drop for Server {
@@ -127,19 +136,20 @@ impl Server {
         for (end, account) in pending {
             self.accepted += 1;
             // the program's number if it is connected already, else one no connected program has
-            let same = self.clients.iter().find(|c| Arc::ptr_eq(&c.conn.account, &account)).map(|c| c.owner);
+            let same = self.clients.iter().find(|c| Arc::ptr_eq(&c.conn.account, &account));
+            let (same, pixels) = (same.map(|c| c.owner), same.map_or_else(Default::default, |c| c.conn.pixels.clone()));
             let free = || (OWNERS + 1..).find(|n| !self.clients.iter().any(|c| c.owner == *n));
             let Some(owner) = same.or_else(free) else { continue };
             crate::gui::report("wayland: client connected");
-            self.clients.push(Client { conn: Conn::new(end, account), id: self.accepted, owner });
+            self.clients.push(Client { conn: Conn::new(end, account, pixels), id: self.accepted, owner });
         }
     }
 
     /// One round: requests, input, pictures and answers. `focus` is the program window the desktop types into,
     /// `pointer` the one under the pointer.
-    pub fn tick(&mut self, screen: (i32, i32), focus: Option<u32>, pointer: Option<u32>) {
+    pub fn tick(&mut self, world: World, focus: Option<u32>, pointer: Option<u32>) {
         self.accept();
-        let world = World { screen };
+        self.serve_clipboard();
         let layout = crate::keymap::current();
         let relaid = core::mem::replace(&mut self.layout, layout) != layout;
         // a picture every 16 ms at most
@@ -150,14 +160,14 @@ impl Server {
         }
         let mut wishes = Vec::new();
         let mut focused = None;
-        let selected = self.selection.is_some();
         for client in &mut self.clients {
             let conn = &mut client.conn;
             conn.read(&world);
             if relaid {
                 conn.send_keymaps();
             }
-            conn.pointer_window(pointer);
+            let popup = self.over.filter(|o| o.0 == client.id).map(|o| o.1);
+            conn.pointer_root(popup.or_else(|| conn.surface_of(pointer)));
             conn.input();
             let gained = conn.focus_window(focus);
             conn.present(client.owner);
@@ -185,16 +195,9 @@ impl Server {
             !gone
         });
         GATE.lock().served = self.clients.len();
-        if self.selection.as_ref().is_some_and(|s| !self.clients.iter().any(|c| c.id == s.client)) {
-            self.selection = None;
-        }
-        // whoever has the keyboard hears that there is nothing to paste any more
-        if selected
-            && self.selection.is_none()
-            && let Some(client) = self.clients.iter_mut().find(|c| c.conn.focus.is_some())
-        {
-            client.conn.offer(None);
-            client.conn.flush();
+        self.check_drag();
+        if self.owner_gone() {
+            self.forget_selection();
         }
     }
 
@@ -202,57 +205,16 @@ impl Server {
         self.clients.iter_mut().find(|c| c.id == id).map(|c| &mut c.conn)
     }
 
-    fn offer_to(&mut self, id: u64) {
-        let selection = self.selection.as_ref().map(|s| (s.serial, s.types.as_slice()));
-        if let Some(client) = self.clients.iter_mut().find(|c| c.id == id) {
-            client.conn.offer(selection);
-        }
-    }
-
     fn grant(&mut self, id: u64, wish: Wish) {
         match wish {
             Wish::Select(source) => self.select(id, source),
-            Wish::SourceGone(source) => {
-                if self.selection.as_ref().is_some_and(|s| (s.client, s.source) == (id, source)) {
-                    self.selection = None;
-                }
-            }
-            Wish::Receive { serial, mime, into } => {
-                let Some(s) = self.selection.as_ref().filter(|s| s.serial == serial && s.types.contains(&mime)) else {
-                    return; // dropping the pipe end says end of data
-                };
-                let (from, source) = (s.client, s.source);
-                if let Some(conn) = self.client(from) {
-                    // another client's doing: what does not fit is dropped, and the source stays
-                    conn.send_with(wire::Event::new(source, 1).string(&mime), into, conn::WAITING / 2);
-                }
-            }
+            Wish::SourceGone(source) => self.source_gone(id, source),
+            Wish::Receive { serial, mime, into } => self.receive(serial, mime, into),
+            Wish::Drag { source, icon } => self.start_drag(id, source, icon),
+            Wish::Accept { serial, mime } => self.accept_drag(id, serial, mime),
+            Wish::Actions { serial, taken } => self.drag_actions(id, serial, taken),
+            Wish::ReceiveDragged { serial, mime, into } => self.receive_dragged(id, serial, mime, into),
+            Wish::Finish { serial } => self.finish_drag(id, serial),
         }
-    }
-
-    /// Only the client with the keyboard sets the selection.
-    fn select(&mut self, id: u64, source: Option<u32>) {
-        let Some(conn) = self.client(id) else { return };
-        if conn.focus.is_none() {
-            if let Some(source) = source {
-                conn.send(wire::Event::new(source, 2));
-            }
-            return;
-        }
-        let types = source.and_then(|id| match conn.objects.get(&id) {
-            Some(Object::DataSource(s)) => Some(s.types.clone()),
-            _ => None,
-        });
-        if let Some(old) = self.selection.take()
-            && (old.client, Some(old.source)) != (id, source)
-            && let Some(conn) = self.client(old.client)
-        {
-            conn.send(wire::Event::new(old.source, 2)); // cancelled
-        }
-        self.selections += 1;
-        if let (Some(source), Some(types)) = (source, types) {
-            self.selection = Some(Selection { serial: self.selections, client: id, source, types });
-        }
-        self.offer_to(id);
     }
 }

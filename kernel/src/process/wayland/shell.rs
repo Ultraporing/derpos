@@ -2,7 +2,9 @@
 
 use super::conn::{Conn, Object};
 use super::globals::unknown;
-use super::surface;
+use super::output;
+use super::popup::FAR;
+use super::surface::Role;
 use super::wire::{self, Args, Event, Fault};
 use super::*;
 
@@ -15,11 +17,12 @@ impl Conn {
             0 => self.remove(id),
             1 => {
                 let new = args.uint()?;
-                self.add(new, Object::Positioner)?;
+                self.add(new, Object::Positioner(Default::default()))?;
             }
             2 => {
                 let (new, surface) = (args.uint()?, args.uint()?);
-                let free = self.surface(surface).is_some_and(|s| s.xdg.is_none() && !s.cursor);
+                let free =
+                    self.surface(surface).is_some_and(|s| s.xdg.is_none() && s.role == Role::None && s.size.is_none());
                 if !free {
                     return Err(wire::fault(id, 0, "the surface has a role"));
                 }
@@ -44,22 +47,13 @@ impl Conn {
             }
             1 => {
                 let new = args.uint()?;
-                if self.surface(surface).is_none_or(|s| s.toplevel.is_some()) {
-                    return Err(wire::fault(id, 1, "no surface, or it is a window already"));
-                }
+                self.give_role(surface, Role::Toplevel(new), id)?;
                 self.add(new, Object::Toplevel(surface))?;
-                if let Some(s) = self.surface(surface) {
-                    s.toplevel = Some(new);
-                }
             }
-            2 => {
-                // popups (menus) are dismissed at once
-                let new = args.uint()?;
-                self.add(new, Object::Popup)?;
-                self.send(Event::new(new, 1));
-            }
+            2 => self.new_popup(id, surface, args)?,
             3 => {
-                let geometry = [args.int()?, args.int()?, args.int()?, args.int()?];
+                let mut near = || Ok::<_, Fault>(args.int()?.clamp(-FAR, FAR));
+                let geometry = [near()?, near()?, near()?, near()?];
                 if let Some(s) = self.surface(surface) {
                     s.geometry = (geometry[2] > 0 && geometry[3] > 0).then_some(geometry);
                 }
@@ -78,9 +72,10 @@ impl Conn {
     pub(super) fn toplevel(&mut self, id: u32, surface_id: u32, opcode: u16, args: &mut Args) -> Result<(), Fault> {
         match opcode {
             0 => {
+                self.dismiss_children(surface_id);
                 if let Some(s) = self.surface(surface_id) {
                     s.close_window();
-                    (s.toplevel, s.configured, s.title) = (None, false, String::new());
+                    (s.role, s.configured, s.title) = (Role::None, false, String::new());
                 }
                 self.remove(id);
             }
@@ -88,14 +83,14 @@ impl Conn {
                 let title = args.string(TITLE)?;
                 if let Some(s) = self.surface(surface_id) {
                     s.title = title;
-                    surface::retitle(s);
+                    output::retitle(s);
                 }
             }
             // maximise and full screen are the user's: the client is told what it has
             9..=12 => self.configure(surface_id),
             13 => {
                 if let Some(s) = self.surface(surface_id) {
-                    surface::minimise(s);
+                    output::minimise(s);
                 }
             }
             // parent, app id, menu, move, resize, size limits
@@ -108,9 +103,10 @@ impl Conn {
     /// `xdg_toplevel.configure` with the size the user gave and what the window is, then `xdg_surface.configure`.
     pub fn configure(&mut self, id: u32) {
         let serial = self.next_serial();
-        let active = self.focus == Some(id);
+        let window = self.surface(id).and_then(|s| s.window);
+        let active = window.is_some() && self.focus.is_some_and(|f| self.window_of(f) == window);
         let Some(s) = self.surface(id) else { return };
-        let (Some(xdg), Some(toplevel)) = (s.xdg, s.toplevel) else { return };
+        let (Some(xdg), Role::Toplevel(toplevel)) = (s.xdg, s.role) else { return };
         let (width, height) = s.wanted;
         let states: Vec<u32> = [(s.maximised, 1), (active, 4)].iter().filter(|w| w.0).map(|w| w.1).collect();
         (s.sent, s.configured) = (serial, true);

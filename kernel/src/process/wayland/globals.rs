@@ -6,12 +6,13 @@ use super::wire::{self, Args, Event, Fault};
 use super::*;
 
 /// The globals: name (the index plus one), interface and version.
-const GLOBALS: [(&str, u32); 7] = [
+const GLOBALS: [(&str, u32); 8] = [
     ("wl_compositor", 4),
+    ("wl_subcompositor", 1),
     ("wl_shm", 1),
     ("wl_seat", 5),
     ("wl_output", 2),
-    ("xdg_wm_base", 2),
+    ("xdg_wm_base", 3),
     ("wl_data_device_manager", 3),
     ("zxdg_decoration_manager_v1", 1),
 ];
@@ -31,17 +32,13 @@ impl Conn {
                 }
                 1 => {
                     let new = args.uint()?;
-                    self.add(new, Object::Region)
+                    self.add(new, Object::Region(Default::default()))
                 }
                 _ => Err(unknown(id)),
             },
-            Object::Region => {
-                // which parts are opaque or take input does not matter here
-                if opcode == 0 {
-                    self.remove(id);
-                }
-                Ok(())
-            }
+            Object::Region(_) => self.region(id, opcode, &mut args),
+            Object::Subcompositor => self.subcompositor(id, opcode, &mut args),
+            &Object::Subsurface(surface) => self.subsurface(id, surface, opcode, &mut args),
             Object::Shm => self.shm(id, opcode, &mut args),
             Object::Pool(_) => self.pool(id, opcode, &mut args),
             Object::Buffer(_) => {
@@ -53,40 +50,16 @@ impl Conn {
                 let version = *version;
                 self.seat(id, opcode, &mut args, version)
             }
-            Object::Pointer => {
-                // set_cursor: the desktop keeps its own pointer
-                match opcode {
-                    0 => {
-                        args.uint()?;
-                        let surface = args.uint()?;
-                        if let Some(s) = self.surface(surface) {
-                            s.cursor = true;
-                        }
-                    }
-                    1 => self.remove(id),
-                    _ => return Err(unknown(id)),
-                }
-                Ok(())
-            }
+            Object::Pointer => self.pointer_request(id, opcode, &mut args),
             Object::Keyboard | Object::Output => {
                 self.remove(id);
                 Ok(())
             }
             Object::WmBase => self.wm_base(id, opcode, &mut args),
-            Object::Positioner => {
-                if opcode == 0 {
-                    self.remove(id);
-                }
-                Ok(())
-            }
+            Object::Positioner(_) => self.positioner(id, opcode, &mut args),
             &Object::XdgSurface(surface) => self.xdg_surface(id, surface, opcode, &mut args),
             &Object::Toplevel(surface) => self.toplevel(id, surface, opcode, &mut args),
-            Object::Popup => {
-                if opcode == 0 {
-                    self.remove(id);
-                }
-                Ok(())
-            }
+            &Object::Popup(surface) => self.popup(id, surface, opcode, &mut args),
             Object::DecorationManager => self.decoration_manager(id, opcode, &mut args),
             Object::Decoration => {
                 // always drawn by the desktop
@@ -99,9 +72,24 @@ impl Conn {
             Object::DataManager => self.data_manager(id, opcode, &mut args),
             Object::DataSource(_) => self.data_source(id, opcode, &mut args),
             Object::DataDevice => self.data_device(id, opcode, &mut args),
-            &Object::DataOffer(serial) => self.data_offer(id, serial, opcode, &mut args),
+            &Object::DataOffer(serial) => self.data_offer(id, (serial, false), opcode, &mut args),
+            &Object::DragOffer(serial) => self.data_offer(id, (serial, true), opcode, &mut args),
             Object::Callback => Err(unknown(id)),
         }
+    }
+
+    fn region(&mut self, id: u32, opcode: u16, args: &mut Args) -> Result<(), Fault> {
+        match opcode {
+            0 => self.remove(id),
+            1 | 2 => {
+                let rect = [args.int()?, args.int()?, args.int()?, args.int()?];
+                if let Some(Object::Region(region)) = self.objects.get_mut(&id) {
+                    region.change(opcode == 1, rect);
+                }
+            }
+            _ => return Err(unknown(id)),
+        }
+        Ok(())
     }
 
     fn display(&mut self, opcode: u16, args: &mut Args) -> Result<(), Fault> {
@@ -136,6 +124,7 @@ impl Conn {
         };
         let object = match real {
             "wl_compositor" => Object::Compositor,
+            "wl_subcompositor" => Object::Subcompositor,
             "wl_shm" => Object::Shm,
             "wl_seat" => Object::Seat(version),
             "wl_output" => Object::Output,
@@ -150,6 +139,7 @@ impl Conn {
                 self.send(Event::new(id, 0).uint(0));
                 self.send(Event::new(id, 0).uint(1));
             }
+            "wl_data_device_manager" => self.data_version = version,
             "wl_seat" => {
                 self.seat_version = version;
                 self.send(Event::new(id, 0).uint(3)); // pointer and keyboard

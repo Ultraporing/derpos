@@ -14,6 +14,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+#[path = "viewer_clip.rs"]
+mod clip;
+
 pub(super) const VIEW_LIMIT: u64 = 256 * 1024;
 
 /// A text file, shown and edited. A file that is not plain UTF-8 text can only be looked at.
@@ -351,6 +354,9 @@ impl Viewer {
         if c == '\x13' {
             return self.save(files);
         }
+        if c == '\x03' {
+            return self.copy_line();
+        }
         if !self.editable {
             if c == ' ' || c == '\x08' {
                 self.scroll(area, c == ' ');
@@ -361,6 +367,8 @@ impl Viewer {
         self.starts.borrow_mut().truncate(self.row);
         let len = |lines: &Vec<Vec<char>>, row: usize| lines[row].len();
         match c {
+            '\x18' => self.cut_line(),
+            '\x16' => self.paste(),
             UP if self.row > 0 => {
                 self.row -= 1;
                 self.column = self.column.min(len(&self.lines, self.row));
