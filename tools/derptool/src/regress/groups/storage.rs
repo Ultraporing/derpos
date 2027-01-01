@@ -145,6 +145,34 @@ pub const FS_NVME: Group = Group {
     run: g_fs_nvme,
 };
 
+pub const DISK_RECOVERY: Group = Group {
+    name: "disk-recovery",
+    needs: 0,
+    heavy: false,
+    weight: 320,
+    checks: &[
+        "ahci recovery: a write that fails once is repeated and arrives",
+        "ahci recovery: a read that fails once is repeated",
+        "ahci recovery: a bad sector fails its read only, the drive stays",
+        "ahci recovery: a failed flush is reported, not repeated",
+        "ahci recovery: a hung write is reset and repeated",
+        "ahci recovery: a lost write fails the next flush of every volume on the drive",
+        "ahci recovery: a volume mounted after a loss is not told of it",
+        "ahci recovery: a drive that stays silent is given up, once",
+        "ahci recovery: the file systems are sound afterwards",
+        "nvme recovery: a write that fails once is repeated and arrives",
+        "nvme recovery: a read that fails once is repeated",
+        "nvme recovery: a bad sector fails its read only, the drive stays",
+        "nvme recovery: a failed flush is reported, not repeated",
+        "nvme recovery: a hung write is reset and repeated",
+        "nvme recovery: a lost write fails the next flush of every volume on the drive",
+        "nvme recovery: a volume mounted after a loss is not told of it",
+        "nvme recovery: a drive that stays silent is given up, once",
+        "nvme recovery: the file systems are sound afterwards",
+    ],
+    run: crate::regress::disk_recovery::g_disk_recovery,
+};
+
 pub const FS_USB: Group = Group {
     name: "fs-usb",
     needs: 0,

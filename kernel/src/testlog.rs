@@ -72,5 +72,6 @@ pub fn flush() {
         }
         *written = from + length;
     }
+    // The log has its own `Volume` (from its own scan), so an error told here is still told to every mounted one.
     let _ = volume.flush();
 }

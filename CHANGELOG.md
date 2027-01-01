@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- SATA (AHCI) and NVMe drives are no longer given up after one failed or hanging command (#350): the port or
+  controller is reset and the command repeated, and only a request that still fails reports an error. A lost
+  write or refused flush stays an error: every volume of the drive is told at its next flush.
 - Linux's GPU drivers get what they need of a program's memory (#358): mappings of buffers are taken back and faulted in
   again (`unmap_mapping_range`; buffers programs have mapped are no longer pinned, and i915's GTT mmap is not refused),
   Linux's mmu notifiers hear of `munmap`, `mprotect`, `mremap`, `execve` and exit, `hmm_range_fault` finds a program's

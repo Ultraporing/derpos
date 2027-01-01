@@ -52,6 +52,10 @@ DerpOS, since there is no network to fetch them before the first connection) and
 | UAS (USB Attached SCSI, several commands at once) on disks and enclosures that offer it, high speed and SuperSpeed | works in QEMU, untested on a real device |
 | Legacy IDE, SCSI, SD card readers without USB, floppy drives | not supported (floppy and CD images can be read as files) |
 
+A SATA or NVMe command that fails or does not finish in 30 seconds resets the port or controller and is repeated.
+A drive is given up only when the reset does not bring it back or it times out three times in a row.
+When written data may have been lost, every volume of that drive reports an error at its next flush.
+
 Partitions: GPT and MBR. File systems: DerpFS (own), FAT12/16/32, exFAT, NTFS, ext2/3/4, XFS, Btrfs, HFS+,
 APFS (read only), ISO 9660; BitLocker and LUKS volumes can be opened. Details: [volumes.md](volumes.md).
 

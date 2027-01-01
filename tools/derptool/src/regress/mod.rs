@@ -33,6 +33,7 @@ mod consoles;
 mod context;
 mod cpus;
 mod debug;
+mod disk_recovery;
 mod diskbench;
 mod display;
 mod dos;

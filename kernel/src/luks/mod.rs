@@ -86,7 +86,10 @@ impl BlockDevice for Decrypted {
         self.volume.write(at, &data)
     }
     fn flush(&self) -> Result<()> {
-        self.volume.flush()
+        self.volume.flush_disk()
+    }
+    fn losses(&self) -> u64 {
+        self.volume.losses()
     }
 }
 

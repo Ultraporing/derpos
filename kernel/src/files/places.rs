@@ -140,7 +140,7 @@ impl Files {
             return switched.map_err(known);
         }
         let at = self.find_volume(name).map_err(known)?;
-        let (volume, boot) = (self.volumes[at].clone(), self.idents().get(at).is_some_and(|i| i.holds_system()));
+        let (volume, boot) = (self.volumes[at].anew(), self.idents().get(at).is_some_and(|i| i.holds_system()));
         let name = format!("d{}p{}", volume.disk, volume.number);
         // an encrypted or foreign container is never handed to a driver, even if its first sectors look like one
         if let Some(what) = volume.foreign() {
@@ -188,7 +188,7 @@ impl Files {
     /// A volume of `lsblk` by name, for raw sector access.
     pub fn volume_named(&mut self, name: &str) -> Option<crate::part::Volume> {
         self.sync_volumes();
-        self.find_volume(name).ok().map(|at| self.volumes[at].clone())
+        self.find_volume(name).ok().map(|at| self.volumes[at].anew())
     }
 
     /// One directory listing for the shell's Tab completion (relative to the current directory): no symbolic link is

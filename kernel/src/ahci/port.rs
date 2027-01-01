@@ -3,11 +3,12 @@
 //! otherwise, and for writes, the slots hold ordinary DMA commands that the controller runs one after the other.
 //! The device moves the data straight to and from the caller's buffer when it is heap memory (physically contiguous) that
 //! the controller can address; other buffers go through the bounce buffer.
+//! A command that fails or does not finish resets the port and is tried again (`recover.rs`).
 
 use super::{Hba, Regs};
 use crate::block::Result;
 use crate::dma::Dma;
-use crate::{irq, pci, println};
+use crate::{irq, pci};
 use core::sync::atomic::{Ordering, fence};
 
 pub const BOUNCE: usize = 64 * 1024;
@@ -26,6 +27,7 @@ pub const TFD: usize = 0x20;
 pub const SIG: usize = 0x24;
 pub const SSTS: usize = 0x28;
 pub const SERR: usize = 0x30;
+pub const SCTL: usize = 0x2C;
 const SACT: usize = 0x34;
 const CI: usize = 0x38;
 /// Interface, host bus data and fatal, task file errors.
@@ -35,6 +37,16 @@ pub const READ_DMA_EXT: u8 = 0x25;
 pub const WRITE_DMA_EXT: u8 = 0x35;
 const READ_FPDMA_QUEUED: u8 = 0x60;
 pub const FLUSH_CACHE_EXT: u8 = 0xEA;
+
+/// How one attempt at some commands ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// the controller or the drive reported an error
+    Error,
+    /// no answer in time
+    Timeout,
+}
 
 /// How long the drive may take, as Linux allows: a busy drive (or the host of a virtual one) stalls for longer
 /// than a few seconds, above all while it empties its write cache.
@@ -65,6 +77,16 @@ pub struct Port {
     pub slots: usize,
     /// reads go out as queued commands
     pub ncq: bool,
+    /// serial number and sector count, checked again after a port reset (a port may hold another drive by then)
+    pub identity: Option<([u8; 20], u64)>,
+    /// where IDENTIFY writes during that check (the bounce buffer may hold the data of the command in hand)
+    pub ident: Dma,
+    /// timeouts in a row; too many and the drive is given up
+    pub strikes: u32,
+    /// written since the last successful flush
+    pub dirty: bool,
+    /// see `BlockDevice::losses`
+    pub losses: u64,
 }
 
 impl Port {
@@ -100,16 +122,12 @@ impl Port {
         self.page.write32(entry + 12, (table >> 32) as u32);
     }
 
-    /// Runs up to `slots` commands at once and waits for all of them. The answer has bit `i` set for each
-    /// `commands[i]` that did not complete; after any failure the port is stopped (no DMA is left running into the
-    /// callers' buffers) and the drive is given up. Err when it was given up before.
-    pub fn run(&mut self, commands: &[Command], write: bool) -> Result<u32> {
-        // After a timeout the controller may still own the buffers.
-        if self.dead || !self.regs.wait_clear(TFD, 0x88, 5) {
-            return Err("I/O error");
+    /// Issues up to `slots` commands and waits for all of them. Anything but `Done` leaves the port to be reset
+    /// before its callers' buffers are let go.
+    pub fn attempt(&mut self, commands: &[Command], write: bool, queued: bool) -> Outcome {
+        if !self.regs.wait_clear(TFD, 0x88, 5) {
+            return Outcome::Timeout;
         }
-        assert!(commands.len() <= self.slots);
-        let queued = self.ncq && !write && commands.iter().all(|c| c.command == READ_DMA_EXT);
         let mut mask = 0u32;
         for (slot, c) in commands.iter().enumerate() {
             self.prepare(slot, c, write, queued);
@@ -129,17 +147,56 @@ impl Port {
         let status = || msi.map_or(0, |(hba, n)| hba.pending[n].load(Ordering::Acquire));
         let key = msi.map_or(0, |(hba, _)| hba as *const Hba as usize);
         let flush = commands.iter().any(|c| c.command == FLUSH_CACHE_EXT);
-        irq::wait_for(key, if flush { FLUSH_TIMEOUT_MS } else { TIMEOUT_MS }, msi.is_some(), || {
+        let arrived = irq::wait_for(key, if flush { FLUSH_TIMEOUT_MS } else { TIMEOUT_MS }, msi.is_some(), || {
             (regs.read(CI) | regs.read(SACT)) & mask == 0 || (regs.read(IS) | status()) & ERRORS != 0
         });
         let left = (regs.read(CI) | regs.read(SACT)) & mask;
         if left != 0 || regs.read(TFD) & 0x21 != 0 || (regs.read(IS) | status()) & ERRORS != 0 {
-            let first = commands[left.trailing_zeros().min(commands.len() as u32 - 1) as usize];
-            self.give_up(first.command, first.lba);
-            return Ok(if left != 0 { left } else { mask });
+            return if arrived { Outcome::Error } else { Outcome::Timeout };
         }
         fence(Ordering::SeqCst);
-        Ok(0)
+        Outcome::Done
+    }
+
+    /// Runs up to `slots` commands at once. The answer has bit `i` set for each `commands[i]` that did not complete,
+    /// after the port was reset and the commands tried again. Err when the drive is given up.
+    pub fn run(&mut self, commands: &[Command], write: bool) -> Result<u32> {
+        if self.dead {
+            return Err("I/O error");
+        }
+        assert!(commands.len() <= self.slots);
+        let queued = self.ncq && !write && commands.iter().all(|c| c.command == READ_DMA_EXT);
+        let flush = commands.iter().any(|c| c.command == FLUSH_CACHE_EXT);
+        self.dirty |= write;
+        let first = self.attempt(commands, write, queued);
+        if first == Outcome::Done {
+            self.strikes = 0;
+            self.dirty &= !flush;
+            return Ok(0);
+        }
+        self.recover(first, commands[0]);
+        // Which of them failed is not told reliably: each one again, on its own (they may be repeated).
+        let mut failed = 0u32;
+        for (i, c) in commands.iter().enumerate() {
+            // A flush the drive refused is not repeated: the data it could not write is gone, and the next flush
+            // would succeed without it. Nor is one that met a reset while writes were in the cache.
+            let refused = c.command == FLUSH_CACHE_EXT && (first == Outcome::Error || self.dirty);
+            if refused || !self.retry(*c, write) {
+                failed |= 1 << i;
+            }
+        }
+        if failed != 0 && (write || flush) {
+            self.lose();
+        } else if flush {
+            self.dirty = false;
+        }
+        Ok(failed)
+    }
+
+    /// Acknowledged writes may be gone.
+    pub fn lose(&mut self) {
+        self.losses += 1;
+        self.dirty = false;
     }
 
     /// One command, Err if it failed.
@@ -148,17 +205,5 @@ impl Port {
             0 => Ok(()),
             _ => Err("I/O error"),
         }
-    }
-
-    /// Stops the port's command engine, so nothing still queued can reach memory that its owner gives back; if the
-    /// controller does not stop, its bus mastering is switched off (that ends the DMA of all of its ports).
-    fn give_up(&mut self, command: u8, lba: u64) {
-        self.dead = true;
-        self.regs.write(CMD, self.regs.read(CMD) & !1);
-        if !self.regs.wait_clear(CMD, 0x8000, 1) {
-            let pci = self.function.read(0x04) & 0xFFFF;
-            self.function.write(0x04, pci & !0x4);
-        }
-        println!("ahci: command {command:x} failed at LBA {lba}, drive disabled");
     }
 }
