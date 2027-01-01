@@ -119,6 +119,11 @@ extern "sysv64" fn dk_pci_get(index: u32, out: *mut PciInfo) -> i32 {
     0
 }
 
+/// The vendor ID of the function `index`.
+pub(super) fn vendor(index: u32) -> Option<u16> {
+    function(index).map(|f| f.read(0) as u16)
+}
+
 /// The function one of whose memory BARs holds the physical address `at`.
 pub(super) fn holding(at: u64) -> Option<u32> {
     (0..).map_while(|index| entry(index).map(|e| (index, e.1))).find_map(|(index, bars)| {

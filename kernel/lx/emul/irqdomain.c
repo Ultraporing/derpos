@@ -127,6 +127,38 @@ struct irq_desc *__irq_resolve_mapping(struct irq_domain *domain, irq_hw_number_
 }
 
 // ---- the chip and the handler of a number
+// numbers a driver takes for an interrupt it hands on itself: no domain, the same places
+static struct irq_domain handed_on;
+
+int __irq_alloc_descs(int irq, unsigned int from, unsigned int count, int node, struct module *owner,
+		      const struct irq_affinity_desc *affinity)
+{
+	unsigned int first, i;
+
+	if (irq >= 0 || !count || count > MAPPINGS)
+		return -EINVAL;
+	for (first = 0; first + count <= MAPPINGS; first++) {
+		for (i = 0; i < count && !mappings[first + i].domain; i++)
+			;
+		if (i < count)
+			continue;
+		for (i = 0; i < count; i++) {
+			mappings[first + i].domain = &handed_on;
+			mappings[first + i].hwirq = first + i;
+			memset(&mappings[first + i].desc, 0, sizeof(mappings[0].desc));
+		}
+		return FIRST + first;
+	}
+	return -ENOSPC;
+}
+
+void irq_free_descs(unsigned int from, unsigned int count)
+{
+	for (; count--; from++)
+		if (of_virq(from) && of_virq(from)->domain == &handed_on)
+			of_virq(from)->domain = NULL;
+}
+
 int irq_set_chip_data(unsigned int virq, void *data)
 {
 	struct mapping *mapping = of_virq(virq);
@@ -166,6 +198,11 @@ static int handle(struct mapping *mapping)
 int generic_handle_domain_irq(struct irq_domain *domain, unsigned int hwirq)
 {
 	return handle(of_hwirq(domain, hwirq));
+}
+
+int generic_handle_irq(unsigned int virq)
+{
+	return handle(of_virq(virq));
 }
 
 int generic_handle_irq_safe(unsigned int virq)

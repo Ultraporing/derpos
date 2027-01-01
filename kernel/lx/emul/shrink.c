@@ -1,6 +1,9 @@
 // Shrinkers: caches that give memory back when it runs out. The page and object allocators ask them before they give
 // up (a failed allocation is tried once more).
+#include <linux/notifier.h>
+#include <linux/oom.h>
 #include <linux/shrinker.h>
+#include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <linux/list.h>
 #include "derp.h"
@@ -44,6 +47,59 @@ void shrinker_free(struct shrinker *shrinker)
 	dk_free(entry);
 }
 
+// Drivers that want to be told when memory has run out: out of memory (before Linux would kill a program) and no room
+// for mappings. Both are asked when the shrinkers had nothing to give.
+static struct notifier_block *oom, *purge;
+
+static int add(struct notifier_block **list, struct notifier_block *block)
+{
+	block->next = *list;
+	*list = block;
+	return 0;
+}
+
+static int drop(struct notifier_block **list, struct notifier_block *block)
+{
+	for (; *list; list = &(*list)->next)
+		if (*list == block) {
+			*list = block->next;
+			return 0;
+		}
+	return -ENOENT;
+}
+
+int register_oom_notifier(struct notifier_block *block)
+{
+	return add(&oom, block);
+}
+
+int unregister_oom_notifier(struct notifier_block *block)
+{
+	return drop(&oom, block);
+}
+
+int register_vmap_purge_notifier(struct notifier_block *block)
+{
+	return add(&purge, block);
+}
+
+int unregister_vmap_purge_notifier(struct notifier_block *block)
+{
+	return drop(&purge, block);
+}
+
+static unsigned long tell(struct notifier_block *list)
+{
+	struct notifier_block *block, *next;
+	unsigned long freed = 0;
+
+	for (block = list; block; block = next) {
+		next = block->next;
+		block->notifier_call(block, 0, &freed);
+	}
+	return freed;
+}
+
 // every shrinker is asked for all it counts; the objects they say they freed
 unsigned long lx_shrink(void)
 {
@@ -68,6 +124,9 @@ unsigned long lx_shrink(void)
 		if (count != SHRINK_STOP)
 			freed += count;
 	}
+	if (!freed)
+		freed = tell(oom) + tell(purge);
 	shrinking = false;
+
 	return freed;
 }

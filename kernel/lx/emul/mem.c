@@ -59,6 +59,81 @@ void kmem_cache_free(struct kmem_cache *cache, void *object)
 	dk_free(object);
 }
 
+void kmem_cache_free_bulk(struct kmem_cache *cache, size_t count, void **objects)
+{
+	while (count--)
+		dk_free(objects[count]);
+}
+
+unsigned int kmem_cache_size(struct kmem_cache *cache)
+{
+	return cache->size;
+}
+
+// Sheaves: objects set aside beforehand, which the maple tree takes while it may not wait for memory.
+struct slab_sheaf {
+	unsigned int size, capacity;
+	void *objects[];
+};
+
+// fills `sheaf` up to `size` objects; -ENOMEM leaves what it has
+static int fill(struct kmem_cache *cache, struct slab_sheaf *sheaf, unsigned int size, gfp_t flags)
+{
+	while (sheaf->size < size) {
+		void *object = kmem_cache_alloc_noprof(cache, flags);
+
+		if (!object)
+			return -ENOMEM;
+		sheaf->objects[sheaf->size++] = object;
+	}
+	return 0;
+}
+
+struct slab_sheaf *kmem_cache_prefill_sheaf(struct kmem_cache *cache, gfp_t flags, unsigned int size)
+{
+	struct slab_sheaf *sheaf = dk_alloc(struct_size(sheaf, objects, size), 16);
+
+	if (!sheaf)
+		return NULL;
+	sheaf->size = 0;
+	sheaf->capacity = size;
+	if (fill(cache, sheaf, size, flags)) {
+		kmem_cache_return_sheaf(cache, flags, sheaf);
+		return NULL;
+	}
+	return sheaf;
+}
+
+int kmem_cache_refill_sheaf(struct kmem_cache *cache, gfp_t flags, struct slab_sheaf **sheafp, unsigned int size)
+{
+	struct slab_sheaf *sheaf = *sheafp, *larger;
+
+	if (size <= sheaf->capacity)
+		return fill(cache, sheaf, size, flags);
+	larger = kmem_cache_prefill_sheaf(cache, flags, size);
+	if (!larger)
+		return -ENOMEM;
+	kmem_cache_return_sheaf(cache, flags, sheaf);
+	*sheafp = larger;
+	return 0;
+}
+
+void kmem_cache_return_sheaf(struct kmem_cache *cache, gfp_t flags, struct slab_sheaf *sheaf)
+{
+	kmem_cache_free_bulk(cache, sheaf->size, sheaf->objects);
+	dk_free(sheaf);
+}
+
+void *kmem_cache_alloc_from_sheaf_noprof(struct kmem_cache *cache, gfp_t flags, struct slab_sheaf *sheaf)
+{
+	return sheaf->size ? sheaf->objects[--sheaf->size] : NULL;
+}
+
+unsigned int kmem_cache_sheaf_size(struct slab_sheaf *sheaf)
+{
+	return sheaf->size;
+}
+
 // objects still in use keep their memory
 void kmem_cache_destroy(struct kmem_cache *cache)
 {

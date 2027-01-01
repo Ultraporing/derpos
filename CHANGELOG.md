@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Linux's Intel graphics drivers i915 and xe (#321) build unchanged and link against the driver layer of kernels with
+  Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
+  `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they
+  have never driven one.
 - NVIDIA's open kernel modules 620.85.02 (`derptool lxbuild nvidia`, #328) now link against the driver layer with
   nothing missing: `lxmod nvidia` loads all four without a card. Their firmware comes out of NVIDIA's driver package on
   request (`derptool lxbuild nvidia-firmware`, then `firmware get nvidia <folder>`); nothing of NVIDIA's is shipped.

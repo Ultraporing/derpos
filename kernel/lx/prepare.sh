@@ -28,6 +28,13 @@ make -s LLVM=1 -j"$jobs" modules_prepare
 rm -rf "$work/emul" "$work/probe" "$work/gpu"
 cp -r "$here/emul" "$here/probe" "$here/gpu" "$work/"
 cp "$here/derp.h" "$work/"
+# the Intel part of Linux's early PCI quirks, unchanged, for gpu/intel_early.c
+awk '/^#define KB\(x\)/{keep=1} /^static void __init force_disable_hpet/{keep=0} keep' arch/x86/kernel/early-quirks.c \
+    >"$work/gpu/intel_early.inc"
+awk '/^int string_get_size\(/{keep=1} keep; /^EXPORT_SYMBOL\(string_get_size\);/{keep=0}' lib/string_helpers.c \
+    >"$work/gpu/string_size.inc"
+grep -q 'EXPORT_SYMBOL(string_get_size)' "$work/gpu/string_size.inc" || { echo "string_helpers.c has changed"; exit 1; }
+grep -q intel_graphics_quirks "$work/gpu/intel_early.inc" || { echo "early-quirks.c has changed"; exit 1; }
 for module in emul probe; do
     make -s LLVM=1 -j"$jobs" M="$work/$module" KBUILD_MODPOST_WARN=1 modules
 done

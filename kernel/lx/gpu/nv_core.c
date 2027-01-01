@@ -164,24 +164,6 @@ void __mmdrop(struct mm_struct *mm)
 EXPORT_SYMBOL(__mmdrop);
 
 // ---- PIDs
-struct pid_namespace init_pid_ns;
-EXPORT_SYMBOL(init_pid_ns);
-
-struct pid *get_task_pid(struct task_struct *task, enum pid_type type)
-{
-	struct pid *pid = kzalloc(struct_size(pid, numbers, 1), GFP_KERNEL);
-
-	if (!pid)
-		return NULL;
-	if (!task)
-		task = current;
-	refcount_set(&pid->count, 1);
-	pid->numbers[0].nr = type == PIDTYPE_PID ? task->pid : task->tgid;
-	pid->numbers[0].ns = &init_pid_ns;
-	return pid;
-}
-EXPORT_SYMBOL(get_task_pid);
-
 pid_t pid_vnr(struct pid *pid)
 {
 	return pid ? pid->numbers[0].nr : 0;

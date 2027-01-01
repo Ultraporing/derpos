@@ -352,6 +352,44 @@ pointers, swap. A pinned mapped buffer cannot be evicted: beyond those bounds, o
 mapping is `ENOMEM` where Linux would move buffers out. Not done: `/sys` for the card (Mesa's RADV needs it), more than one GPU,
 the HDMI audio function, 32-bit programs.
 
+### i915 and xe (Intel)
+
+Linux's `i915` (chips up to Arrow Lake and the Arc A series) and `xe` (Lunar Lake, Battlemage and newer) are built
+unchanged with their display code and embedded; every name they import is there. Each takes only its own devices.
+**They have never run on a GPU**: QEMU emulates none (its only way to one is passing through a real card, which needs a
+Linux host), so what is tested is that all modules load and start without one (`lxmod intel`, in CI; no Intel function
+is given to a driver, but the IOSF mailbox driver of Atom chips may take its host bridge) and that what the layer gives
+them works.
+
+On a machine with an Intel GPU and no virtio-gpu: `firmware get i915` (display microcontroller and GuC/HuC; for the
+newer chips also `firmware get xe`), then `display linux`. With an AMD and an Intel card, the one the firmware draws on
+is taken. DerpOS has no Intel driver of its own, so a failed start may leave the screen dark until the restart.
+
+What the layer adds for them:
+
+| Part | How |
+|---|---|
+| Inline accesses to a program's memory (`__copy_from_user`, `unsafe_put_user`, ...) | `gpu/uaccess_lx.h`, force-included into every GPU driver's build, turns them into checked calls; `lx/build.sh` fails on a module with a `stac` left |
+| Mappings of programs (`apply_to_page_range`, `zap_vma_ptes`) | `gpu/chardev.c`; the pages of a mapped object are pinned (`gpu/derpi915.c`, `gpu/derpxe.c`), pins in the card's memory count against the program's memory limit |
+| Stolen memory, the processor's clock, PCI resources, the host bridge's configuration, IOSF mailbox | `lxintel.ko` (`gpu/intel_*.c`; Linux's early quirk code and `iosf_mbi.c`) |
+| DerpOS's picture | the layer's display client attaches to the first card (`gpu/kms.c`): the drivers start one only through Linux's frame buffer console |
+| Platform devices, bus notifiers, interrupt numbers, sheaves, MIPI DSI, zlib, maple and interval trees | `gpu/platform.c`, `emul/irqdomain.c`, `emul/mem.c`, Linux's own files |
+
+Missing, and said to the driver as such: the legacy `GEM_MMAP` ioctl (`ENODEV`) and mappings through the graphics
+aperture (`I915_MMAP_OFFSET_GTT`: the aperture is taken back and handed on, which DerpOS cannot follow); user pointers
+and shared virtual memory; ACPI, so no OpRegion (the display's table comes from the card's ROM or the driver's
+defaults: laptop panels may stay dark); audio over HDMI, the management engine parts (HDCP, PXP); relay and debugfs
+logs, sysfs, perf counters, configfs; xe's I2C link to the controller of add-in cards; suspend.
+
+**Hardware test (#329), never tried.** Intel GPU, no virtio-gpu, a kernel with the Linux drivers, serial log or boot log
+to the stick on:
+
+1. `firmware get i915` (xe chips: `firmware get xe` too), then `display linux`.
+2. Report the whole log with the PCI ID, which driver took the card, every `i915`/`xe`/`drm` line, whether GuC, HuC and
+   DMC loaded, and the picture on each connector (laptop panel, HDMI, DP).
+3. `display modes` and `display mode`, `display selftest`, the desktop, `run hello-std dri` and `dri card` (some checks
+   assume virtio-gpu: report all lines), interrupts in `irq`, and stability after 30 minutes.
+
 ### `/dev/dri` for programs
 
 While Linux's driver runs the display, Linux programs have `/dev/dri/card0` and `/dev/dri/renderD128` with Linux's ABI

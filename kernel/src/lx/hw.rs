@@ -29,6 +29,12 @@ extern "sysv64" fn dk_cpus() -> u32 {
 }
 
 /// The PCI function (by the layer's index) one of whose memory BARs holds the firmware's framebuffer, or -1.
+/// The vendor of the card the firmware drew on.
+pub(super) fn boot_vendor() -> Option<u16> {
+    let index = u32::try_from(dk_boot_display()).ok()?;
+    super::exports::vendor(index)
+}
+
 extern "sysv64" fn dk_boot_display() -> i32 {
     let pixels = crate::console::firmware_framebuffer();
     if pixels == 0 {

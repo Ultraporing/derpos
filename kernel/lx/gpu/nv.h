@@ -6,16 +6,6 @@
 #include "gpu.h"
 #include "../emul/lx_sched.h"
 
-// A call into DerpOS that may give up the processor: `current` is ours again afterwards.
-#define LX_ACROSS(result, call)                   \
-	do {                                      \
-		struct task_struct *me = derp_current_task; \
-		int count = __preempt_count;      \
-		result = call;                    \
-		derp_current_task = me;           \
-		__preempt_count = count;          \
-	} while (0)
-
 int lx_nv_memory_init(void);
 void lx_nv_screen_init(void);
 

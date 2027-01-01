@@ -70,10 +70,42 @@ const NVIDIA: &[&str] = &[
     "nvidia-drm",
     "nvidia-uvm",
 ];
+/// Intel's two drivers (#321): i915 takes the chips up to Arrow Lake and the first add-in cards, xe the newer ones; each
+/// says itself which devices are its own.
+const INTEL: &[&str] = &[
+    "lxgpu",
+    "lxintel",
+    "drm_panel_orientation_quirks",
+    "i2c-core",
+    "i2c-algo-bit",
+    "drm",
+    "drm_kms_helper",
+    "derpkms",
+    "drm_panel_backlight_quirks",
+    "backlight",
+    "hwmon",
+    "intel-gtt",
+    "drm_buddy",
+    "drm_exec",
+    "drm_suballoc_helper",
+    "gpu-sched",
+    "ttm",
+    "drm_display_helper",
+    "drm_ttm_helper",
+    "drm_gpuvm",
+    "drm_gpusvm_helper",
+    "i915",
+    "derpi915",
+    "xe",
+    "derpxe",
+];
 /// The virtio-gpu, as the start of its PCI name.
 pub const DEVICE: &str = "pci:v00001AF4d00001050";
 /// An AMD card's PCI name starts with this; which of them amdgpu drives it says itself.
 pub const AMD_DEVICE: &str = "pci:v00001002";
+
+/// Intel's PCI name starts with this; only its display functions are graphics.
+pub const INTEL_DEVICE: &str = "pci:v00008086";
 
 /// NVIDIA's PCI name starts with this; its cards also have functions (audio, USB) that are not the display.
 pub const NVIDIA_DEVICE: &str = "pci:v000010DE";
@@ -83,6 +115,7 @@ pub const NVIDIA_DEVICE: &str = "pci:v000010DE";
 pub enum Set {
     Virtio,
     Amd,
+    Intel,
     Nvidia,
 }
 
@@ -92,6 +125,7 @@ impl Set {
         devices.iter().any(|d| match self {
             Set::Virtio => d.starts_with(DEVICE),
             Set::Amd => d.starts_with(AMD_DEVICE),
+            Set::Intel => d.starts_with(INTEL_DEVICE) && d.contains("bc03"),
             Set::Nvidia => d.starts_with(NVIDIA_DEVICE) && d.contains("bc03"),
         })
     }
@@ -100,6 +134,7 @@ impl Set {
         match self {
             Set::Virtio => VIRTIO,
             Set::Amd => AMD,
+            Set::Intel => INTEL,
             Set::Nvidia => NVIDIA,
         }
     }
@@ -111,13 +146,20 @@ const MAX_MODES: usize = 256;
 /// Is the module `name` (with or without `.ko`) one of a set?
 pub fn owns(name: &str) -> bool {
     let name = name.strip_suffix(".ko").unwrap_or(name);
-    VIRTIO.contains(&name) || AMD.contains(&name) || NVIDIA.contains(&name)
+    [VIRTIO, AMD, INTEL, NVIDIA].iter().any(|set| set.contains(&name))
 }
 
 /// Is the module `name` (with or without `.ko`) in a set for a GPU that is among `devices`?
 pub fn serves(name: &str, devices: &[String]) -> bool {
     let name = name.strip_suffix(".ko").unwrap_or(name);
-    [Set::Virtio, Set::Amd, Set::Nvidia].into_iter().any(|s| s.modules().contains(&name) && s.present(devices))
+    [Set::Virtio, Set::Amd, Set::Intel, Set::Nvidia]
+        .into_iter()
+        .any(|s| s.modules().contains(&name) && s.present(devices))
+}
+
+/// The vendor of the card the firmware's picture is on.
+pub fn drawn_by() -> Option<u16> {
+    super::hw::boot_vendor()
 }
 
 /// `struct lx_kms_mode` (lx/derp.h).
@@ -234,14 +276,18 @@ fn test_of(symbols: &Symbols, name: &str) -> Result<extern "sysv64" fn(), String
     Ok(unsafe { core::mem::transmute::<usize, extern "sysv64" fn()>(at as usize) })
 }
 
-/// Loads every module of the sets and runs their start functions without a device to take (`lxmod gpu`, a test of
-/// the layer): the drivers are not shown a card that is in the machine.
+/// Loads every module of the set and runs their start functions without a device to take (`lxmod gpu`, `lxmod intel`,
+/// tests of the layer): the drivers are not shown a card that is in the machine. Then the layer's self test of `set`.
 pub fn load_only(set: Set) -> Result<(), String> {
+    let (vendor, test) = match set {
+        Set::Intel => (0x8086, "lx_intel_selftest"),
+        _ => (0x1002, "lx_gpu_selftest"),
+    };
     let (layer, symbols, modules) = take_set(set)?;
-    WITHHELD.store(0x1002, Ordering::Release);
+    WITHHELD.store(vendor, Ordering::Release);
     let _code = layer.code();
     start_modules(modules)?;
-    test_of(&symbols, "lx_gpu_selftest")?();
+    test_of(&symbols, test)?();
     Ok(())
 }
 
