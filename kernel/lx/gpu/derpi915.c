@@ -42,7 +42,7 @@ static struct drm_i915_gem_object *object_of(struct file *file, struct vm_area_s
 static int pin(struct file *file, struct vm_area_struct *vma, void **cookie, unsigned long *account)
 {
 	struct drm_i915_gem_object *object;
-	bool aperture;
+	bool aperture, pinned;
 	int error;
 
 	// a dma-buf's mapping is of the object's shmem file, whose pages stay (gem.c)
@@ -52,28 +52,27 @@ static int pin(struct file *file, struct vm_area_struct *vma, void **cookie, uns
 	if (!object)
 		return -EACCES;
 	*account = 0;
-	error = aperture ? -ENODEV : 0;
-	// Pages in system memory are charged when the object is made. In the card's memory the CPU-visible size is the
-	// bound (as derpttm.c); anything else (stolen memory) is charged here.
-	if (!error && i915_gem_object_is_lmem(object)) {
-		if (!lx_pin_visible(&pinned_visible, vma->vm_end - vma->vm_start,
-				    resource_size(&object->mm.region->io)))
-			error = -ENOMEM;
-	} else if (!error && !i915_gem_object_is_shmem(object)) {
-		*account = dk_charge(vma->vm_end - vma->vm_start);
-		if (*account == ~0UL)
-			error = -ENOMEM;
-	}
+	error = aperture ? -ENODEV : i915_gem_object_lock(object, NULL);
 	if (!error) {
-		error = i915_gem_object_lock(object, NULL);
-		if (!error) {
-			error = i915_gem_object_pin_pages(object);
-			i915_gem_object_unlock(object);
+		error = i915_gem_object_pin_pages(object);
+		// Where the pages are is settled only now. Pages in system memory were charged when the object was
+		// made; in the card's memory the CPU-visible size is the bound (as derpttm.c); anything else (stolen
+		// memory) is charged here. `account` keeps which, for `unpin`.
+		pinned = !error;
+		if (!error && i915_gem_object_is_lmem(object)) {
+			if (lx_pin_visible(&pinned_visible, vma->vm_end - vma->vm_start,
+					   resource_size(&object->mm.region->io)))
+				*account = LX_CARD_MEMORY;
+			else
+				error = -ENOMEM;
+		} else if (!error && !i915_gem_object_is_shmem(object)) {
+			*account = dk_charge(vma->vm_end - vma->vm_start);
+			if (*account == ~0UL)
+				error = -ENOMEM;
 		}
-		if (error && i915_gem_object_is_lmem(object))
-			atomic64_sub(vma->vm_end - vma->vm_start, &pinned_visible);
-		if (error)
-			dk_uncharge(*account, vma->vm_end - vma->vm_start);
+		if (error && pinned)
+			i915_gem_object_unpin_pages(object);
+		i915_gem_object_unlock(object);
 	}
 	if (error) {
 		i915_gem_object_put(object);
@@ -87,11 +86,12 @@ static void unpin(struct vm_area_struct *vma, void *cookie, unsigned long accoun
 {
 	struct drm_i915_gem_object *object = cookie;
 
-	if (i915_gem_object_is_lmem(object))
+	if (account == LX_CARD_MEMORY)
 		atomic64_sub(vma->vm_end - vma->vm_start, &pinned_visible);
+	else
+		dk_uncharge(account, vma->vm_end - vma->vm_start);
 	i915_gem_object_unpin_pages(object);
 	i915_gem_object_put(object);
-	dk_uncharge(account, vma->vm_end - vma->vm_start);
 }
 
 static struct lx_pinner pinner = { .driver = "i915", .pin = pin, .unpin = unpin };

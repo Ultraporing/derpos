@@ -52,6 +52,8 @@ static inline bool lx_pins_fit(u64 pinned, u64 mappable)
 {
 	return pinned <= mappable - mappable / 8;
 }
+// a pin's `account` when its bytes were counted as card memory (no account of `dk_charge` has this value)
+#define LX_CARD_MEMORY (~0UL)
 // counts a pin of `size` bytes into `pinned` if it fits the video memory the CPU reaches (derpi915.c, derpxe.c)
 static inline bool lx_pin_visible(atomic64_t *pinned, u64 size, u64 mappable)
 {
@@ -62,5 +64,5 @@ static inline bool lx_pin_visible(atomic64_t *pinned, u64 size, u64 mappable)
 }
 struct device;
 void lx_bus_tell(struct device *dev, unsigned long what); // platform.c
-void lx_user_maps_done(void); // usermap.c
+long lx_user_maps_done(void); // usermap.c: 0, or why a mapping the ioctl made is gone
 void lx_files_reap(void); // runs the release of the files whose last reference is gone

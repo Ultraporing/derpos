@@ -64,7 +64,9 @@ static int pin(struct file *file, struct vm_area_struct *vma, void **cookie, uns
 		return error;
 	*account = 0;
 	if (in_vram(bo)) {
-		if (!lx_pin_visible(&pinned_visible, vma->vm_end - vma->vm_start, visible_size(bo)))
+		if (lx_pin_visible(&pinned_visible, vma->vm_end - vma->vm_start, visible_size(bo)))
+			*account = LX_CARD_MEMORY; // kept for `unpin`, wherever the object says it is then
+		else
 			error = -ENOMEM;
 	} else {
 		*account = dk_charge(vma->vm_end - vma->vm_start);
@@ -81,10 +83,11 @@ static int pin(struct file *file, struct vm_area_struct *vma, void **cookie, uns
 
 static void unpin(struct vm_area_struct *vma, void *cookie, unsigned long account)
 {
-	if (in_vram(cookie))
+	if (account == LX_CARD_MEMORY)
 		atomic64_sub(vma->vm_end - vma->vm_start, &pinned_visible);
+	else
+		dk_uncharge(account, vma->vm_end - vma->vm_start);
 	release(cookie);
-	dk_uncharge(account, vma->vm_end - vma->vm_start);
 }
 
 static int hold(struct drm_gem_object *object, bool hold)

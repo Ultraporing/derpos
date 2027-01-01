@@ -59,7 +59,12 @@ long lx_file_ioctl(struct file *file, unsigned int command, unsigned long argume
 	get_file(file);
 	if (file->f_op->unlocked_ioctl)
 		result = file->f_op->unlocked_ioctl(file, command, argument);
-	lx_user_maps_done();
+	{
+		long failed = lx_user_maps_done();
+
+		if (failed && result >= 0)
+			result = failed;
+	}
 	lx_file_put(file);
 	return result == -ENOIOCTLCMD ? -ENOTTY : result;
 }

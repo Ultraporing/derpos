@@ -84,10 +84,12 @@ struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long address)
 }
 EXPORT_SYMBOL(find_vma);
 
-// the ioctl is over (chardev.c)
-void lx_user_maps_done(void)
+// the ioctl is over (chardev.c). A write-combining mapping that could not be made anew fails it: the first one may
+// be gone by then.
+long lx_user_maps_done(void)
 {
 	struct made **at = &made, *entry;
+	long failed = 0;
 
 	while ((entry = *at)) {
 		if (entry->task != current) {
@@ -95,12 +97,18 @@ void lx_user_maps_done(void)
 			continue;
 		}
 		*at = entry->next;
-		if (lx_caching_of(entry->vma.vm_page_prot) == LX_WRITE_COMBINE)
-			map(entry->vma.vm_file, entry->vma.vm_start, entry->vma.vm_end - entry->vma.vm_start,
-			    entry->vma.vm_pgoff, !!(entry->vma.vm_flags & VM_WRITE), LX_WRITE_COMBINE);
+		if (lx_caching_of(entry->vma.vm_page_prot) == LX_WRITE_COMBINE) {
+			long result = map(entry->vma.vm_file, entry->vma.vm_start,
+					  entry->vma.vm_end - entry->vma.vm_start, entry->vma.vm_pgoff,
+					  !!(entry->vma.vm_flags & VM_WRITE), LX_WRITE_COMBINE);
+
+			if (IS_ERR_VALUE(result))
+				failed = result;
+		}
 		fput(entry->vma.vm_file);
 		kfree(entry);
 		lx_files_reap();
 		at = &made; // `map` gave the processor away
 	}
+	return failed;
 }
