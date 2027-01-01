@@ -12,6 +12,7 @@ const BASIC: u32 = 0x480;
 const PROCBASED: u32 = 0x482;
 const PROCBASED_2: u32 = 0x48B;
 const EPT_VPID: u32 = 0x48C;
+const MISC: u32 = 0x485;
 const TRUE_PIN: u32 = 0x48D;
 const TRUE_PRIMARY: u32 = 0x48E;
 const TRUE_EXIT: u32 = 0x48F;
@@ -20,6 +21,8 @@ const CR4_VMXE: u64 = 1 << 13;
 
 // pin-based: external interrupts and NMIs leave the guest, NMI blocking is the guest's own
 const PIN: u32 = 1 | 1 << 3 | 1 << 5;
+// pin-based, where there is one: the timer that ends a guest's turn by itself
+const PREEMPTION_TIMER: u32 = 1 << 6;
 pub const INTERRUPT_WINDOW: u32 = 1 << 2;
 pub const RDPMC: u32 = 1 << 11;
 pub const NMI_WINDOW: u32 = 1 << 22;
@@ -45,6 +48,8 @@ pub struct Controls {
     pub flush_l1d: bool,
     /// The INVEPT type to use: all contexts, else one.
     pub invept: u64,
+    /// The shift from TSC ticks to those of the preemption timer, where the CPU has one.
+    pub preemption: Option<u32>,
 }
 
 /// `wanted` adjusted to what the capability MSR `msr` demands (low half) and allows (high half); `None` if something
@@ -98,8 +103,9 @@ fn read_controls() -> Option<Controls> {
     if ept & needed != needed || ept & (1 << 25 | 1 << 26) == 0 {
         return None;
     }
+    let timer = (cpu::rdmsr(TRUE_PIN) >> 32) as u32 & PREEMPTION_TIMER;
     Some(Controls {
-        pin: adjust(TRUE_PIN, PIN, 0)?,
+        pin: adjust(TRUE_PIN, PIN | timer, 0)?,
         primary: adjust(TRUE_PRIMARY, PRIMARY, INTERRUPT_WINDOW | NMI_WINDOW | RDPMC)?,
         secondary,
         exit: adjust(TRUE_EXIT, EXIT, 0)?,
@@ -107,6 +113,7 @@ fn read_controls() -> Option<Controls> {
         revision: basic as u32 & 0x7FFF_FFFF,
         flush_l1d: needs_l1d_flush(),
         invept: if ept >> 26 & 1 != 0 { 2 } else { 1 },
+        preemption: (timer != 0).then(|| cpu::rdmsr(MISC) as u32 & 0x1F),
     })
 }
 

@@ -13,6 +13,8 @@ pub mod dos;
 pub use hv::available;
 pub use test::vmtest;
 
+use guest::guestmem::Mem;
+use guest::space::Space;
 use hv::{Control, Reason, Registers};
 use memory::Memory;
 
@@ -35,12 +37,12 @@ pub enum Exit {
         cs: u16,
         ip: u16,
     },
-    /// A hardware task switch (VT-x leaves it to the host, which does not carry it out).
-    TaskSwitch,
     /// The guest is about to execute an IRET and the host asked to see that (see `watch_iret`).
     Iret,
     /// An interrupt for the host arrived (already handled): just run again.
     Interrupted,
+    /// The host cannot go on with the guest: why.
+    Failed(&'static str),
     /// Anything else, by the vendor's exit code.
     Other(u64),
 }
@@ -155,6 +157,13 @@ impl Machine {
                 // the host's caches stay as they are
                 Reason::CacheFlush => self.control.skip(),
                 Reason::Handled => {}
+                // VT-x leaves hardware task switches to the host
+                Reason::TaskSwitch(switch) => {
+                    let space = Space { ram: Mem::new(self.memory.ram()), rom: Mem::EMPTY };
+                    if let Err(e) = hv::task::switch(&mut self.control, &mut self.registers, &space, &switch) {
+                        return Exit::Failed(e);
+                    }
+                }
                 reason => return self.exit(reason),
             }
         }
@@ -199,11 +208,12 @@ impl Machine {
             Reason::Xsetbv => Exit::Other(0x8D),
             Reason::Undefined | Reason::Cr8Write => Exit::Other(0x80),
             Reason::CacheDrop => Exit::Other(0x76),
-            Reason::TaskSwitch => Exit::TaskSwitch,
             // `run_raw` does not come back from it
             Reason::MachineCheck => Exit::Interrupted,
             Reason::Other(code) => Exit::Other(code),
-            Reason::Cpuid | Reason::Msr { .. } | Reason::CacheFlush | Reason::Handled => Exit::Interrupted,
+            Reason::Cpuid | Reason::Msr { .. } | Reason::CacheFlush | Reason::Handled | Reason::TaskSwitch(_) => {
+                Exit::Interrupted
+            }
         }
     }
 

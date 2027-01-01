@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Intel VT-x (#287): hardware task switches of DOS programs and guests are carried out, as on AMD-V.
+- Virtual machines on Intel VT-x (#287): guests with several processors run (tested in Bochs), a guest that spins with
+  interrupts off cannot keep the machine (the VMX preemption timer ends each turn), and Linux sees its processors as
+  cores, with fast string operations, as on AMD.
 - XFS: volumes with directory blocks of 8 or 16 KiB can be written, and folders beyond 50000 entries where the memory
   allows (#271).
 - HFS+: journaled volumes (the macOS default) can be written (#271): every change goes through the journal, and

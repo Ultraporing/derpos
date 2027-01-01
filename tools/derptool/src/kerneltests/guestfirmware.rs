@@ -48,6 +48,11 @@ fn guest_addresses_are_walked_with_their_rights() {
     assert_eq!(protected.translate(&mut space, 0x123, true, false), Err(3));
     assert_eq!(long.translate(&mut space, 0x1001, true, true), Ok(0x6001));
     assert_eq!(long.translate(&mut space, 0x2000, true, false), Err(2));
+    // an access in the processor's place marks the entries it went through
+    assert_eq!(long.access(&space, 0x1001, true, true), Ok(0x6001));
+    let mut marks = [0; 2];
+    assert!(space.read(0x1000, &mut marks[..1]) && space.read(0x4008, &mut marks[1..]));
+    assert_eq!(marks, [0x27, 0x67], "accessed on the way, dirty at the page");
     // tables that point out of the guest's memory, and no paging
     let lost = Paging { cr3: 0xFFFF_F000_0000, ..long };
     assert_eq!(lost.translate(&mut space, 0, false, false), Err(0));
