@@ -130,7 +130,9 @@ pub fn g_login(r: &mut R) {
     let who_out = s.c("whoami");
     s.c("sleep 2");
     let back = s.login("alice", PW);
+    s.c("mount d0p1");
     let pasted = s.c("run winstd.exe clipboard get");
+    s.c("umount");
     let jobs_out = s.c("ps");
     let bob = s.typed("user add bob", &[(NEW, BOB), (AGAIN, BOB)]);
     let list2 = s.c("user list");

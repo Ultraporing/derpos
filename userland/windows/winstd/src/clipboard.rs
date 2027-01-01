@@ -71,7 +71,8 @@ pub fn run(args: &[String]) {
     match args {
         [set_word, text] if set_word == "set" => println!("clipboard: set {}", set(text)),
         [long] if long == "long" => {
-            println!("clipboard: set {}", set(&format!("echo headmark {} tail", "a".repeat(600))))
+            let middle = format!("echo {}\n", "a".repeat(40)).repeat(12);
+            println!("clipboard: set {}", set(&format!("echo headmark\n{middle}echo tailmark\n")))
         }
         _ => {
             println!("clipboard: got '{}'", get().unwrap_or_default());

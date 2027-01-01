@@ -78,11 +78,14 @@ pub fn g_gui_wayland(r: &mut R) {
             "expect:clipboard: set true",
             "wait:1",
             "key:shift-insert",
-            "wait:3",
-            "key:ret",
-            "new:headmark aaaaaaaaaa",
-            "new:aaaaaaaaaa tail",
+            "new:echo headmark",
+            "expect:> echo tailmark",
+            "wait:1",
             // nothing is pasted past the start menu into the terminal under it
+            // (pasted, the word would spoil the command typed next)
+            "type:run winstd.exe clipboard set pasteword",
+            "expect:clipboard: set true",
+            "wait:1",
             "move:47,785",
             "click",
             "wait:1",
@@ -90,8 +93,8 @@ pub fn g_gui_wayland(r: &mut R) {
             "wait:1",
             "key:esc",
             "wait:1",
-            "type:echo unpasted",
-            "expect:> echo unpasted",
+            "type:echo un\"\"pasted",
+            "new:unpasted",
         ],
     );
     r.check("desktop: a Wayland client's window gets keys, pointer, clipboard and a new size", ok);
