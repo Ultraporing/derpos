@@ -100,7 +100,7 @@ fn at(level: &str, index: usize) -> Option<char> {
     level.chars().nth(index).filter(|&c| c != ' ')
 }
 
-fn is_dead(c: char) -> bool {
+pub fn is_dead(c: char) -> bool {
     ('\u{300}'..='\u{36F}').contains(&c)
 }
 

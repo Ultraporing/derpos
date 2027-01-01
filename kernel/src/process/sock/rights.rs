@@ -31,7 +31,7 @@ static SENDING: Lock<()> = Lock::new(());
 pub(in super::super) struct Passed(Vec<OpenFile>, usize);
 
 impl Passed {
-    fn new(files: Vec<OpenFile>) -> Option<Passed> {
+    pub(in super::super) fn new(files: Vec<OpenFile>) -> Option<Passed> {
         let count = files.len();
         if FLYING.fetch_add(count, Ordering::AcqRel) + count > IN_FLIGHT {
             FLYING.fetch_sub(count, Ordering::AcqRel);
@@ -47,7 +47,7 @@ impl Passed {
         Some(Passed(files, bytes))
     }
 
-    fn take(mut self) -> Vec<OpenFile> {
+    pub(in super::super) fn take(mut self) -> Vec<OpenFile> {
         let files = core::mem::take(&mut self.0);
         FLYING.fetch_sub(files.len(), Ordering::AcqRel);
         FLYING_BYTES.fetch_sub(core::mem::take(&mut self.1), Ordering::AcqRel);

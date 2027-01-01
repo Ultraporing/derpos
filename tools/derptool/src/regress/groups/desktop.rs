@@ -326,3 +326,15 @@ pub const GUI_TERMINALS: Group = Group {
     ],
     run: g_gui_terminals,
 };
+
+pub const GUI_WAYLAND: Group = Group {
+    name: "gui-wayland",
+    needs: PROGS | COPY,
+    heavy: false,
+    weight: 60,
+    checks: &[
+        "desktop: a Wayland client's window gets keys, pointer, clipboard and a new size",
+        "desktop: a hostile Wayland client is refused and the desktop goes on",
+    ],
+    run: g_gui_wayland,
+};

@@ -75,6 +75,7 @@ mod threads;
 mod trace;
 mod tty;
 mod wait;
+mod wayland;
 mod win16;
 mod win32;
 mod winapi;
@@ -112,6 +113,7 @@ pub use statfs::encode_space;
 pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
+pub use wayland::Server as Wayland;
 
 use crate::cpu::Frame;
 use crate::sync::Lock;

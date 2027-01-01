@@ -102,7 +102,7 @@ impl Drop for Input {
 
 impl Desktop<'_> {
     /// The program window the keys go to: none while the start menu, a notice or a password box has them.
-    fn key_window(&self) -> Option<u32> {
+    pub(super) fn key_window(&self) -> Option<u32> {
         let covered = self.start.open || self.notice.is_some() || self.login.is_some() || self.unlock_box_open();
         match self.windows.last().map(|w| w.app) {
             Some(App::Native(id)) if !covered && !super::modal::disabled(id) => Some(id),

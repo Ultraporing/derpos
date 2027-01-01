@@ -81,6 +81,18 @@ impl Drop for MemMapping {
 }
 
 impl MemFd {
+    /// A file with this content that nobody can change, charged to `account` (the Wayland server's keymap).
+    pub(super) fn sealed(content: &[u8], account: Arc<AtomicU64>) -> Option<Arc<MemFd>> {
+        let inode = INODE.fetch_add(1, Ordering::Relaxed);
+        let file = MemFd { content: Lock::default(), inode, account, writers: AtomicUsize::new(0) };
+        let limit = crate::limits::program_memory();
+        if file.write_at(0, content, limit) != content.len() as i64 {
+            return None;
+        }
+        file.content.lock().seals = SEALS;
+        Some(Arc::new(file))
+    }
+
     pub(super) fn size(&self) -> u64 {
         self.content.lock().size
     }

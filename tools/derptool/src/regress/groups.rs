@@ -116,4 +116,5 @@ pub const GROUPS: &[Group] = &[
     storage::SYSTEM,
     storage::MIGRATE,
     desktop::GUI_TERMINALS,
+    desktop::GUI_WAYLAND,
 ];
