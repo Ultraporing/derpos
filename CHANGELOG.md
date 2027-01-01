@@ -3,6 +3,11 @@
 ## Unreleased
 - TCP connections buffer what is sent (64 to 512 KiB by memory): a send is over once the data is copied, also for Linux programs, and the system sends, sends again and closes in the background. Non-blocking sends no longer wait for the peer, a peer that pauses is waited for, and `shutdown` or close right after a send loses nothing.
 - Windows programs have asynchronous sockets (#312), 32 and 64 bit: non-blocking `connect` to the network, `WSAAsyncSelect` and `WSAAsyncGetXByY`, events seen by every wait function, overlapped socket I/O with events, completion routines and completion ports, `AcceptEx`, `ConnectEx`, `DisconnectEx` and `GetAcceptExSockaddrs`. 32 bit programs also get `CreateIoCompletionPort`, `GetQueuedCompletionStatus(Ex)`, `GetOverlappedResult(Ex)`, `CancelIo(Ex)` and the alertable waits. Still missing: 16-bit winsock.
+- NVIDIA's open kernel modules 620.85.02 (`derptool lxbuild nvidia`, #328) now link against the driver layer with
+  nothing missing: `lxmod nvidia` loads all four without a card. Their firmware comes out of NVIDIA's driver package on
+  request (`derptool lxbuild nvidia-firmware`, then `firmware get nvidia <folder>`); nothing of NVIDIA's is shipped.
+  Never run with a card (#329); programs cannot use one yet. Also: drivers' messages with `%.*s` or with their level
+  given as an argument print right, and their `/proc` entries and `seq_file` are real.
 - Linux's amdgpu (#321, with its display code, TTM and the GPU scheduler) builds unchanged and links against the driver
   layer of kernels with Linux drivers; `display linux` takes it for an AMD card, with firmware from `firmware get
   amdgpu`. No AMD card exists in QEMU, so it has never driven one; `lxmod gpu` loads it without one and checks what

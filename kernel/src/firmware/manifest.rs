@@ -6,13 +6,14 @@ use alloc::vec::Vec;
 /// The biggest file a manifest may name (NVIDIA's GSP firmware is about 70 MiB).
 const MAX_FILE: usize = 128 << 20;
 
-static TEXTS: [&str; 7] = [
+static TEXTS: [&str; 8] = [
     include_str!("../../firmware/r8169.txt"),
     include_str!("../../firmware/tg3.txt"),
     include_str!("../../firmware/amdgpu.txt"),
     include_str!("../../firmware/i915.txt"),
     include_str!("../../firmware/xe.txt"),
     include_str!("../../firmware/nouveau.txt"),
+    include_str!("../../firmware/nvidia.txt"),
     // files the tests serve themselves, for QEMU's teaching device
     include_str!("../../firmware/derptest.txt"),
 ];
@@ -29,6 +30,8 @@ pub struct Group {
     pub title: &'static str,
     /// the tag of linux-firmware the files are from
     pub release: &'static str,
+    /// the command that makes the folder the files come from, for a group that linux-firmware does not carry
+    pub folder: Option<&'static str>,
     /// patterns of Linux's device names
     pub devices: Vec<&'static str>,
     pub licences: Vec<Item>,
@@ -77,6 +80,7 @@ fn parse(text: &'static str) -> Option<Group> {
         name: "",
         title: "",
         release: "",
+        folder: None,
         devices: Vec::new(),
         licences: Vec::new(),
         notes: Vec::new(),
@@ -89,6 +93,7 @@ fn parse(text: &'static str) -> Option<Group> {
             "group" => group.name = value,
             "title" => group.title = value,
             "release" => group.release = value,
+            "folder" => group.folder = Some(value),
             "device" => group.devices.push(value),
             "licence" => group.licences.push(item(value)?),
             "note" => group.notes.push(value),

@@ -95,6 +95,7 @@ struct lx_map {
 	unsigned long account; // the program charged for the pin
 };
 
+// every mapping is a `struct lx_map`, so its page at `address` can be named
 vm_fault_t vmf_insert_pfn_prot(struct vm_area_struct *vma, unsigned long address, unsigned long pfn,
 			       pgprot_t prot)
 {
@@ -112,6 +113,80 @@ vm_fault_t vmf_insert_pfn(struct vm_area_struct *vma, unsigned long address, uns
 {
 	return vmf_insert_pfn_prot(vma, address, pfn, vma->vm_page_prot);
 }
+
+// memory of a device mapped at once, as NVIDIA's modules and virtio's "vram" blobs do
+int remap_pfn_range(struct vm_area_struct *vma, unsigned long address, unsigned long pfn, unsigned long size,
+		    pgprot_t prot)
+{
+	unsigned long at;
+
+	for (at = 0; at < size; at += PAGE_SIZE)
+		if (vmf_insert_pfn_prot(vma, address + at, pfn + (at >> PAGE_SHIFT), prot) != VM_FAULT_NOPAGE)
+			return -EINVAL;
+	return 0;
+}
+EXPORT_SYMBOL(remap_pfn_range);
+
+vm_fault_t vmf_insert_mixed(struct vm_area_struct *vma, unsigned long address, unsigned long pfn)
+{
+	return vmf_insert_pfn(vma, address, pfn);
+}
+EXPORT_SYMBOL(vmf_insert_mixed);
+
+int vm_insert_page(struct vm_area_struct *vma, unsigned long address, struct page *page)
+{
+	return vmf_insert_pfn(vma, address, page_to_pfn(page)) == VM_FAULT_NOPAGE ? 0 : -EFAULT;
+}
+EXPORT_SYMBOL(vm_insert_page);
+
+// DerpOS picks a mapping's address only after the driver set it up, so the drivers do not know where any mapping lies:
+// a lookup by address fails rather than name a wrong one
+struct vm_area_struct *find_vma_intersection(struct mm_struct *mm, unsigned long start, unsigned long end)
+{
+	return NULL;
+}
+EXPORT_SYMBOL(find_vma_intersection);
+
+struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long address)
+{
+	return NULL;
+}
+EXPORT_SYMBOL(find_vma);
+
+// the frames of a mapping are all there: the pfn of the page at `address`, if it is mapped
+int follow_pfnmap_start(struct follow_pfnmap_args *args)
+{
+	struct lx_map *map = container_of(args->vma, struct lx_map, vma);
+	unsigned long index = (args->address - args->vma->vm_start) >> PAGE_SHIFT;
+
+	if (args->address < args->vma->vm_start || index >= map->pages || !map->frames[index])
+		return -EINVAL;
+	args->pfn = map->frames[index] >> PAGE_SHIFT;
+	args->pgprot = args->vma->vm_page_prot;
+	args->writable = !!(args->vma->vm_flags & VM_WRITE);
+	args->special = true;
+	return 0;
+}
+EXPORT_SYMBOL(follow_pfnmap_start);
+
+void follow_pfnmap_end(struct follow_pfnmap_args *args)
+{
+}
+EXPORT_SYMBOL(follow_pfnmap_end);
+
+static int fault_page(struct lx_map *map, unsigned long i);
+
+vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address, unsigned int flags,
+			   struct pt_regs *regs)
+{
+	struct lx_map *map = container_of(vma, struct lx_map, vma);
+	unsigned long index = (address - vma->vm_start) >> PAGE_SHIFT;
+
+	if (address < vma->vm_start || index >= map->pages || (flags & FAULT_FLAG_WRITE && !(vma->vm_flags & VM_WRITE)))
+		return VM_FAULT_SIGSEGV;
+	return fault_page(map, index) ? VM_FAULT_SIGBUS : 0;
+}
+EXPORT_SYMBOL(handle_mm_fault);
 
 // ---- objects that could move while a program has them mapped (TTM): pinned where they are (derpttm.c)
 static int (*pin_object)(struct vm_area_struct *vma, unsigned long *account);
@@ -160,9 +235,11 @@ static int fault_page(struct lx_map *map, unsigned long i)
 		.flags = FAULT_FLAG_USER,
 	};
 
+	if (map->frames[i])
+		return 0; // mmap itself put the page there (vm_insert_page)
 	if (!vma->vm_ops || !vma->vm_ops->fault)
 		return -ENODEV;
-	if (!map->frames[i] && vma->vm_ops->fault(&vmf) != VM_FAULT_NOPAGE)
+	if (vma->vm_ops->fault(&vmf) != VM_FAULT_NOPAGE)
 		return -EFAULT;
 	return map->frames[i] ? 0 : -EFAULT;
 }
@@ -235,6 +312,7 @@ long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, 
 	map->vma.vm_end = MAP_BASE + length;
 	map->vma.vm_pgoff = pgoff;
 	map->vma.vm_file = get_file(file);
+	map->vma.vm_mm = current->mm;
 	error = file->f_op->mmap(file, &map->vma); // checks that this client may map the object there
 	if (error) {
 		map->vma.vm_ops = NULL;

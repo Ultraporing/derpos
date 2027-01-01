@@ -90,6 +90,22 @@ void dk_fd_release(unsigned int fd);                  // a reserved one that is 
 struct file *dk_fd_file(unsigned int fd);             // the driver file of a descriptor, or NULL
 unsigned int dk_interrupted(void);                    // 0, 1: a signal waits, 2: the program is being ended
 
+// What the extension for NVIDIA's modules asks (src/lx/nv.rs, src/process/dri_calls.rs; gpu/nv_*.c).
+long dk_file_size(const char *path, unsigned long length); // or -errno
+long dk_file_read(const char *path, unsigned long length, unsigned long at, void *to, unsigned long count);
+long dk_file_write(const char *path, unsigned long length, unsigned long at, const void *from, unsigned long count);
+long dk_file_truncate(const char *path, unsigned long length, unsigned long size); // makes the file if needed
+// holds the frame of the calling program's page at `address` and backs its struct page; its physical address, or 0
+unsigned long dk_user_pin(unsigned long address, unsigned int write, unsigned long struct_size);
+void dk_user_unpin(unsigned long frame);
+struct dk_screen {
+	unsigned long base; // physical
+	unsigned int width, height, pitch;
+};
+int dk_screen(struct dk_screen *out); // the picture the firmware set up: 0, or -1
+int dk_fd_close(unsigned int fd);     // a driver file of the calling program: 0 or -EBADF
+int dk_fd_next(unsigned int from);    // the next descriptor that is a driver's file, or -1
+
 // The other direction: what DerpOS calls.
 void lx_run(void);                          // interrupts, due work and received packets
 void *lx_enter(void);                       // the calling thread is inside: it gets a task of its own
@@ -115,6 +131,10 @@ int lx_kms_modes(unsigned int *pairs, int capacity);
 int lx_kms_screens(unsigned int *triples, int capacity);
 void lx_kms_selftest(void); // fences, reservations and page flips, reported on the console
 void lx_kms_restore(void);  // puts DerpOS's picture back after a program had the screen
+
+// NVIDIA's modules (gpu/nv_selftest.c).
+void lx_nv_selftest(void);  // what lxnv gives them, without a card
+void lx_nv_card_test(void); // opens the card's device files
 
 // Files of drivers for programs (gpu/chardev.c): pointers as numbers, negative: -errno.
 long lx_dri_open(unsigned int minor); // a struct file of /dev/dri (0: card0, 128: renderD128)

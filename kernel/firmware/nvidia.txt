@@ -1,0 +1,12 @@
+group nvidia
+title NVIDIA graphics (NVIDIA's open modules, #328)
+release 620.85.02
+folder derptool lxbuild nvidia-firmware
+device pci:v000010DEd*bc03*
+licence nvidia/620.85.02/LICENSE 22653 c692fb14ad4f499c6aee1b9e144e6905148c420e6225b17cb2937366c1e507ad
+note NVIDIA Driver License Agreement: the firmware is only licensed for use on NVIDIA's own processors and may not
+note be reverse engineered or changed. It is not part of DerpOS.
+file nvidia/620.85.02/gsp_ga10x.bin 18290840 2da65872affcb63ff5e72277e56aef1ccb879112c94c9dbade924690caf8e422
+file nvidia/620.85.02/gsp_tu10x.bin 16704400 ee3b9fef8ecde17587c825d92cc12a9f920fa7f26a64df34ecd3f47cfa0c4f71
+file nvidia/620.85.02/ucodes_ga10x.bin 56128512 2104976ffcb0104362fd0c2b7738bb1a5c5ad17e3903adcf05f1609906a92b64
+file nvidia/620.85.02/ucodes_tu10x.bin 12532480 a6446051dabda54b14bb96da08cfe6988fa35bf6b0b0442679da932818df421a

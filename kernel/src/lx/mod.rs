@@ -11,6 +11,7 @@ pub mod gpu;
 mod hw;
 mod load;
 pub mod net;
+pub mod nv;
 mod pages;
 mod threads;
 mod usbdk;
@@ -46,6 +47,15 @@ fn start() -> Result<i32, &'static str> {
 pub fn test_gpu() {
     match gpu::load_only(gpu::Set::Amd) {
         Ok(()) => crate::println!("lxmod: amdgpu is loaded"),
+        Err(e) => crate::println!("lxmod: {e}"),
+    }
+}
+
+/// `lxmod nvidia`: NVIDIA's open modules (`derptool lxbuild nvidia`) and the layer's test for them; with `card`, on
+/// the card in the machine.
+pub fn test_nvidia(card: bool) {
+    match gpu::load_nvidia(card) {
+        Ok(()) => crate::println!("lxmod: nvidia is loaded"),
         Err(e) => crate::println!("lxmod: {e}"),
     }
 }

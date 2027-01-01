@@ -48,10 +48,20 @@ fn local(files: &mut Files, folder: &str, item: &Item) -> Option<Vec<u8>> {
     crate::crypto::zstd::decompress(&files.read(&packed).ok()?, item.size).ok()
 }
 
-/// One file of the manifest, checked: from `folder` if given and it has it, else from the server.
-pub fn fetch(files: &mut Files, folder: Option<&str>, item: &Item, release: &str) -> Result<Vec<u8>, String> {
+/// One file of the manifest, checked: from `folder` if given and it has it, else from the server, unless the group's
+/// files are no part of linux-firmware (`online` false).
+pub fn fetch(
+    files: &mut Files,
+    folder: Option<&str>,
+    item: &Item,
+    release: &str,
+    online: bool,
+) -> Result<Vec<u8>, String> {
     if let Some(data) = folder.and_then(|f| local(files, f, item)).filter(|d| store::is(item, d)) {
         return Ok(data);
+    }
+    if !online {
+        return Err(format!("{}: not in the folder, or not the file the manifest names", item.path));
     }
     // Ctrl+C also while the connection is being made, which then ends by itself
     let answer = download(item, release);

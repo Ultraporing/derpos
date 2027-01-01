@@ -60,7 +60,13 @@ void lx_buffer_free(void *address)
 // the last reference is already gone
 void __folio_put(struct folio *folio)
 {
-	dk_pages_free(address_of((struct page *)folio));
+	unsigned long address = address_of((struct page *)folio);
+
+	// a page of a program that a driver held (pin_user_pages) is no block of dk_pages
+	if (dk_pages_head(address))
+		dk_pages_free(address);
+	else
+		dk_user_unpin(address);
 }
 
 void __free_pages(struct page *page, unsigned int order)
