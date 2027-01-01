@@ -115,6 +115,7 @@ pub fn run() {
     let (rest, left) = (at + PAGE as isize, size - PAGE);
     busy_driver(card, rest, &evict);
     copies(rest, left, &evict);
+    unmapped_while_waiting(card, at, &evict);
     replaced_and_forked(card, handle, map.offset);
     listeners(card);
     user_pointer(card, at);
@@ -244,6 +245,34 @@ fn copies(at: isize, size: usize, evict: &(impl Fn() -> bool + Sync)) {
     close(ends[0]);
     close(ends[1]);
     println!("dri: mm kernel copies hold off eviction {good}");
+}
+
+/// A copy of two pages waits for a busy driver at the second while another thread unmaps the first: the kernel's
+/// check of the range and its copy are one step for the program, so the first page's bytes still arrive.
+fn unmapped_while_waiting(card: i32, at: isize, evict: &impl Fn() -> bool) {
+    let mut ends = [0i32; 2];
+    // SAFETY: a new pipe
+    if unsafe { pipe(ends.as_mut_ptr()) } != 0 || anonymous(at, PAGE) != at {
+        return;
+    }
+    store(at, 0x5151);
+    if !(evict() && call(card, KNOB, 300, 0, 0, 0).result == 0) {
+        return;
+    }
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        munmap(at, PAGE)
+    });
+    // SAFETY: a write from memory of the test
+    let sent = unsafe { syscall(1, ends[1], at as *const u8, 2 * PAGE) } == 2 * PAGE as i64;
+    let unmapped = other.join().ok() == Some(0);
+    call(card, KNOB, 0, 0, 0, 0);
+    let mut first = vec![0u8; 2 * PAGE];
+    let received = read(ends[0], first.as_mut_ptr().cast(), 2 * PAGE) == 2 * PAGE as isize;
+    let good = sent && unmapped && received && first[..8] == 0x5151u64.to_le_bytes();
+    println!("dri: mm a waiting copy keeps its range {good}");
+    close(ends[0]);
+    close(ends[1]);
 }
 
 /// A second buffer over part of a mapping: its page stays its own, after giving pages back and in a forked child.

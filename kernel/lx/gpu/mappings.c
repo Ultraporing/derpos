@@ -2,6 +2,7 @@
 // (process/revoke.rs): the program's first access asks the driver's fault handler for the page, what the handler
 // inserts goes into every program that has the mapping, and `unmap_mapping_range` takes pages back out, so that a
 // driver can move or drop what is mapped.
+#include <linux/delay.h>
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/list.h>
@@ -217,6 +218,7 @@ static int fault_page(struct lx_map *map, unsigned long i)
 		faulting = &entry;
 		if (test_busy) {
 			test_busy--;
+			msleep(1); // long enough for another thread to try to change the memory meanwhile
 			result = VM_FAULT_NOPAGE;
 		} else {
 			result = vma->vm_ops->fault(&vmf);

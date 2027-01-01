@@ -318,7 +318,9 @@ impl Process {
         Err(entry & NONE == 0 && !(write && entry & HAD_WRITE == 0))
     }
 
-    /// `entry_for`, asking a driver for a page that was taken away.
+    /// `entry_for`, asking a driver for a page that was taken away. The program's lock stays taken, also while the
+    /// driver is busy: callers check several pages and read state of the program around this, all under that lock. One
+    /// that keeps the driver busy and waits for the lock is let in when the patience ends.
     pub(super) fn access(&mut self, page: u64, write: bool) -> Option<u64> {
         let mut patience = Patience::new();
         loop {
@@ -330,23 +332,9 @@ impl Process {
             match self.fault_in(page) {
                 Faulted::Nothing => return None,
                 found if !patience.goes_on(found) => return None,
-                Faulted::Again => self.wait_unlocked(),
+                Faulted::Again => task::yield_now(),
                 Faulted::There => {}
             }
-        }
-    }
-
-    /// Lets others run with the program's lock given up: what keeps a driver busy may be waiting for it.
-    fn wait_unlocked(&self) {
-        let own = self.own.clone();
-        let me = task::current_tid();
-        let mine = me != 0 && own.holder.load(Ordering::Relaxed) == me;
-        if mine {
-            own.unlock();
-        }
-        task::yield_now();
-        if mine {
-            own.lock();
         }
     }
 
