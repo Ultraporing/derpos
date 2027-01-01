@@ -151,6 +151,8 @@ pub const VTX: Group = Group {
         "VT-x: the DPMI host runs protected mode programs",
         "VT-x: the DOS guest cannot drop the host's cache (INVD ends it)",
         "VT-x: a 64-bit guest starts, does port I/O, and hostile ones end",
+        "VT-x: a guest that spins with interrupts off does not keep the host, and one starts a second processor",
+        "VT-x: Linux runs on four cores, takes one offline and starts it again, and reboots",
     ],
     run: g_vtx,
 };

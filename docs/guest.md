@@ -85,8 +85,8 @@ read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks w
 | --- | --- |
 | Memory | one zeroed block, mapped with 2 MiB nested (EPT) pages at guest address 0; at most 3 GiB |
 | Processors | 1 to 8 (`-p`), 64-bit; the first starts by the 64-bit Linux boot protocol (`vm/guest/boot.rs`) or at the reset vector, the others by INIT and start-up messages (`vm/guest/vcpu.rs`) |
-| CPUID | an allow list ([cpu-features.md](cpu-features.md) names the extensions): no AMD-V or VT-x, x2APIC, MONITOR, RDTSCP, performance counters, speculation controls; MTRR, MCE and MCA (no banks) only under firmware |
-| MSRs | those swapped by VMLOAD/VMSAVE pass; EFER, PAT, the APIC base and, under firmware, the MTRRs are checked; the rest reads 0, writes are ignored |
+| CPUID | an allow list ([cpu-features.md](cpu-features.md) names the extensions): no AMD-V or VT-x, x2APIC, MONITOR, RDTSCP, performance counters, speculation controls; MTRR, MCE and MCA (no banks) only under firmware; on Intel leaf 4 names the processors as cores |
+| MSRs | those swapped by VMLOAD/VMSAVE pass; EFER, PAT, the APIC base and, under firmware, the MTRRs are checked; on Intel `IA32_MISC_ENABLE` says fast strings; the rest reads 0, writes are ignored |
 | ACPI | tables at 0xE0000 (RSDP, XSDT, FADT, MADT, a DSDT with the processors, the PCI interrupt routing and S5), PM timer (`vm/guest/acpi.rs`) |
 | Interrupts | two 8259A, a local APIC (xAPIC) per processor with inter-processor interrupts and NMI, and an I/O APIC (`vm/guest/pic.rs`, `apic.rs`, `lapics.rs`, `ioapic.rs`, `irq.rs`) |
 | Device registers in memory | the `MOV` forms that reach them are decoded and carried out (`vm/guest/insn.rs`, `mmio.rs`) |
@@ -154,13 +154,15 @@ QEMU's TCG does not emulate VMX, so VT-x is tested in [Bochs](https://github.com
 `BOCHS_DIR` to the folder of a Bochs that has `bochs` and `RELEASEX64_OVMF.fd` (the Windows release does) and run
 `derptool regress --only vtx`; without it the group is skipped. `derptool bochs --work <dir> [--disk image] command...`
 boots the built kernel there and types the commands; on Windows Bochs runs on a desktop of its own, so none of its
-dialogs appears. Tried there: `vmtest`, the DOS and DPMI test programs, the misbehaving kernel images, and by hand
-Alpine Linux and OVMF to their shells. Not tried: real Intel hardware.
+dialogs appears. Tried there: `vmtest`, the DOS and DPMI test programs, the misbehaving kernel images, a guest that
+spins with interrupts off, Alpine Linux on four processors (one taken offline and started again, reboot; with the
+kernel of `derptool linuxvm`), and by hand OVMF with four processors to its shell. Not tried: real Intel hardware.
 
-Open: under Bochs, which has one processor, a Linux guest with two or more (`-p`) stops while it starts the second
-one, and DerpOS with it. It does so on the AMD-V model too and did before VT-x; QEMU with one processor runs such a
-guest (also with `-icount`). The host timer is armed at the last entry, which still never leaves: this looks like a
-fault of the emulation. Guests with several processors are therefore untested on VT-x.
+Every entry ends after 10 ms at the latest (the VMX preemption timer, where the processor has one). The host's own
+timer interrupt does that already, whatever the guest's interrupt flag says; Bochs 3.1 does not when a guest is
+entered with the flag clear, and without the preemption timer such a guest kept DerpOS for good (so did Linux with two
+processors, whose second one spins that way). Bochs' AMD-V model has the same fault, which has no such way around;
+AMD-V is tested in QEMU.
 
 ## Tests
 

@@ -49,6 +49,7 @@ pub const EXIT_LENGTH: u64 = 0x440C;
 pub const GUEST_INTERRUPTIBILITY: u64 = 0x4824;
 pub const GUEST_ACTIVITY: u64 = 0x4826;
 pub const GUEST_SYSENTER_CS: u64 = 0x482A;
+pub const PREEMPTION_TIMER_VALUE: u64 = 0x482E;
 pub const HOST_SYSENTER_CS: u64 = 0x4C00;
 
 pub const CR0_MASK: u64 = 0x6000;

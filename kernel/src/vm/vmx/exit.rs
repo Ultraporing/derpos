@@ -44,6 +44,8 @@ impl Vmx {
             12 => Reason::Halt,
             13 => Reason::CacheDrop,
             54 => Reason::CacheFlush,
+            // the guest's turn is over: the host's pending interrupts are taken, and the threads get theirs
+            52 => Reason::HostInterrupt,
             // GETSEC, RDPMC, the VMX instructions, MWAIT, MONITOR, INVEPT, INVVPID, VMFUNC
             11 | 15 | 19..=27 | 36 | 39 | 50 | 53 | 59 => Reason::Undefined,
             18 => Reason::Hypercall,

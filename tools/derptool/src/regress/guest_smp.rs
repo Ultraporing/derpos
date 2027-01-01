@@ -32,7 +32,7 @@ fn write(register: u16, value: u32) -> Vec<u8> {
 }
 
 /// Starts processor 1, which prints A and halts; then halts.
-fn started() -> Vec<u8> {
+pub(super) fn started() -> Vec<u8> {
     // mov dx,0x3F8; mov al,'A'; out dx,al; cli; hlt
     let mut code = place([0xBA, 0xF8, 0x03, 0xB0, b'A', 0xEE, 0xFA, 0xF4]);
     code.extend(write(0x310, 1 << 24));

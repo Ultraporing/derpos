@@ -135,6 +135,12 @@ impl Vmx {
         ] {
             write(field, value);
         }
+        // A backstop beside the host's own timer interrupt, which leaves the guest whatever its IF says: the guest has
+        // at most 10 ms per entry. Bochs (3.1) needs it: there a guest entered with IF clear keeps host interrupts out.
+        if let Some(shift) = c.preemption {
+            let ticks = (crate::cpu::tsc_per_second() / 100) >> shift;
+            write(PREEMPTION_TIMER_VALUE, ticks.clamp(1, u32::MAX.into()));
+        }
     }
 }
 
