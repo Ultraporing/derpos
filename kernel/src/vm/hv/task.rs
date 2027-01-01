@@ -4,6 +4,7 @@
 
 use super::{Control, Registers, TaskSource, TaskSwitch};
 use crate::vm::guest::space::{Paging, Space};
+use core::arch::x86_64::__cpuid;
 
 const NT: u64 = 1 << 14;
 const RF: u64 = 1 << 16;
@@ -42,21 +43,22 @@ struct Linear<'a, 'm> {
 }
 
 impl Linear<'_, '_> {
-    /// Where the bytes at `at` up to the end of their page lie.
-    fn page(&self, at: u64, length: usize, write: bool, user: bool) -> Result<(u64, usize), Fault> {
+    /// Where the bytes at `at` up to the end of their page lie. `mark`: they are accessed, which the page tables note.
+    fn page(&self, at: u64, length: usize, write: bool, user: bool, mark: bool) -> Result<(u64, usize), Fault> {
         let at = at & 0xFFFF_FFFF;
-        let physical = self.paging.translate(self.space, at, write, user).map_err(|error| Fault::Exception {
-            vector: PF,
-            error,
-            address: Some(at),
-        })?;
+        let physical = if mark {
+            self.paging.access(self.space, at, write, user)
+        } else {
+            self.paging.translate(self.space, at, write, user)
+        };
+        let physical = physical.map_err(|error| Fault::Exception { vector: PF, error, address: Some(at) })?;
         Ok((physical, length.min(0x1000 - (at & 0xFFF) as usize)))
     }
 
     fn probe(&self, at: u64, length: usize, write: bool) -> Result<(), Fault> {
         let mut done = 0;
         while done < length {
-            done += self.page(at + done as u64, length - done, write, false)?.1;
+            done += self.page(at + done as u64, length - done, write, false, false)?.1;
         }
         Ok(())
     }
@@ -64,7 +66,7 @@ impl Linear<'_, '_> {
     fn read(&self, at: u64, out: &mut [u8]) -> Result<(), Fault> {
         let mut done = 0;
         while done < out.len() {
-            let (physical, n) = self.page(at + done as u64, out.len() - done, false, false)?;
+            let (physical, n) = self.page(at + done as u64, out.len() - done, false, false, true)?;
             if !self.space.read(physical, &mut out[done..done + n]) {
                 return Err(Fault::Lost);
             }
@@ -76,7 +78,7 @@ impl Linear<'_, '_> {
     fn write_as(&self, at: u64, bytes: &[u8], user: bool) -> Result<(), Fault> {
         let mut done = 0;
         while done < bytes.len() {
-            let (physical, n) = self.page(at + done as u64, bytes.len() - done, true, user)?;
+            let (physical, n) = self.page(at + done as u64, bytes.len() - done, true, user, true)?;
             if !self.space.write(physical, &bytes[done..done + n]) {
                 return Err(Fault::Lost);
             }
@@ -278,9 +280,13 @@ fn carry_out(control: &mut Control, registers: &mut Registers, space: &Space, sw
     if old_limit < old_length - 1 {
         return Err(fault(TS, old_selector));
     }
-    memory.probe(old_base, old_length as usize, true)?;
+    let (first, count) = if old_wide { (0x20, 0x40) } else { (0x0E, 0x1C) };
+    memory.probe(old_base + first, count, true)?; // EIP to GS, or IP to DS
     let length = if wide { LENGTH_32 } else { LENGTH_16 };
-    memory.probe(new.base(), length, nesting)?;
+    memory.probe(new.base(), length, false)?;
+    if nesting {
+        memory.probe(new.base(), 2, true)?; // the back link
+    }
     let task = Task::read(&memory, new.base(), wide)?;
 
     // the old task goes to its TSS
@@ -336,7 +342,9 @@ fn carry_out(control: &mut Control, registers: &mut Registers, space: &Space, sw
             }
             let entries: [u64; 4] =
                 core::array::from_fn(|i| u64::from(long(&bytes, i * 8)) | u64::from(long(&bytes, i * 8 + 4)) << 32);
-            bad_pointers = entries.iter().any(|e| e & 1 != 0 && e & 0x1E6 != 0);
+            // bits 1, 2, 5 to 8, and what lies beyond the physical addresses of the processor
+            let reserved = 0x1E6 | u64::MAX << (__cpuid(0x8000_0008).eax & 0xFF).min(63);
+            bad_pointers = entries.iter().any(|e| e & 1 != 0 && e & reserved != 0);
             pdpte = (!bad_pointers).then_some(entries);
         }
     }
@@ -354,15 +362,12 @@ fn carry_out(control: &mut Control, registers: &mut Registers, space: &Space, sw
     (registers.rbp, registers.rsi, registers.rdi) = (ebp, esi, edi);
     control.set_instruction(task.eip.into());
     control.load_task_state(new_flags, pdpte, task.trap);
-    // the selectors are the new task's even where loading their descriptors faults
-    for (index, &selector) in task.selectors.iter().enumerate() {
-        let (_, attributes, limit, base) = control.descriptor(index);
-        control.set_descriptor(index, selector, attributes, limit, base);
-    }
+    let v86 = new_flags & VM != 0;
+    enter_segments(control, &task, v86);
     if bad_pointers {
         return Err(Fault::Exception { vector: GP, error: 0, address: None });
     }
-    load_segments(control, &memory, &task, new_flags & VM != 0)?;
+    load_segments(control, &memory, &task, v86)?;
 
     if let Some((info, error)) = sw.event
         && info & 1 << 11 != 0
@@ -378,10 +383,28 @@ fn carry_out(control: &mut Control, registers: &mut Registers, space: &Space, sw
     Ok(())
 }
 
+/// The selectors and the privilege level are the new task's before any descriptor is read, so that a fault on the way
+/// leaves a state the processor can be entered with: CS a segment of that level that holds nothing (limit 0), SS and
+/// the data segments unusable. A virtual 8086 task has all it needs from the selectors.
+fn enter_segments(control: &mut Control, task: &Task, v86: bool) {
+    let cpl = if v86 { 3 } else { (task.selectors[CS] & 3) as u8 };
+    let level = u16::from(cpl) << 5;
+    for (index, &selector) in task.selectors.iter().enumerate() {
+        let (attributes, limit, base) = match index {
+            _ if v86 => (0xF3, 0xFFFF, u64::from(selector) << 4),
+            CS => (0x9B | level, 0, 0),
+            SS => (level, 0, 0),
+            _ => (0, 0, 0),
+        };
+        control.set_descriptor(index, selector, attributes, limit, base);
+    }
+    control.set_cpl(cpl);
+    control.set_descriptor(LDTR, task.ldt, 0, 0, 0);
+}
+
 /// LDTR, CS, SS and the data segments of the new task, with the checks of each.
 fn load_segments(control: &mut Control, memory: &Linear, task: &Task, v86: bool) -> Result<(), Fault> {
     let ldt = task.ldt;
-    control.set_descriptor(LDTR, ldt, 0, 0, 0);
     if ldt & !3 != 0 {
         if ldt & 4 != 0 {
             return Err(fault(TS, ldt));
@@ -393,10 +416,6 @@ fn load_segments(control: &mut Control, memory: &Linear, task: &Task, v86: bool)
         control.set_descriptor(LDTR, ldt, d.attributes(), d.limit(), d.base());
     }
     if v86 {
-        for (index, &selector) in task.selectors.iter().enumerate() {
-            control.set_descriptor(index, selector, 0xF3, 0xFFFF, u64::from(selector) << 4);
-        }
-        control.set_cpl(3);
         return Ok(());
     }
     let cpl = (task.selectors[CS] & 3) as u8;

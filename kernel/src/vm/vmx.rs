@@ -220,9 +220,10 @@ impl Hardware for Vmx {
         self.guest.rflags
     }
 
-    // the CPU refuses to enter with reserved bits; virtual 8086 mode is never set by the host
+    // The CPU refuses to enter with reserved bits. VM stays as it is: only a task switch (`load_task_state`) and the
+    // guest's own IRET change it, and a virtual 8086 task's segments fit no other mode.
     fn set_flags(&mut self, value: u64) {
-        self.guest.rflags = value & 0x3D_7FD5 | 2;
+        self.guest.rflags = value & 0x3D_7FD5 | self.guest.rflags & 1 << 17 | 2;
     }
 
     fn descriptor(&self, index: usize) -> (u16, u16, u32, u64) {

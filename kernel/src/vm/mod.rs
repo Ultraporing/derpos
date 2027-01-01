@@ -41,6 +41,8 @@ pub enum Exit {
     Iret,
     /// An interrupt for the host arrived (already handled): just run again.
     Interrupted,
+    /// The host cannot go on with the guest: why.
+    Failed(&'static str),
     /// Anything else, by the vendor's exit code.
     Other(u64),
 }
@@ -158,8 +160,8 @@ impl Machine {
                 // VT-x leaves hardware task switches to the host
                 Reason::TaskSwitch(switch) => {
                     let space = Space { ram: Mem::new(self.memory.ram()), rom: Mem::EMPTY };
-                    if hv::task::switch(&mut self.control, &mut self.registers, &space, &switch).is_err() {
-                        return Exit::Other(0x7F);
+                    if let Err(e) = hv::task::switch(&mut self.control, &mut self.registers, &space, &switch) {
+                        return Exit::Failed(e);
                     }
                 }
                 reason => return self.exit(reason),

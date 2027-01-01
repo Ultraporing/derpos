@@ -150,7 +150,7 @@ incoming connections and IPv6 for the network, AMD-Vi and VT-d with device passt
 Hardware task switches (task gates, `JMP`, `CALL` and `IRET` to a TSS) always leave a VT-x guest. The host carries them
 out as the processor manuals say (`vm/hv/task.rs`): 16 and 32 bit TSSes, busy and NT bits, the faults of the checks
 (before the switch in the old task, after it in the new one), error codes on the new stack, the T bit, virtual 8086
-tasks. Not done: the accessed and dirty bits of the page tables for the TSS. AMD-V carries switches out itself.
+tasks, with the accessed and dirty bits of the page tables. AMD-V carries switches out itself.
 
 QEMU's TCG does not emulate VMX, so VT-x is tested in [Bochs](https://github.com/bochs-emu/Bochs), which does: set
 `BOCHS_DIR` to the folder of a Bochs that has `bochs` and `RELEASEX64_OVMF.fd` (the Windows release does) and run

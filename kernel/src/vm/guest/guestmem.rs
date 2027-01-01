@@ -5,6 +5,7 @@
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 use core::ptr::{self, NonNull};
+use core::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy)]
 pub struct Mem<'a> {
@@ -45,6 +46,14 @@ impl<'a> Mem<'a> {
         // SAFETY: the span lies in the block, `out` is the caller's own
         unsafe { ptr::copy(from, out.as_mut_ptr(), out.len()) }
         true
+    }
+
+    /// Sets `bits` of the byte at `at`, as one locked access: the guest's other processors may change it too.
+    pub fn set_bits(self, at: usize, bits: u8) {
+        if let Some(byte) = self.span(at, 1) {
+            // SAFETY: one byte inside the block
+            unsafe { AtomicU8::from_ptr(byte) }.fetch_or(bits, Ordering::SeqCst);
+        }
     }
 
     /// Puts `bytes` at `at`; false (and nothing written) if not all of it is there.
