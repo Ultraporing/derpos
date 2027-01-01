@@ -79,6 +79,9 @@ impl Process {
     }
 
     pub(super) fn open_named(&mut self, path: String, flags: u64) -> i64 {
+        if path.starts_with(shm::FOLDER) && flags & 0o200000 == 0 {
+            return self.open_shm(&path, flags);
+        }
         let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         if free >= crate::limits::open_files() {
             return EMFILE;
@@ -289,6 +292,9 @@ impl Process {
 
     /// What `path` is, by looking in its directory: (kind, size).
     pub(super) fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
+        if wayland::folder(path) {
+            return Ok((b'd', 0));
+        }
         if let Some(sysfs::Node::Link(_)) = sysfs::lookup(path, false) {
             return Ok((b'l', 0));
         }

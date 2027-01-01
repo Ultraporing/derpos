@@ -40,6 +40,8 @@ data you care about.
 | ![Settings: sound card, outputs and volumes](docs/screenshots/settings-sound.png) | |
 | **Windows message box** | |
 | ![A Windows program's message box with Yes, No and Cancel on the desktop](docs/screenshots/win-messagebox.png) | ![A 16-bit Windows program's window with text and a filled rectangle](docs/screenshots/win-16bit.png) |
+| **A Linux program's window (Wayland)** | |
+| ![An unmodified LVGL demo in a window of the desktop](docs/screenshots/wayland.png) | |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
 | **Guest with UEFI firmware** | |

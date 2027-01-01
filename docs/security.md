@@ -564,8 +564,21 @@ Route netlink (`sock/netlink.rs`) only reads: it tells the interfaces, their MAC
 change something is refused, and requests and answers are bounded.
 
 Passed descriptors (`SCM_RIGHTS`, `sock/rights.rs`) cannot form a cycle: Unix sockets that are not connected and `epoll`
-descriptors are not passed, and a message that would let a pipe carry itself is refused. At most 64 are under way, so a
+descriptors are not passed, and a message that would let a pipe carry itself is refused. Only a number set by the RAM are under way, so a
 program cannot pile up kernel memory with them.
+
+## Wayland clients
+
+The compositor (`process/wayland/`) runs on the desktop's thread and reads what programs send, so all of it is hostile:
+messages of at most 4096 bytes with checked lengths, 2048 objects and a client count set by the RAM, strings cut, ids checked, 64 KiB of
+requests a round and 64 KiB of events waiting, after which a client that does not read is dropped. A protocol error
+ends that client only. Descriptors are taken only as what the request needs: a `memfd` for a pool, the writing end of
+a pipe for the clipboard (so nothing can come to carry itself). Every other kind is dropped on arrival, and only a few descriptors sent to a client may be under
+way untaken. Buffers must lie in their pool, and the server reads
+the file with its own bounds instead of mapping it, so a file cut short harms nobody. A commit costs one copy a round,
+however many are sent. Only the client with the keyboard gets keys and the clipboard and may set it; the login screen,
+the start menu and notices take the keyboard from all of them. Windows count against the same limits as those of
+Windows programs. Any program that runs while the desktop is up may open windows, also one started on a text console.
 
 ## Lessons from the CVE records
 

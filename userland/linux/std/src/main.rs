@@ -19,6 +19,7 @@ mod power;
 mod sample;
 mod sys;
 mod trace;
+mod wayland;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -108,6 +109,7 @@ fn main() {
         Some("isa") => isa::run(),
         Some("power") => power::run(),
         Some("memfd") => memfd::run(),
+        Some("wayland") => wayland::run(args.get(2).map(String::as_str)),
         Some("perf-exec") => isa::perf::after_exec(),
         Some("avx") => {
             #[target_feature(enable = "avx")]

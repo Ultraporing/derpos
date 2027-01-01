@@ -53,7 +53,7 @@ login, and `logout` ends the programs in the background.
 - `/etc/resolv.conf` names the name server the kernel uses, whatever the file on the volume says.
 - Named Unix stream sockets (paths and abstract names) connect the processes of one run; nothing is written to a volume
   and another run cannot connect.
-- Descriptors can be passed over a connected Unix socket (`SCM_RIGHTS`): 16 in a message, 64 under way in all. Unix
+- Descriptors can be passed over a connected Unix socket (`SCM_RIGHTS`): 253 in a message, as on Linux; how many are under way in all goes by the RAM. Unix
   sockets that are not connected, `epoll` descriptors and whatever would end up carrying itself are refused.
 
 ## Processes, volumes, background
@@ -70,6 +70,35 @@ login, and `logout` ends the programs in the background.
   btrfs and writable exFAT volumes; others show no size.
 - `linux <program> &` runs in the background like `run <file> &`; its files are served at the prompt and while another program runs in the foreground there, `ps` and `kill` of
   DerpOS list and end it.
+
+## Windows (Wayland)
+
+While the desktop runs, Linux programs (32 and 64 bit) open windows on it as they do on Linux: the kernel is the
+Wayland compositor (`kernel/src/process/wayland/`), at `$XDG_RUNTIME_DIR/wayland-0` (`/run/user/0`, both variables are
+set). Nothing of an installed Linux is used; the program brings `libwayland-client` and what else it needs.
+
+![An unmodified LVGL demo in a window of the desktop](screenshots/wayland.png)
+
+- Globals: `wl_compositor` 4, `wl_shm` 1 (ARGB8888, XRGB8888), `wl_seat` 5 (keyboard and pointer), `wl_output` 2,
+  `xdg_wm_base` 2, `wl_data_device_manager` 3, `zxdg_decoration_manager_v1`.
+- Pictures are shared memory: `memfd_create` or `shm_open` (`/dev/shm`, names of one run). Alpha is not blended.
+- The desktop draws the frame. Moving, resizing, maximising, minimising and the close button work; the client is told
+  the new size and the close as `xdg_toplevel` events.
+- The keyboard layout of DerpOS comes as an XKB keymap, so toolkits type what the shell would type. Dead keys are in
+  the keymap; composing them needs the locale's Compose file, which is not there.
+- The clipboard works between Wayland programs: the one with the keyboard sets it. DerpOS's own text fields and
+  Windows programs do not share it yet.
+- 16 to 128 clients, by the RAM; all connections of one program share its limit of windows. Popups (menus) are closed at once.
+
+Tried: Weston's `weston-simple-shm`, the widgets demo of LVGL 9.3 and `wl-copy`/`wl-paste` 2.2.1, 32 and 64 bit,
+static. `derptool wayland` builds them in the Linux VM from pinned sources
+([userland/wayland/build.sh](../userland/wayland/build.sh)) into `.scratch/wayland/out/wayland.img`, which the
+regression group `gui-wayland` uses when it is there.
+
+Not there yet (#313): X11 clients (no X server, no Xwayland), OpenGL and Vulkan windows (`zwp_linux_dmabuf`,
+`wl_drm`; SDL and most games need them), `wl_subcompositor` (GTK needs it), menus and other popups, drag and drop, the
+primary selection, cursor pictures of clients, pointer locking and relative motion, touch, scaling, and fonts and
+XKB data of a desktop distribution.
 
 ## /bin/sh
 

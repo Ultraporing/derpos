@@ -206,7 +206,7 @@ unsafe extern "C" {
 fn pass(socket: i32, fds: &[i32]) -> bool {
     let mut byte = [b'x'];
     let mut vector = [byte.as_mut_ptr() as usize, 1];
-    let mut control = [0u64; 16];
+    let mut control = vec![0u64; 2 + fds.len().div_ceil(2)];
     control[0] = 16 + 4 * fds.len() as u64;
     control[1] = 1 | 1 << 32; // SOL_SOCKET, SCM_RIGHTS
     for (i, &fd) in fds.iter().enumerate() {
@@ -295,7 +295,7 @@ fn passing_refused() -> bool {
     let each_other = pass(a[0], &[b[1]]) && !pass(b[0], &[a[1]]);
     let missing = !pass(a[0], &[900]);
     let listener = UnixListener::bind("/tmp/p").is_ok_and(|l| !pass(a[0], &[l.as_raw_fd()]));
-    let many = !pass(a[0], &[1; 17]);
+    let many = !pass(a[0], &[1; 254]);
     for fd in a.into_iter().chain(b) {
         unsafe { close(fd) };
     }

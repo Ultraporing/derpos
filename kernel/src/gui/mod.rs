@@ -48,6 +48,7 @@ pub mod theme;
 mod trace;
 mod tray;
 mod viewer;
+mod wayland;
 mod widgets;
 mod window;
 
@@ -100,6 +101,7 @@ struct Desktop<'a> {
     settings: Option<alloc::boxed::Box<settings::SettingsApp>>,
     taskmgr: Option<alloc::boxed::Box<taskmgr::TaskManager>>,
     natives: Vec<(u32, String, i32, i32)>, // windows of programs
+    wayland: process::Wayland,             // the compositor of Linux programs
     native_version: u64,
     x: i32,
     y: i32,
@@ -343,6 +345,7 @@ impl Desktop<'_> {
             if !self.running {
                 self.sync_login();
             }
+            self.serve_wayland();
             self.sync_native();
             self.follow_requests();
             self.drop_stale_menu();
@@ -448,6 +451,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 settings: None,
                 taskmgr: None,
                 natives: Vec::new(),
+                wayland: Default::default(),
                 menu_click: false,
                 menu_top: None,
                 ctrl_letter: false,

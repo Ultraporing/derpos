@@ -5,12 +5,10 @@
 use super::*;
 use crate::sync::Lock;
 
-/// Descriptors in one message.
-const PER_MESSAGE: usize = 16;
-/// Descriptors sent and not yet received, in all runs.
-const IN_FLIGHT: usize = 64;
+/// Descriptors in one message, as Linux has it (libwayland sends up to 28).
+const PER_MESSAGE: usize = 253;
 /// The most control data looked at.
-const CONTROL: u64 = 256;
+const CONTROL: u64 = 1064;
 const SOL_SOCKET: u32 = 1;
 const SCM_RIGHTS: u32 = 1;
 pub(super) const MSG_CTRUNC: u32 = 8;
@@ -27,13 +25,13 @@ pub(in super::super) fn flying_bytes() -> usize {
 /// Held while a sender looks for a cycle and queues, so that two senders cannot close one between them.
 static SENDING: Lock<()> = Lock::new(());
 
-/// The descriptors of one message.
-pub(in super::super) struct Passed(Vec<OpenFile>, usize);
+/// The descriptors of one message, the bytes they hold, and whether they count as under way.
+pub(in super::super) struct Passed(Vec<OpenFile>, usize, bool);
 
 impl Passed {
-    fn new(files: Vec<OpenFile>) -> Option<Passed> {
+    pub(in super::super) fn new(files: Vec<OpenFile>) -> Option<Passed> {
         let count = files.len();
-        if FLYING.fetch_add(count, Ordering::AcqRel) + count > IN_FLIGHT {
+        if FLYING.fetch_add(count, Ordering::AcqRel) + count > crate::limits::passed_descriptors() {
             FLYING.fetch_sub(count, Ordering::AcqRel);
             return None;
         }
@@ -44,12 +42,20 @@ impl Passed {
             FLYING.fetch_sub(count, Ordering::AcqRel);
             return None;
         }
-        Some(Passed(files, bytes))
+        Some(Passed(files, bytes, true))
     }
 
-    fn take(mut self) -> Vec<OpenFile> {
+    /// One the Wayland server sends. It is bounded by what each client may leave untaken, so it takes nothing from
+    /// what programs may have under way: a client that does not read stops nobody else.
+    pub(in super::super) fn of_server(file: OpenFile) -> Passed {
+        Passed(alloc::vec![file], 0, false)
+    }
+
+    pub(in super::super) fn take(mut self) -> Vec<OpenFile> {
         let files = core::mem::take(&mut self.0);
-        FLYING.fetch_sub(files.len(), Ordering::AcqRel);
+        if self.2 {
+            FLYING.fetch_sub(files.len(), Ordering::AcqRel);
+        }
         FLYING_BYTES.fetch_sub(core::mem::take(&mut self.1), Ordering::AcqRel);
         files
     }
@@ -57,7 +63,9 @@ impl Passed {
 
 impl Drop for Passed {
     fn drop(&mut self) {
-        FLYING.fetch_sub(self.0.len(), Ordering::AcqRel);
+        if self.2 {
+            FLYING.fetch_sub(self.0.len(), Ordering::AcqRel);
+        }
         FLYING_BYTES.fetch_sub(self.1, Ordering::AcqRel);
     }
 }
