@@ -2,7 +2,7 @@
 //! that changed are written to video memory. Colors are 0xRRGGBB, text Unicode.
 
 use super::present::Presenter;
-use crate::text;
+use crate::{process, text};
 use alloc::vec::Vec;
 
 pub const BLACK: u32 = 0;
@@ -74,6 +74,18 @@ impl Canvas {
         for y in r.y.max(c.y)..(r.y + r.h).min(c.y + c.h) {
             let row = (y * self.width) as usize;
             self.back[row + x0 as usize..row + x1 as usize].fill(color);
+        }
+    }
+
+    /// A picture with premultiplied alpha over what is there, cut to the clip.
+    pub fn blend(&mut self, x: i32, y: i32, picture: &process::Image) {
+        let c = self.clip;
+        for row in y.max(c.y)..y.saturating_add(picture.height).min(c.y + c.h) {
+            for column in x.max(c.x)..x.saturating_add(picture.width).min(c.x + c.w) {
+                let source = picture.pixels[((row - y) * picture.width + column - x) as usize];
+                let at = (row * self.width + column) as usize;
+                self.back[at] = process::over_pixel(source, self.back[at]) & 0x00FF_FFFF;
+            }
         }
     }
 

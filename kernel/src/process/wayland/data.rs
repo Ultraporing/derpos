@@ -3,6 +3,7 @@
 
 use super::conn::{Conn, Object, Wish};
 use super::globals::unknown;
+use super::surface::Role;
 use super::wire::{self, Args, Event, Fault};
 use super::*;
 
@@ -13,6 +14,8 @@ const TYPE_LENGTH: usize = 128;
 #[derive(Default)]
 pub struct Source {
     pub types: Vec<String>,
+    /// The actions a drag of it may end with.
+    pub actions: u32,
 }
 
 impl Conn {
@@ -46,7 +49,12 @@ impl Conn {
                 self.wishes.push(Wish::SourceGone(id));
                 self.remove(id);
             }
-            2 => {}
+            2 => {
+                let actions = args.uint()?;
+                if let Some(Object::DataSource(source)) = self.objects.get_mut(&id) {
+                    source.actions = actions & 7;
+                }
+            }
             _ => return Err(unknown(id)),
         }
         Ok(())
@@ -55,9 +63,22 @@ impl Conn {
     pub(super) fn data_device(&mut self, id: u32, opcode: u16, args: &mut Args) -> Result<(), Fault> {
         match opcode {
             0 => {
-                let source = args.uint()?;
-                if matches!(self.objects.get(&source), Some(Object::DataSource(_))) {
-                    self.send(Event::new(source, 2)); // cancelled
+                let (source, origin, icon, serial) = (args.uint()?, args.uint()?, args.uint()?, args.uint()?);
+                let has = source != 0 && matches!(self.objects.get(&source), Some(Object::DataSource(_)));
+                if source != 0 && !has || self.surface(origin).is_none() {
+                    return Err(wire::fault(id, wire::INVALID_OBJECT, "not a source and a surface"));
+                }
+                if icon != 0 {
+                    self.give_role(icon, Role::Icon, id)?;
+                }
+                // the press the drag comes from must still be held
+                if self.held == 0 || self.press.is_none_or(|p| p.0 != serial) {
+                    if has {
+                        self.send(Event::new(source, 2)); // cancelled
+                    }
+                } else if self.wishes.len() < super::conn::WAITING {
+                    let (source, icon) = (has.then_some(source), (icon != 0).then_some(icon));
+                    self.wishes.push(Wish::Drag { source, icon });
                 }
             }
             1 => {
@@ -75,36 +96,43 @@ impl Conn {
         Ok(())
     }
 
-    pub(super) fn data_offer(&mut self, id: u32, serial: u64, opcode: u16, args: &mut Args) -> Result<(), Fault> {
-        match opcode {
+    /// An offer of the selection `serial`, or (`dragged`) of the drag of that number.
+    pub(super) fn data_offer(
+        &mut self,
+        id: u32,
+        (serial, dragged): (u64, bool),
+        opcode: u16,
+        args: &mut Args,
+    ) -> Result<(), Fault> {
+        let wish = match opcode {
+            0 => {
+                let _serial = args.uint()?;
+                let mime = args.string(TYPE_LENGTH)?;
+                dragged.then_some(Wish::Accept { serial, mime })
+            }
             1 => {
                 let mime = args.string(TYPE_LENGTH)?;
                 let into = self.descriptor(id)?;
                 // not a pool: the writing end of a pipe
-                if into.special.is_none() && self.wishes.len() < super::conn::WAITING {
-                    self.wishes.push(Wish::Receive { serial, mime, into });
-                }
+                into.special.is_none().then_some(match dragged {
+                    true => Wish::ReceiveDragged { serial, mime, into },
+                    false => Wish::Receive { serial, mime, into },
+                })
             }
-            2 => self.remove(id),
-            0 | 3 | 4 => {}
+            2 => {
+                self.remove(id);
+                None
+            }
+            3 => dragged.then_some(Wish::Finish { serial }),
+            4 => {
+                let taken = (args.uint()? & 7, args.uint()? & 7);
+                dragged.then_some(Wish::Actions { serial, taken })
+            }
             _ => return Err(unknown(id)),
+        };
+        if self.wishes.len() < super::conn::WAITING {
+            self.wishes.extend(wish);
         }
         Ok(())
-    }
-
-    /// Tells the client's data devices what the selection is.
-    pub fn offer(&mut self, selection: Option<(u64, &[String])>) {
-        for device in self.ids(|o| matches!(o, Object::DataDevice)) {
-            let Some((serial, types)) = selection else {
-                self.send(Event::new(device, 5).uint(0));
-                continue;
-            };
-            let Some(offer) = self.add_server(Object::DataOffer(serial)) else { continue };
-            self.send(Event::new(device, 0).uint(offer));
-            for mime in types {
-                self.send(Event::new(offer, 0).string(mime));
-            }
-            self.send(Event::new(device, 5).uint(offer));
-        }
     }
 }

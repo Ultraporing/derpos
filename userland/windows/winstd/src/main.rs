@@ -4,6 +4,7 @@
 mod alertable;
 mod badptr;
 mod chainforged;
+mod clipboard;
 mod common;
 mod completion;
 mod context;
@@ -95,6 +96,7 @@ fn main() {
         Some("cxx") => cxx::run(),
         Some("cxxnoexcept3") => cxx::leave_noexcept(3),
         Some("cxxnoexcept4") => cxx::leave_noexcept(4),
+        Some("clipboard") => clipboard::run(&args[2..]),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
         Some("sysext") => sysext::run(),

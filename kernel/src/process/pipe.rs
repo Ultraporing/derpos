@@ -124,6 +124,20 @@ impl Pipe {
         (bytes.drain(..n).collect(), false)
     }
 
+    /// Adds as much of `data` as there is room for; how much that was.
+    pub(super) fn put_stream(&self, data: &[u8]) -> usize {
+        let mut bytes = self.bytes.lock();
+        let mut n = data.len().min(PIPE_SIZE.saturating_sub(bytes.len()));
+        if crate::mem::spare() < PIPE_SIZE || bytes.try_reserve(n).is_err() {
+            n = 0;
+        }
+        if n > 0 {
+            bytes.extend(&data[..n]);
+            self.added.fetch_add(1, Ordering::AcqRel);
+        }
+        n
+    }
+
     /// Adds a whole message if it fits; false when there is not room yet.
     pub(super) fn put_message(&self, data: &[u8]) -> bool {
         let mut bytes = self.bytes.lock();

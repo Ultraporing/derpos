@@ -868,4 +868,13 @@ pub(super) const API: &[&str] = &[
     "GetNextDlgTabItem",
     "GetNextDlgGroupItem",
     "DerpDialogKey",
+    "OpenClipboard",
+    "CloseClipboard",
+    "EmptyClipboard",
+    "SetClipboardData",
+    "GetClipboardData",
+    "IsClipboardFormatAvailable",
+    "CountClipboardFormats",
+    "EnumClipboardFormats",
+    "GetClipboardSequenceNumber",
 ];

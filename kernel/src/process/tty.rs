@@ -58,6 +58,11 @@ pub(super) fn clear_foreground(shared: &Arc<Shared>) {
     FOREGROUND.lock().retain(|(_, _, s)| !Arc::ptr_eq(s, shared));
 }
 
+/// Which program reads the keys of `target` now: a number that differs from one program to the next.
+pub fn foreground(target: Target) -> Option<usize> {
+    FOREGROUND.lock().iter().rev().find(|(t, _, _)| *t == target).map(|(_, _, s)| Arc::as_ptr(s) as usize)
+}
+
 /// Ctrl+C for the program that reads the keys of `target`: every process of it gets SIGINT. A program
 /// that handles it runs its handler; without one it ends with status 130. False if there is no such
 /// program or it has turned the signal keys off (then it reads the 0x03 itself).
@@ -68,6 +73,7 @@ pub fn interrupt(target: Target) -> bool {
         return false;
     }
     shared.input.lock().clear(); // what was typed ahead is thrown away, as a terminal does
+    crate::input::drop_typed(target);
     for (_, own) in shared.table.lock().iter() {
         own.pending.fetch_or(SIGINT_BIT, Ordering::AcqRel);
     }
@@ -81,6 +87,7 @@ pub fn interrupt(target: Target) -> bool {
 pub fn kill(target: Target) -> bool {
     let found = FOREGROUND.lock().iter().find(|(t, _, _)| *t == target).map(|(_, _, s)| s.clone());
     let Some(shared) = found else { return false };
+    crate::input::drop_typed(target);
     shared.kill.store(true, Ordering::Release);
     task::wake(key(&shared.input));
     true

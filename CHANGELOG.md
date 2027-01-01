@@ -2,6 +2,11 @@
 
 ## Unreleased
 - DOS programs get the network (#314): `dos -n` gives them a packet driver (FTP Software's specification, INT 60h, IRQ 3) on a network of their own behind DerpOS's address translator; it needs the network right. mTCP's DHCP, ping and HTGet run unmodified, and DPMI programs reach the driver through real mode calls and callbacks. `dos -e NAME=value` and `SET` in batch files set the program's environment variables. Nothing from the network reaches a DOS program but the answers to what it sent, so it cannot serve others. Still missing: 16-bit winsock.
+- Wayland windows (#313) got subsurfaces, popup menus, the programs' cursor pictures and drag and drop between them,
+  and the desktop has one text clipboard for Linux programs, Windows programs (user32's clipboard functions), the
+  editor, edit controls and the terminal (`Shift+Insert`, `Ctrl+Shift+V`). Unmodified Weston clients with menus and
+  drag and drop run, and so do OpenGL ES and Vulkan windows drawn by Mesa's software drivers (`derptool mesa` now
+  builds SDL 3 and Weston programs for them).
 - Linux's Intel graphics drivers i915 and xe (#321) build unchanged and link against the driver layer of kernels with
   Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
   `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they

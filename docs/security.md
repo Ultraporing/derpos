@@ -577,7 +577,10 @@ ends that client only. Descriptors are taken only as what the request needs: a `
 a pipe for the clipboard (so nothing can come to carry itself). Every other kind is dropped on arrival, and only a few descriptors sent to a client may be under
 way untaken. Buffers must lie in their pool, and the server reads
 the file with its own bounds instead of mapping it, so a file cut short harms nobody. A commit costs one copy a round,
-however many are sent. Only the client with the keyboard gets keys and the clipboard and may set it; the login screen,
+however many are sent. Only the client with the keyboard gets keys and the clipboard and may set it. The clipboard is one with DerpOS and
+Windows programs: its text is at most 1 MiB, a client's is read through a pipe without blocking, and a program that
+reads it gets text only. Surface trees are at most 8 deep and 64 large and cannot loop, popups and drags need the
+serial of an input event the client got, and all pictures of a program count against one limit. The login screen,
 the start menu and notices take the keyboard from all of them. Windows count against the same limits as those of
 Windows programs. Any program that runs while the desktop is up may open windows, also one started on a text console.
 
