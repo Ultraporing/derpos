@@ -10,8 +10,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging, or Intel
 - The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`, on Intel `vmcall`).
   A software interrupt leaves the guest with VMMCALL, the host serves it from the guest's registers and returns; the
   stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
-- On Intel VT-x a program that switches tasks in hardware (a task gate, or a far `JMP` or `CALL` to a TSS) is ended
-  with a message; AMD-V carries the switch out.
+- A program may switch tasks in hardware (task gates, `JMP` or `CALL` to a TSS); on Intel VT-x the host does it
+  ([guest.md](guest.md)).
 - Served: INT 10h (teletype and text, mode query, VGA detection: 1A00h, 12h BL=10h; the graphics modes 4, 5, 6, 13h and the VESA ones, any other ends the program with a message), 11h, 12h, 13h
   (fails), 14h/17h (fail), 15h (a few), 16h (keyboard), 1Ah (ticks), 20h, 21h, 27h, 29h, 2Fh, 33h (no mouse driver).
   INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,

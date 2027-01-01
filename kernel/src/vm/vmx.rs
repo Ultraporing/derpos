@@ -135,6 +135,12 @@ impl Vmx {
         ] {
             write(field, value);
         }
+        // A backstop beside the host's own timer interrupt, which leaves the guest whatever its IF says: the guest has
+        // at most 10 ms per entry. Bochs (3.1) needs it: there a guest entered with IF clear keeps host interrupts out.
+        if let Some(shift) = c.preemption {
+            let ticks = (crate::cpu::tsc_per_second() / 100) >> shift;
+            write(PREEMPTION_TIMER_VALUE, ticks.clamp(1, u32::MAX.into()));
+        }
     }
 }
 
@@ -214,9 +220,10 @@ impl Hardware for Vmx {
         self.guest.rflags
     }
 
-    // the CPU refuses to enter with reserved bits; virtual 8086 mode is never set by the host
+    // The CPU refuses to enter with reserved bits. VM stays as it is: only a task switch (`load_task_state`) and the
+    // guest's own IRET change it, and a virtual 8086 task's segments fit no other mode.
     fn set_flags(&mut self, value: u64) {
-        self.guest.rflags = value & 0x3D_7FD5 | 2;
+        self.guest.rflags = value & 0x3D_7FD5 | self.guest.rflags & 1 << 17 | 2;
     }
 
     fn descriptor(&self, index: usize) -> (u16, u16, u32, u64) {
@@ -295,6 +302,16 @@ impl Hardware for Vmx {
     fn set_cpl(&mut self, level: u8) {
         let ss = &mut self.guest.segments[2];
         ss.rights = ss.rights & !(3 << 5) | u32::from(level & 3) << 5;
+    }
+
+    fn load_task_state(&mut self, flags: u64, pdpte: Option<[u64; 4]>, trap: bool) {
+        self.guest.rflags = flags;
+        if let Some(entries) = pdpte {
+            self.guest.pdpte = entries;
+        }
+        self.guest.dr7 &= !0x155; // the local breakpoint enables belong to the old task
+        self.guest.dr6 |= u64::from(trap) << 15;
+        self.guest.interruptibility &= !BY_STI_OR_MOV;
     }
 
     fn shadow(&self) -> bool {

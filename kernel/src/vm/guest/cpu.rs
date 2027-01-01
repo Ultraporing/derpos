@@ -78,6 +78,20 @@ fn area(xcr0: u64) -> u32 {
     features::size_of_mask(xcr0 | 3) as u32
 }
 
+fn intel() -> bool {
+    __cpuid_count(0, 0).ebx == u32::from_le_bytes(*b"Genu")
+}
+
+/// Intel's leaf 4, a cache of the host per subleaf (AMD has zeros there): the guest's cores are cores, not threads of
+/// one, each with caches of its own below the third level.
+fn cache(a: u32, level_3_shared: u32) -> u32 {
+    if a & 0x1F == 0 {
+        return a;
+    }
+    let sharing = if a >> 5 & 7 >= 3 { level_3_shared } else { 0 };
+    a & 0x3FF | 1 << 8 | sharing << 14 | level_3_shared << 26
+}
+
 /// `xcr0` and `cr4` are the guest's; it is processor `cpu` of `cpus` in one package; `pc`: it started
 /// firmware.
 #[allow(clippy::too_many_arguments)]
@@ -123,6 +137,7 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, cr4: u64, cpu: u32, cpus: u32, pc: bool
             }
             (a, b & 0xFF00 | cpus << 16 | cpu << 24, features, d & (BASIC_EDX | platform) | u32::from(many) << 28)
         }
+        4 if intel() => (cache(a, (1 << core_bits) - 1), b, c, d),
         // ARAT: the APIC timer runs while the processor halts
         6 if pc => (1 << 2, 0, 0, 0),
         7 if sub == 0 => {
@@ -157,6 +172,9 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, cr4: u64, cpu: u32, cpus: u32, pc: bool
 }
 
 const MSR_APIC_BASE: u32 = 0x1B;
+const MSR_MISC_ENABLE: u32 = 0x1A0;
+/// Fast string operations are on; there is no branch trace store and no event sampling.
+const MISC_ENABLE: u64 = 1 | 1 << 11 | 1 << 12;
 const MSR_PAT: u32 = 0x277;
 const MSR_EFER: u32 = 0xC000_0080;
 /// SCE LME LMA NXE FFXSR; SVME and VMX stay the host's.
@@ -202,6 +220,8 @@ impl Vcpu {
                 MSR_APIC_BASE => 0xFEE0_0000 | u64::from(self.index == 0) << 8 | u64::from(self.apic.enabled) << 11,
                 MSR_XFD => self.control.xfd().0,
                 MSR_XFD_ERR => self.control.xfd().1,
+                // without bit 0 Linux would not use REP MOVS
+                MSR_MISC_ENABLE if intel() => MISC_ENABLE,
                 _ => mtrr.unwrap_or(0),
             };
             self.control.set_eax(value as u32);
