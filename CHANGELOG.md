@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- HFS+: journaled volumes (the macOS default) can be written (#271): every change goes through the journal, and
+  `mount -w` replays a journal left by a power cut. Not yet tried with a volume written by macOS.
 - File systems (#271, #330): XFS no longer stops at 64 MiB files and ext4 no longer at 32 MiB per write; folders of
   ext4 and XFS are bounded by the memory, not 8 or 16 MiB. btrfs files of more than a million extents can be written
   in pieces, cut and removed (removal in several transactions).

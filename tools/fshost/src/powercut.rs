@@ -134,6 +134,8 @@ pub fn run(fs_name: &str, mount: Mount, image: &[u8], settings: &Settings) -> Re
     let volume = Volume::new(base.clone());
     let watch = Watch::new(Step::Call, 0);
     let mut fs = mount(&volume, true).map_err(str::to_string)?.ok_or("not recognized")?;
+    // a writing mount may set a journal up before the first change
+    base = volume.disk.lock().unwrap().clone();
     volume.disk.lock().unwrap().log = Some(log.clone());
     let mut old = walk::read(mount, &base)?;
     drop(watch);
@@ -190,8 +192,20 @@ pub fn run(fs_name: &str, mount: Mount, image: &[u8], settings: &Settings) -> Re
             }
             // what may still be written must be sound
             let watch = Watch::new(Step::Cut, report.cuts as u64);
-            let writable = mount(&Volume::new(state.clone()), true).map(|found| found.is_some());
-            let tree = walk::read(mount, &state);
+            let written = state.writes;
+            let mounted = Volume::new(state);
+            let writable = mount(&mounted, true).map(|found| found.is_some());
+            // a writing mount replays a journal: look at what it leaves
+            let tree = walk::read(mount, &mounted.disk.lock().unwrap());
+            // a replayed journal is for the file system's tools too: what the replay left
+            if let Some((folder, every)) = &settings.keep
+                && report.cuts % every == 0
+                && mounted.disk.lock().unwrap().writes > written
+            {
+                let file = format!("cut-{:05}.replayed", report.cuts);
+                let image = mounted.disk.lock().unwrap().image();
+                std::fs::write(folder.join(file), image).map_err(|e| e.to_string())?;
+            }
             drop(watch);
             // before the first write and after the last, nothing is under way: the volume must be taken
             let complete = cut.what == "complete";

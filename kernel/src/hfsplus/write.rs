@@ -20,9 +20,11 @@ const HAS_ATTRIBUTES: u16 = 0x0004;
 const LINK_CHAIN: u16 = 0x0020;
 const MODE_TYPE: u16 = 0xF000;
 
-/// The folders of hard links and their contents.
+/// The folders of hard links and their contents, and the files that are the journal.
 fn private(name: &[u16]) -> bool {
-    name.first() == Some(&0) || name.iter().copied().eq(".HFS+ Private Directory Data\r".encode_utf16())
+    let named = |text: &str| name.iter().copied().eq(text.encode_utf16());
+    name.first() == Some(&0)
+        || [".HFS+ Private Directory Data\r", ".journal", ".journal_info_block"].into_iter().any(named)
 }
 
 /// May this item (the data of its record) be changed at all?

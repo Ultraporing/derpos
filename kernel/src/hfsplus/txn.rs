@@ -1,7 +1,7 @@
 //! One change of the volume. Metadata writes are collected in memory and reach the disk only when the whole
-//! operation is planned, so a refused or failing one changes nothing. There is no journal: while the collected
-//! sectors are written, the volume header says "not unmounted", and fsck.hfsplus (or macOS) checks the volume
-//! after a crash.
+//! operation is planned, so a refused or failing one changes nothing. While the collected sectors are written, the
+//! volume header says "not unmounted". A journaled volume gets them into its journal first, so a crash leaves the
+//! old or the new state; without a journal fsck.hfsplus (or macOS) checks the volume after a crash.
 
 use super::{BAD, Fork, Hfs, be32};
 use crate::block::Result;
@@ -62,7 +62,7 @@ impl Hfs {
         }
         let before = self.snapshot();
         let header = before.header.clone();
-        let planned = plan(self).and_then(|freed| self.release(&freed));
+        let planned = plan(self).and_then(|freed| self.release(&freed)).and_then(|()| self.journal_fits());
         let done = match planned {
             Ok(()) => self.commit(header).inspect_err(|_| self.failed = true),
             Err(e) => Err(e),
@@ -92,27 +92,33 @@ impl Hfs {
         dirty[4..8].copy_from_slice(&attributes.to_be_bytes());
         self.put_header(&dirty, 2)?;
         self.volume.flush()?;
-        // neighbouring sectors in one write
-        let mut run: Vec<u8> = Vec::new();
-        let mut first = 0;
-        for (&sector, bytes) in &self.overlay {
-            if !run.is_empty() && (sector != first + run.len() as u64 / 512 || run.len() >= 64 << 10) {
-                self.volume.write(first, &run)?;
-                run.clear();
-            }
-            if run.is_empty() {
-                first = sector;
-            }
-            run.extend_from_slice(bytes);
-        }
-        if !run.is_empty() {
-            self.volume.write(first, &run)?;
-        }
-        self.volume.flush()?;
         let count = be32(&self.header, WRITE_COUNT)?.wrapping_add(1);
         self.header[WRITE_COUNT..WRITE_COUNT + 4].copy_from_slice(&count.to_be_bytes());
         self.header[8..12].copy_from_slice(b"DrOS"); // last mounted version
         self.header[20..24].copy_from_slice(&now().to_be_bytes());
+        let attributes = be32(&self.header, 4)? | UNMOUNTED;
+        self.header[4..8].copy_from_slice(&attributes.to_be_bytes());
+        let overlay = core::mem::take(&mut self.overlay);
+        if self.journal.is_some() {
+            // the headers belong to the transaction: counts and trees change together
+            let header = self.header.clone();
+            let second = (self.volume.sectors - 2) * 512;
+            self.overlay = overlay;
+            self.write_overlay(1024, &header)?;
+            self.write_overlay(second, &header)?;
+            let mut sectors = core::mem::take(&mut self.overlay);
+            self.journal_write(&sectors)?;
+            // the headers go last: once one says "unmounted", everything else is in place
+            sectors.retain(|&sector, _| sector != 2 && sector != second / 512);
+            self.write_sectors(&sectors)?;
+            self.volume.flush()?;
+            self.put_header(&header, 2)?;
+            self.put_header(&header, second / 512)?;
+            self.volume.flush()?;
+            return self.journal_done();
+        }
+        self.write_sectors(&overlay)?;
+        self.volume.flush()?;
         self.put_header(&self.header, 2)?;
         self.put_header(&self.header, self.volume.sectors - 2)?;
         self.volume.flush()

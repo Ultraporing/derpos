@@ -47,6 +47,10 @@ pub fn tree(fs: &mut dyn FileSystem) -> Tree {
                 return out;
             }
             let path = format!("{folder}/{}", entry.name);
+            // a journaled HFS+ volume: these change with every transaction
+            if path == "/.journal" || path == "/.journal_info_block" {
+                continue;
+            }
             let what = match entry.kind {
                 Kind::Directory => {
                     if depth < 16 {

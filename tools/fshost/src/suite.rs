@@ -5,14 +5,16 @@ use crate::{crafted, hostile, ops, pieces, powercut, sparse, walk};
 use std::path::Path;
 
 /// (name of the check, driver, fixture); `xfs-1k` and `xfs-2k` have directory blocks of several filesystem blocks,
-/// `xfs-parent` is as `mkfs.xfs` 7 makes it (parent pointers, metadata directory).
-const POWER_CUT: [(&str, &str, &str); 7] = [
+/// `xfs-parent` is as `mkfs.xfs` 7 makes it (parent pointers, metadata directory), `hfsplus-journal` as
+/// `mkfs.hfsplus -J 512k` does.
+const POWER_CUT: [(&str, &str, &str); 8] = [
     ("btrfs", "btrfs", "fshost/btrfs"),
     ("xfs", "xfs", "fshost/xfs"),
     ("xfs-1k", "xfs", "fshost/xfs-1k"),
     ("xfs-2k", "xfs", "fshost/xfs-2k"),
     ("xfs-split", "xfs", "fshost/xfs-split"),
     ("hfsplus", "hfsplus", "fshost/hfsplus"),
+    ("hfsplus-journal", "hfsplus", "fshost/hfsplus-journal"),
     ("xfs-parent", "xfs", "fshost/xfs-parent"),
 ];
 const HOSTILE: [(&str, &str, &str); 6] = [

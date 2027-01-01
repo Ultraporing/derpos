@@ -1,8 +1,8 @@
 //! HFS+ and HFSX (macOS Extended). Offsets follow Apple's Technical Note TN1150: everything is big endian.
 //! Files and folders are in the catalog B-tree, files with more than eight extents continue in the extents
-//! overflow tree. Names are UTF-16, stored decomposed (name.rs). Writing (`mount -w`, write.rs) changes clean,
-//! unjournaled volumes only, see check.rs for all that is refused. Not supported: the old HFS wrapper, hard
-//! links, compressed (decmpfs) files, a journal. Every on-disk value is untrusted.
+//! overflow tree. Names are UTF-16, stored decomposed (name.rs). Writing (`mount -w`, write.rs) goes through the
+//! journal where the volume has one (journal.rs); see check.rs for all that is refused. Not supported: the old HFS
+//! wrapper, hard links, compressed (decmpfs) files. Every on-disk value is untrusted.
 
 use crate::block::Result;
 use crate::fs::Walk;
@@ -17,6 +17,7 @@ mod btree;
 mod catalog;
 mod check;
 mod data;
+mod journal;
 mod name;
 mod node;
 mod nodemap;
@@ -106,6 +107,8 @@ struct Hfs {
     failed: bool,
     /// Metadata sectors changed by the operation in progress (txn.rs).
     overlay: BTreeMap<u64, Vec<u8>>,
+    /// Writing a journaled volume: its journal.
+    journal: Option<journal::Journal>,
 }
 
 /// An item of a folder: its stored name and the data of its catalog record.
@@ -395,6 +398,37 @@ impl FileSystem for Hfs {
     }
 }
 
+const UNCLEAN: &str = "HFS+ volume was not unmounted cleanly: boot macOS once and eject it";
+
+impl Hfs {
+    /// Before anything else of a journaled volume is looked at: replay what is pending (writing), or make sure that
+    /// nothing is (reading a volume that was not unmounted cleanly).
+    fn take_journal(&mut self, writing: bool) -> Result<()> {
+        if writing {
+            self.check_locks()?;
+            self.check_size()?;
+        }
+        let mut journal = self.open_journal(writing)?;
+        if journal.pending() {
+            if !writing {
+                return Err("HFS+: the journal holds changes: mount with -w to replay them, or eject it in macOS");
+            }
+            self.replay(&mut journal)?;
+            // the header is part of what a transaction changes
+            let size = (self.block_size, self.total_blocks);
+            self.volume.read(2, &mut self.header)?;
+            if (be32(&self.header, 40)? as u64, be32(&self.header, 44)? as u64) != size {
+                return Err(BAD);
+            }
+            self.catalog = Fork::read(&self.header, 272)?;
+        }
+        if writing {
+            self.journal = Some(journal);
+        }
+        Ok(())
+    }
+}
+
 /// Ok(None) means "this is not HFS+".
 pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSystem>>> {
     if volume.sectors < 16 {
@@ -410,8 +444,11 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if !(512..=1 << 20).contains(&block_size) || !block_size.is_power_of_two() || total_blocks == 0 {
         return Err("damaged HFS+ volume header");
     }
-    if attributes & txn::UNMOUNTED == 0 || attributes & 0x800 != 0 {
-        return Err("HFS+ volume was not unmounted cleanly: boot macOS once and eject it");
+    let unclean = attributes & txn::UNMOUNTED == 0;
+    let journaled = attributes & journal::JOURNALED != 0;
+    // a journaled volume is whole once its journal is replayed, cleanly unmounted or not
+    if unclean && !journaled || attributes & 0x800 != 0 {
+        return Err(UNCLEAN);
     }
     let catalog = Fork::read(&vh, 272)?;
     let mut hfs = Hfs {
@@ -426,7 +463,11 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         writable: false,
         failed: false,
         overlay: BTreeMap::new(),
+        journal: None,
     };
+    if journaled && (writable || unclean) {
+        hfs.take_journal(writable)?;
+    }
     // a fragmented catalog continues in the extents tree
     let extents_tree = hfs.extents_tree()?;
     hfs.catalog = hfs.complete(&hfs.catalog, CATALOG_ID, data::DATA, &extents_tree)?;

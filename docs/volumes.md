@@ -272,13 +272,17 @@ not created (no SELinux label). Empty inode chunks are not given back.
 any size written, extended and cut short (the whole data fork is written anew to free blocks). The catalog and extents
 B-trees grow when needed, and both volume headers are written.
 
-**Crash safety.** There is no journal. An operation collects its metadata changes in memory, so one that is refused or
-fails while being planned changes nothing. While they are written, the volume header says "not unmounted": after a power
-cut in that moment, check the volume with `fsck.hfsplus` or macOS before writing again.
+**Crash safety.** An operation collects its metadata changes in memory, so one that is refused or fails while being
+planned changes nothing. On a journaled volume (the macOS default) they go into the journal first, then to their places,
+and the journal is emptied: after a power cut the change is there as a whole or not at all. `mount -w` replays a journal
+that holds changes (from DerpOS or from macOS); reading such a volume without `-w` is refused if it was not unmounted
+cleanly. Without a journal the volume header says "not unmounted" while they are written: after a power cut in that
+moment, check the volume with `fsck.hfsplus` or macOS before writing again. A journal that was never used (a freshly
+formatted volume) is set up by the first `mount -w`.
 
-Refused for writing, with a message (reading still works): journaled volumes (the macOS default; DerpOS does not write
-the journal), volumes that are locked or were not unmounted cleanly (these are not mounted at all), damaged or unusual
-B-trees, a second volume header that does not match. Refused per operation: hard links, compressed (decmpfs) files,
+Refused for writing, with a message (reading still works): a journal on another device, a damaged one, one that macOS
+wrote further than its header says (let macOS replay it), volumes that are locked or (without a journal) were not
+unmounted cleanly (these are not mounted at all), damaged or unusual B-trees, a second volume header that does not match. Refused per operation: hard links, compressed (decmpfs) files,
 locked and immutable items, removing an item with extended attributes, names with characters whose stored form DerpOS
 does not know (it creates Latin-1, common punctuation and CJK), and a B-tree that would need more than eight extents.
 The old HFS wrapper is not read.
@@ -289,8 +293,8 @@ The old HFS wrapper is not read.
 leave it: at each write, with writes since the last flush missing or torn (the regress and CI run tries a sample of
 these cuts; the command below all of them). Where DerpOS still writes to such a volume
 it shows the state before or after the change. Where it refuses, the file system's own tools take over: Linux replays
-the XFS log (the change is there as a whole or not at all); HFS+ has no journal here, so `fsck.hfsplus` has to repair
-the volume, and the change under way may be incomplete. Sample images were checked with `btrfs check
+the XFS log (the change is there as a whole or not at all); an HFS+ volume without a journal needs `fsck.hfsplus`, and
+the change under way may be incomplete. Sample images were checked with `btrfs check
 --check-data-csum`, `xfs_repair -n` and `fsck.hfsplus`:
 
     cargo run --release --manifest-path tools/fshost/Cargo.toml -- powercut xfs <image> --keep <folder> <every>
