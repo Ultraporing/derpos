@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Wayland windows (#313) got subsurfaces, popup menus, the programs' cursor pictures and drag and drop between them,
+  and the desktop has one text clipboard for Linux programs, Windows programs (user32's clipboard functions), the
+  editor, edit controls and the terminal (`Shift+Insert`, `Ctrl+Shift+V`). Unmodified Weston clients with menus and
+  drag and drop run, and so do OpenGL ES and Vulkan windows drawn by Mesa's software drivers (`derptool mesa` now
+  builds SDL 3 and Weston programs for them).
 - Linux's Intel graphics drivers i915 and xe (#321) build unchanged and link against the driver layer of kernels with
   Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
   `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they

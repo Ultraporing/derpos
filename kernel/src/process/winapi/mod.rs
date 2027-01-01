@@ -79,14 +79,16 @@ pub(super) struct State {
     wsa: winsock::Wsa,                  // Winsock (winsock/)
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
     cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
-    key_mods: u8,                       // Shift, Ctrl and Alt of the last key message the program took
-    focus_window: u32,                  // the window of that message or of `SetFocus`, for `GetFocus`
-    notify: notifycalls::Ring,          // the structures of WM_NOTIFY (notifycalls.rs)
-    monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
-    ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
-    waves: waveout::Waves,              // open sound devices (waveout.rs)
-    audio: Option<crate::hda::Stream>,  // dsound.dll's channel of the mixer (derpaudio.rs)
-    thread_messages: threadmsg::Queue,  // PostThreadMessage, PostQuitMessage (threadmsg.rs)
+    clipboard_open: bool,
+    clipboard_copies: [(u64, u64); 2], // address and room of what GetClipboardData gave, narrow and wide
+    key_mods: u8,                      // Shift, Ctrl and Alt of the last key message the program took
+    focus_window: u32,                 // the window of that message or of `SetFocus`, for `GetFocus`
+    notify: notifycalls::Ring,         // the structures of WM_NOTIFY (notifycalls.rs)
+    monitor_rect: u64,                 // the RECT EnumDisplayMonitors passes, made when first needed
+    ov: overlapped::Overlapped,        // overlapped I/O waiting for its end (overlapped.rs)
+    waves: waveout::Waves,             // open sound devices (waveout.rs)
+    audio: Option<crate::hda::Stream>, // dsound.dll's channel of the mixer (derpaudio.rs)
+    thread_messages: threadmsg::Queue, // PostThreadMessage, PostQuitMessage (threadmsg.rs)
 }
 
 impl State {
@@ -124,6 +126,7 @@ mod apc;
 mod apimore;
 mod apinames;
 mod blit;
+mod clipboard;
 mod cmdline;
 mod commoncontrols;
 mod completion;
@@ -358,7 +361,7 @@ pub(super) fn installed_dsound(name: &str) -> bool {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 58] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 59] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -417,6 +420,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 58] = [
     multimedia::call,
     devices::call,
     user32x::call,
+    clipboard::call,
 ];
 
 /// The function of a stub number: `API`, then `MORE_API`.

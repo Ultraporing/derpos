@@ -10,11 +10,12 @@ pub const CAPACITY: usize = 256;
 pub struct Queue {
     events: VecDeque<Event>,
     dropped: u64,
+    flushed: u64,
 }
 
 impl Queue {
     pub const fn new() -> Queue {
-        Queue { events: VecDeque::new(), dropped: 0 }
+        Queue { events: VecDeque::new(), dropped: 0, flushed: 0 }
     }
 
     /// Adds an event. Returns true if the oldest one had to be dropped for it.
@@ -40,6 +41,16 @@ impl Queue {
 
     pub fn pop(&mut self) -> Option<Event> {
         self.events.pop_front()
+    }
+
+    /// Throws away what waits, as a terminal does at an interrupt.
+    pub fn flush(&mut self) {
+        self.events.clear();
+        self.flushed += 1;
+    }
+
+    pub fn flushed(&self) -> u64 {
+        self.flushed
     }
 
     pub fn len(&self) -> usize {

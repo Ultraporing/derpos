@@ -220,6 +220,8 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   Enter takes the default button, Escape and the close button cancel. The wait is a message loop (`derpbase.dll`), so
   the thread's other windows are painted and their timers run. Without the desktop the text goes to the terminal and the
   answer is No or Cancel where there is one
+- The clipboard (`OpenClipboard`, `SetClipboardData`, `GetClipboardData` and what goes with them) holds text only
+  (`CF_TEXT`, `CF_OEMTEXT`, `CF_UNICODETEXT`) and is the one of DerpOS and of Linux programs (docs/linux-programs.md)
 - Menus (#96): `CreateMenu`, `CreatePopupMenu`, `AppendMenu`, `InsertMenu`, `DeleteMenu`, `CheckMenuItem`,
   `EnableMenuItem`, `SetMenu`, `TrackPopupMenu(Ex)`, `LoadMenu` (standard and `MENUEX` templates). The desktop draws
   the bar above the client area and the popups, and sends `WM_COMMAND`; Escape closes. At most 128 menus of 64 items a

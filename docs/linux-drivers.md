@@ -438,8 +438,8 @@ Which 3D paths can be tested (tried with QEMU 11.1 on a Windows host with an NVI
 | virgl (OpenGL through virtio-gpu) | Windows host: `virtio-vga-gl` with `egl-headless` | `eglrender` passes on DerpOS and renders on the host's GPU; OpenGL 2.1 / ES 2.0 in a Linux guest (ANGLE) |
 | venus (Vulkan through virtio-gpu) | not on this host: with `venus=true` a Linux guest's driver times out reading the capability sets | needs a Linux host whose virglrenderer has venus; not tried |
 
-Not done yet: CI does not build Mesa (nor run the test programs); venus has never run on DerpOS; no window system
-(Vulkan and EGL surfaces) and no `libderp` use of it; the shader cache is off where the volume is read-only.
+Not done yet: CI does not build Mesa (nor run the test programs); venus has never run on DerpOS; windows only with the software
+drivers (docs/linux-programs.md) and no `libderp` use of it; the shader cache is off where the volume is read-only.
 
 ### Scope (owner's decision)
 

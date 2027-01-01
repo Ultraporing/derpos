@@ -27,6 +27,8 @@ pub struct Buffer {
     pub width: i32,
     pub height: i32,
     stride: u64,
+    /// XRGB8888: the top byte is not alpha.
+    pub opaque: bool,
 }
 
 impl Buffer {
@@ -79,8 +81,14 @@ impl Conn {
                 if !fits {
                     return Err(wire::fault(id, INVALID_STRIDE, "buffer outside its pool"));
                 }
-                let buffer =
-                    Buffer { memory: pool.memory, offset: offset as u64, width, height, stride: stride as u64 };
+                let buffer = Buffer {
+                    memory: pool.memory,
+                    offset: offset as u64,
+                    width,
+                    height,
+                    stride: stride as u64,
+                    opaque: format == 1,
+                };
                 self.add(new, Object::Buffer(buffer))
             }
             1 => {

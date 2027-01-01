@@ -313,6 +313,15 @@ pub fn key(id: u32, c: char) -> bool {
             '\x08' => {
                 child.text.pop();
             }
+            // Ctrl+C, X and V: a field has no selection, so the first two take all of it
+            '\x03' => {
+                crate::clipboard::set(child.text.clone());
+                return true;
+            }
+            '\x18' => {
+                crate::clipboard::set(core::mem::take(&mut child.text));
+            }
+            '\x16' => paste(child),
             // the codes of cursor and function keys are private use characters, not text
             c if !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && child.text.len() < 1024 => {
                 child.text.push(c)
@@ -324,6 +333,17 @@ pub fn key(id: u32, c: char) -> bool {
         true
     })
     .unwrap_or(false)
+}
+
+/// The clipboard's first line at the end of a text field.
+fn paste(child: &mut Child) {
+    let Some(text) = crate::clipboard::get() else { return };
+    for c in text.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control()) {
+        if child.text.len() >= 1024 {
+            break;
+        }
+        child.text.push(c);
+    }
 }
 
 /// The wheel over a list box scrolls it; false if there is none under the pointer.
@@ -385,6 +405,25 @@ pub fn child_message(handle: u64, message: u32, wparam: u64) -> u64 {
                 click(w, index);
             }
         });
+        return 0;
+    }
+    // WM_CUT, WM_COPY, WM_PASTE
+    if matches!(message, 0x300..=0x302) {
+        let changed = with_child(handle, |child| {
+            if child.kind != EDIT {
+                return None;
+            }
+            match message {
+                0x300 => drop(crate::clipboard::set(core::mem::take(&mut child.text))),
+                0x301 => drop(crate::clipboard::set(child.text.clone())),
+                _ => paste(child),
+            }
+            (message != 0x301).then_some(child.control)
+        });
+        if let Some(control) = changed.flatten() {
+            let (id, _) = split(handle);
+            with(id, |w| note(w, 0x300, control, handle));
+        }
         return 0;
     }
     const LB_ERR: u64 = u64::MAX;

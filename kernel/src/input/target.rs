@@ -118,6 +118,24 @@ pub(super) fn deliver(target: Target, event: Event) -> bool {
     queues[at].1.push(event)
 }
 
+/// How many more keys the queue of `target` takes; `None`: a program that has none.
+pub fn room(target: Target) -> Option<usize> {
+    let waiting = QUEUES.lock().iter().find(|(t, _)| *t == target).map(|(_, q)| q.len());
+    waiting.or((!target.is_job()).then_some(0)).map(|waiting| super::queue::CAPACITY.saturating_sub(waiting))
+}
+
+/// An interrupt reached `target`: the keys that wait for it are thrown away.
+pub fn drop_typed(target: Target) {
+    if let Some((_, queue)) = QUEUES.lock().iter_mut().find(|(t, _)| *t == target) {
+        queue.flush();
+    }
+}
+
+/// How often `drop_typed` has emptied the queue of `target`.
+pub fn flushes(target: Target) -> u64 {
+    QUEUES.lock().iter().find(|(t, _)| *t == target).map_or(0, |(_, q)| q.flushed())
+}
+
 pub(super) fn pop(target: Target) -> Option<Event> {
     QUEUES.lock().iter_mut().find(|(t, _)| *t == target).and_then(|(_, q)| q.pop())
 }

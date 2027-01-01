@@ -26,6 +26,7 @@ pub(super) fn selftest() {
     results.extend(keymap::selftest());
     results.extend(settings::selftest());
     results.push(("login: store, rights, backoff", crate::session::selftest()));
+    results.push(("clipboard: a late text replaces no newer one", crate::clipboard::selftest()));
     results.push((
         "usb: tablet report descriptor, hostile hub descriptors, UAS status units, sense data",
         crate::usb::selftest(),

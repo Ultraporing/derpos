@@ -117,6 +117,7 @@ impl Desktop<'_> {
             self.browser.cancel_unlock(); // a half-typed passphrase is wiped, not left for the next user
             self.windows.retain(|w| w.app != super::App::Viewer);
             self.start.open = false;
+            self.pasting = None;
             // the terminals' shells of the closed session end (programs, volumes); the windows get new ones after
             // the next login. The desktop's own volume is locked as a logout in a text console does.
             self.end_terminals();
