@@ -59,6 +59,7 @@ long lx_file_ioctl(struct file *file, unsigned int command, unsigned long argume
 	get_file(file);
 	if (file->f_op->unlocked_ioctl)
 		result = file->f_op->unlocked_ioctl(file, command, argument);
+	lx_user_maps_done();
 	lx_file_put(file);
 	return result == -ENOIOCTLCMD ? -ENOTTY : result;
 }
@@ -150,12 +151,6 @@ struct vm_area_struct *find_vma_intersection(struct mm_struct *mm, unsigned long
 	return NULL;
 }
 EXPORT_SYMBOL(find_vma_intersection);
-
-struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long address)
-{
-	return NULL;
-}
-EXPORT_SYMBOL(find_vma);
 
 // the frames of a mapping are all there: the pfn of the page at `address`, if it is mapped
 int follow_pfnmap_start(struct follow_pfnmap_args *args)

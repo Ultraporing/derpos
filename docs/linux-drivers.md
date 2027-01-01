@@ -346,40 +346,20 @@ What the layer adds for it:
 | PCI Express link, ROM BAR, saved configuration, the firmware's display card | `emul/pci_express.c` |
 | GPU buddy allocator, kobjects, CEC notifiers, UUIDs | Linux's own files, compiled into `lxgpu.ko` |
 
-Missing, and said to the driver as such: resizable BARs (the CPU sees only the part of video memory the firmware
-mapped), PCIe atomics, performance counters (`perf`), power management and suspend, ACPI, HSA/KFD (compute), user
-pointers, swap. A pinned mapped buffer cannot be evicted: beyond those bounds, or with no video memory left to move, a
-mapping is `ENOMEM` where Linux would move buffers out. Not done: `/sys` for the card (Mesa's RADV needs it), more than one GPU,
-the HDMI audio function, 32-bit programs.
+The legacy `GEM_MMAP` ioctl (chips up to Tiger Lake; Mesa uses `GEM_MMAP_OFFSET`) maps into the program from inside the
+call (`gpu/usermap.c`). Never run with a card.
 
-### i915 and xe (Intel)
+Missing, and said to the driver as such (the last three hold for amdgpu too):
 
-Linux's `i915` (chips up to Arrow Lake and the Arc A series) and `xe` (Lunar Lake, Battlemage and newer) are built
-unchanged with their display code and embedded; every name they import is there. Each takes only its own devices.
-**They have never run on a GPU**: QEMU emulates none (its only way to one is passing through a real card, which needs a
-Linux host), so what is tested is that all modules load and start without one (`lxmod intel`, in CI; no Intel function
-is given to a driver, but the IOSF mailbox driver of Atom chips may take its host bridge) and that what the layer gives
-them works.
-
-On a machine with an Intel GPU and no virtio-gpu: `firmware get i915` (display microcontroller and GuC/HuC; for the
-newer chips also `firmware get xe`), then `display linux`. With an AMD and an Intel card, the one the firmware draws on
-is taken. DerpOS has no Intel driver of its own, so a failed start may leave the screen dark until the restart.
-
-What the layer adds for them:
-
-| Part | How |
+| Missing | What it needs |
 |---|---|
-| Inline accesses to a program's memory (`__copy_from_user`, `unsafe_put_user`, ...) | `gpu/uaccess_lx.h`, force-included into every GPU driver's build, turns them into checked calls; `lx/build.sh` fails on a module with a `stac` left |
-| Mappings of programs (`apply_to_page_range`, `zap_vma_ptes`) | `gpu/chardev.c`; the pages of a mapped object are pinned (`gpu/derpi915.c`, `gpu/derpxe.c`), pins in the card's memory count against the program's memory limit |
-| Stolen memory, the processor's clock, PCI resources, the host bridge's configuration, IOSF mailbox | `lxintel.ko` (`gpu/intel_*.c`; Linux's early quirk code and `iosf_mbi.c`) |
-| DerpOS's picture | the layer's display client attaches to the first card (`gpu/kms.c`): the drivers start one only through Linux's frame buffer console |
-| Platform devices, bus notifiers, interrupt numbers, sheaves, MIPI DSI, zlib, maple and interval trees | `gpu/platform.c`, `emul/irqdomain.c`, `emul/mem.c`, Linux's own files |
+| Mappings through the graphics aperture (`I915_MMAP_OFFSET_GTT`, `ENODEV`; old Mesa drivers of old chips) | mappings of a program that DerpOS can take back and fault in again through the driver (`unmap_mapping_range`) |
+| User pointers (`GEM_USERPTR`, `VM_BIND` of a program's memory) and shared virtual memory | DerpOS's memory manager telling the layer when pages of a program change (unmap, protect, fork, exit), `hmm_range_fault` on a program's pages, and access to them from a driver's worker |
+| xe's user fences (`EOPNOTSUPP`; `lx/prepare.sh` changes this one line of xe) | a reference to a program's memory that a worker writes through later (`kthread_use_mm`) |
 
-Missing, and said to the driver as such: the legacy `GEM_MMAP` ioctl (`ENODEV`) and mappings through the graphics
-aperture (`I915_MMAP_OFFSET_GTT`: the aperture is taken back and handed on, which DerpOS cannot follow); user pointers
-and shared virtual memory; ACPI, so no OpRegion (the display's table comes from the card's ROM or the driver's
-defaults: laptop panels may stay dark); audio over HDMI, the management engine parts (HDCP, PXP); relay and debugfs
-logs, sysfs, perf counters, configfs; xe's I2C link to the controller of add-in cards; suspend.
+Also missing: ACPI, so no OpRegion (the display's table comes from the card's ROM or the driver's defaults: laptop panels
+may stay dark); audio over HDMI, the management engine parts (HDCP, PXP); relay and debugfs logs, sysfs, perf counters,
+configfs; xe's I2C link to the controller of add-in cards; suspend.
 
 **Hardware test (#329), never tried.** Intel GPU, no virtio-gpu, a kernel with the Linux drivers, serial log or boot log
 to the stick on:

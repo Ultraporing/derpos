@@ -1,6 +1,8 @@
 // Tasks and sleeping. Every thread that runs module code has a task_struct, named by `current`; a thread that sleeps
 // gives DerpOS's lock back (dk_sleep) and finds `current` again when it wakes. See lx_sched.h.
 #include <linux/delay.h>
+#include <linux/mm_types.h>
+#include <linux/rwsem.h>
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
 #include <linux/signal.h>
@@ -38,6 +40,10 @@ void lx_tick(void)
 // no signals, groups or process ids of their own: all tasks share one
 static struct signal_struct no_signals;
 
+// The memory of every program, as the drivers see it: one, with no areas (a program's memory is reached by address
+// through DerpOS only). Never freed; without users, so that nothing follows it later (`mmget_not_zero` says no).
+static struct mm_struct program_mm = { .mm_count = ATOMIC_INIT(1 << 30) };
+
 struct task_struct *lx_task_new(const char *name)
 {
 	struct lx_task *t = dk_alloc(sizeof(*t), 128);
@@ -46,6 +52,7 @@ struct task_struct *lx_task_new(const char *name)
 		return NULL;
 	t->task.__state = TASK_RUNNING;
 	t->task.signal = &no_signals;
+	t->task.group_leader = &t->task;
 	refcount_set(&t->task.usage, 1 << 20); // tasks of DerpOS's callers stay; kthread_stop frees a kthread's
 	t->task.pid = t->task.tgid = ++last_pid;
 	t->task.prio = t->task.normal_prio = t->task.static_prio = DEFAULT_PRIO;
@@ -75,6 +82,14 @@ void *lx_enter(void)
 	lx_softirq_start();
 	if (list_empty(&idle_tasks)) {
 		task = lx_task_new("derpos");
+		if (task) {
+			static bool ready;
+
+			if (!ready)
+				init_rwsem(&program_mm.mmap_lock);
+			ready = true;
+			task->mm = task->active_mm = &program_mm;
+		}
 	} else {
 		struct lx_task *t = list_first_entry(&idle_tasks, struct lx_task, idle);
 

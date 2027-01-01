@@ -1,5 +1,5 @@
-// What Intel's drivers (#321) ask about programs, and the parts of Linux there are no files for. The drivers see no
-// `mm_struct` of a program, so whatever would follow a program's memory says that it cannot.
+// What Intel's drivers (#321) ask about programs, and the parts of Linux there are no files for. The `mm_struct` of
+// the programs (emul/sched.c) is empty: whatever would follow a program's memory says that it cannot.
 #include <linux/anon_inodes.h>
 #include <linux/configfs.h>
 #include <linux/file.h>

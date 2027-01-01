@@ -52,6 +52,15 @@ static inline bool lx_pins_fit(u64 pinned, u64 mappable)
 {
 	return pinned <= mappable - mappable / 8;
 }
+// counts a pin of `size` bytes into `pinned` if it fits the video memory the CPU reaches (derpi915.c, derpxe.c)
+static inline bool lx_pin_visible(atomic64_t *pinned, u64 size, u64 mappable)
+{
+	if (lx_pins_fit(atomic64_add_return(size, pinned), mappable))
+		return true;
+	atomic64_sub(size, pinned);
+	return false;
+}
 struct device;
 void lx_bus_tell(struct device *dev, unsigned long what); // platform.c
+void lx_user_maps_done(void); // usermap.c
 void lx_files_reap(void); // runs the release of the files whose last reference is gone

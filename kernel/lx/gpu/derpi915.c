@@ -6,9 +6,13 @@
 #include <drm/drm_device.h>
 #include <drm/drm_file.h>
 #include <drm/drm_vma_manager.h>
+#include "gem/i915_gem_lmem.h"
 #include "gem/i915_gem_mman.h"
 #include "gem/i915_gem_object.h"
+#include "intel_memory_region.h"
 #include "gpu.h"
+
+static atomic64_t pinned_visible; // bytes of the card's memory that mappings pin
 
 // the object `i915_gem_mmap` mapped, found the way it found it; *aperture: through the aperture
 static struct drm_i915_gem_object *object_of(struct file *file, struct vm_area_struct *vma, bool *aperture)
@@ -49,8 +53,13 @@ static int pin(struct file *file, struct vm_area_struct *vma, void **cookie, uns
 		return -EACCES;
 	*account = 0;
 	error = aperture ? -ENODEV : 0;
-	// pages in system memory are charged when the object is made; those in the card's memory here
-	if (!error && !i915_gem_object_is_shmem(object)) {
+	// Pages in system memory are charged when the object is made. In the card's memory the CPU-visible size is the
+	// bound (as derpttm.c); anything else (stolen memory) is charged here.
+	if (!error && i915_gem_object_is_lmem(object)) {
+		if (!lx_pin_visible(&pinned_visible, vma->vm_end - vma->vm_start,
+				    resource_size(&object->mm.region->io)))
+			error = -ENOMEM;
+	} else if (!error && !i915_gem_object_is_shmem(object)) {
 		*account = dk_charge(vma->vm_end - vma->vm_start);
 		if (*account == ~0UL)
 			error = -ENOMEM;
@@ -61,6 +70,8 @@ static int pin(struct file *file, struct vm_area_struct *vma, void **cookie, uns
 			error = i915_gem_object_pin_pages(object);
 			i915_gem_object_unlock(object);
 		}
+		if (error && i915_gem_object_is_lmem(object))
+			atomic64_sub(vma->vm_end - vma->vm_start, &pinned_visible);
 		if (error)
 			dk_uncharge(*account, vma->vm_end - vma->vm_start);
 	}
@@ -76,6 +87,8 @@ static void unpin(struct vm_area_struct *vma, void *cookie, unsigned long accoun
 {
 	struct drm_i915_gem_object *object = cookie;
 
+	if (i915_gem_object_is_lmem(object))
+		atomic64_sub(vma->vm_end - vma->vm_start, &pinned_visible);
 	i915_gem_object_unpin_pages(object);
 	i915_gem_object_put(object);
 	dk_uncharge(account, vma->vm_end - vma->vm_start);

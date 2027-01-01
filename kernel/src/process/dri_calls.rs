@@ -2,6 +2,7 @@
 //! inside the program's system call, on the modules' processor, and give that up while they wait for the program's
 //! lock, so that the holder of the lock can call into the drivers.
 
+use super::devmap;
 use super::dri::DriFile;
 use super::*;
 
@@ -47,6 +48,22 @@ extern "sysv64" fn dk_copy_in(to: *mut u8, from: u64, length: u64) -> u64 {
 
 extern "sysv64" fn dk_copy_out(to: u64, from: *const u8, length: u64) -> u64 {
     copy(to, from.cast_mut(), length, true)
+}
+
+/// A mapping a driver made by itself (lx/gpu/usermap.c), shown in the program: shared, read and write.
+extern "sysv64" fn dk_user_map(mapping: u64, frames: *const u64, pages: u64, address: u64) -> i64 {
+    // SAFETY: the layer passes the mapping's array of one frame for each of its `pages`
+    let frames = unsafe { core::slice::from_raw_parts(frames, pages as usize) };
+    let Some(mapping) = crate::lx::dri::Mapping::adopt(mapping, frames) else { return -12 };
+    with(-14, |p| {
+        const SHARED: u64 = 1;
+        const FIXED: u64 = 0x10;
+        let flags = if address == 0 { SHARED } else { SHARED | FIXED };
+        if !p.may_map_device(address, flags, pages) {
+            return -12; // ENOMEM
+        }
+        p.map_device(address, flags, 3, true, devmap::Backing::Driver(mapping))
+    })
 }
 
 extern "sysv64" fn dk_fd_reserve(flags: u32) -> i32 {
@@ -144,6 +161,7 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_copy_in" => dk_copy_in as *const () as u64,
         "dk_copy_out" => dk_copy_out as *const () as u64,
         "dk_fd_reserve" => dk_fd_reserve as *const () as u64,
+        "dk_user_map" => dk_user_map as *const () as u64,
         "dk_fd_install" => dk_fd_install as *const () as u64,
         "dk_fd_release" => dk_fd_release as *const () as u64,
         "dk_fd_file" => dk_fd_file as *const () as u64,

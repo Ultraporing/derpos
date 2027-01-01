@@ -5,7 +5,7 @@ ccflags-y := -I$(src)/.. -I$(srctree)
 lxgpu-y := core.o gem.o dma.o files.o chardev.o misc.o dma_fence.o dma_resv.o dma_fence_array.o dma_fence_chain.o \
 	dma_fence_unwrap.o dma_buf.o sync_file.o list_sort.o scatterlist.o hdmi.o \
 	memory.o library.o system.o rtmutex.o cec.o lx_kobject.o lx_uuid.o lx_gcd.o lx_buddy.o fpu.o selftest.o fpu_test.o init.o \
-	extra.o tasks.o usermm.o platform.o lx_bsearch.o lx_sort.o lx_int_sqrt.o lx_interval_tree.o lx_maple.o lx_deflate.o \
+	extra.o tasks.o usermm.o usermap.o platform.o lx_bsearch.o lx_sort.o lx_int_sqrt.o lx_interval_tree.o lx_maple.o lx_deflate.o \
 	lx_deftree.o lx_deflate_syms.o lx_dec_lock.o lx_mempool.o lx_configfs_item.o lx_match_cpu.o lx_mipi_dsi.o string_size.o
 # as Linux builds its floating point code (CC_FLAGS_FPU)
 CFLAGS_fpu_test.o += $(CC_FLAGS_FPU)

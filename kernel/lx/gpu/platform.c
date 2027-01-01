@@ -3,6 +3,7 @@
 #include <linux/component.h>
 #include <linux/device.h>
 #include <linux/device/bus.h>
+#include <linux/kref.h>
 #include <linux/notifier.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
@@ -61,6 +62,24 @@ void lx_bus_tell(struct device *dev, unsigned long what)
 const struct bus_type platform_bus_type = { .name = "platform" };
 EXPORT_SYMBOL(platform_bus_type);
 
+// the last reference is gone: the caller's, and one the registration holds (`kobj.kref` counts them)
+static void release(struct device *dev)
+{
+	struct platform_device *pdev = to_platform_device(dev);
+
+	kfree(pdev->dev.platform_data);
+	kfree(pdev->resource);
+	kfree(pdev->dev.kobj.name);
+	kfree(pdev);
+}
+
+static void gone(struct kref *kref)
+{
+	struct device *dev = container_of(kref, struct device, kobj.kref);
+
+	dev->release(dev);
+}
+
 struct platform_device *platform_device_alloc(const char *name, int id)
 {
 	struct platform_device *pdev = kzalloc(sizeof(*pdev) + strlen(name) + 1, GFP_KERNEL);
@@ -71,6 +90,8 @@ struct platform_device *platform_device_alloc(const char *name, int id)
 	pdev->name = (char *)(pdev + 1);
 	pdev->id = id;
 	device_initialize(&pdev->dev);
+	kref_init(&pdev->dev.kobj.kref);
+	pdev->dev.release = release;
 	return pdev;
 }
 EXPORT_SYMBOL(platform_device_alloc);
@@ -97,21 +118,31 @@ int platform_device_add(struct platform_device *pdev)
 						     : dev_set_name(&pdev->dev, "%s.%d", pdev->name, pdev->id);
 
 	pdev->dev.bus = &platform_bus_type;
-	return error ? error : device_add(&pdev->dev);
+	if (!error)
+		error = device_add(&pdev->dev);
+	if (!error)
+		kref_get(&pdev->dev.kobj.kref);
+	return error;
 }
 EXPORT_SYMBOL(platform_device_add);
 
 void platform_device_put(struct platform_device *pdev)
 {
-	if (!pdev)
-		return;
-	device_unregister(&pdev->dev); // takes it off the lists; it was never added if `platform_device_add` failed
-	kfree(pdev->dev.platform_data);
-	kfree(pdev->resource);
-	kfree(pdev->dev.kobj.name);
-	kfree(pdev);
+	if (!IS_ERR_OR_NULL(pdev))
+		kref_put(&pdev->dev.kobj.kref, gone);
 }
 EXPORT_SYMBOL(platform_device_put);
+
+// takes the device off the bus and drops the caller's reference
+void platform_device_unregister(struct platform_device *pdev)
+{
+	if (IS_ERR_OR_NULL(pdev))
+		return;
+	device_unregister(&pdev->dev);
+	platform_device_put(pdev); // the registration's
+	platform_device_put(pdev); // the caller's
+}
+EXPORT_SYMBOL(platform_device_unregister);
 
 // ---- what there is not: descriptions of devices that firmware would give, and the register maps built on them. A
 // driver that needs one is told so (xe: the microcontroller of add-in cards that it reaches over I2C).

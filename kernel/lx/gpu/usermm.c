@@ -63,15 +63,6 @@ void unlock_page(struct page *page)
 }
 EXPORT_SYMBOL(unlock_page);
 
-// A driver that maps a file into the calling program by itself (i915's old mmap ioctl, of chips up to Tiger Lake): the
-// drivers cannot change a program's address space. Programs map objects through the card's file instead.
-unsigned long vm_mmap(struct file *file, unsigned long address, unsigned long length, unsigned long protection,
-		      unsigned long flags, unsigned long offset)
-{
-	return -ENODEV;
-}
-EXPORT_SYMBOL(vm_mmap);
-
 // as mm/util.c: a file that describes its mapping instead of making it
 int compat_vma_mmap_prepare(struct file *file, struct vm_area_struct *vma)
 {

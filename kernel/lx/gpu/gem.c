@@ -9,6 +9,8 @@
 #include <linux/slab.h>
 #include <linux/swap.h>
 #include <linux/vmalloc.h>
+#include <linux/uio.h>
+#include <linux/uaccess.h>
 #include "derp.h"
 #include "gpu.h"
 
@@ -67,7 +69,43 @@ static int shmem_mmap(struct file *file, struct vm_area_struct *vma)
 	return 0;
 }
 
-static const struct file_operations shmem_fops = { .mmap = shmem_mmap };
+// i915's PWRITE writes an object that has no pages yet through its file: from a program's memory, or the kernel's
+static ssize_t shmem_write_iter(struct kiocb *at, struct iov_iter *from)
+{
+	struct file *file = at->ki_filp;
+	loff_t size = i_size_read(file_inode(file));
+	size_t done = 0, count;
+
+	if (!iter_is_ubuf(from) && !(iov_iter_is_kvec(from) && from->nr_segs == 1))
+		return -EINVAL;
+	if (at->ki_pos < 0 || at->ki_pos > size)
+		return -EINVAL;
+	count = min_t(u64, iov_iter_count(from), size - at->ki_pos);
+	while (done < count) {
+		size_t offset = at->ki_pos & ~PAGE_MASK;
+		size_t chunk = min(count - done, PAGE_SIZE - offset);
+		struct page *page = shmem_read_mapping_page(file->f_mapping, at->ki_pos >> PAGE_SHIFT);
+		unsigned long left = 0;
+
+		if (IS_ERR(page))
+			return done ? done : PTR_ERR(page);
+		if (iter_is_ubuf(from))
+			left = copy_from_user(page_address(page) + offset, from->ubuf + from->iov_offset, chunk);
+		else
+			memcpy(page_address(page) + offset, from->kvec->iov_base + from->iov_offset, chunk);
+		put_page(page);
+		chunk -= left;
+		from->iov_offset += chunk;
+		from->count -= chunk;
+		at->ki_pos += chunk;
+		done += chunk;
+		if (left)
+			return done ? done : -EFAULT;
+	}
+	return done;
+}
+
+static const struct file_operations shmem_fops = { .mmap = shmem_mmap, .write_iter = shmem_write_iter };
 static int shmem_mmap(struct file *file, struct vm_area_struct *vma);
 
 struct file *shmem_file_setup(const char *name, loff_t size, unsigned long flags)

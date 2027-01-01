@@ -74,13 +74,13 @@ const NVIDIA: &[&str] = &[
 /// says itself which devices are its own.
 const INTEL: &[&str] = &[
     "lxgpu",
-    "lxintel",
     "drm_panel_orientation_quirks",
     "i2c-core",
     "i2c-algo-bit",
     "drm",
     "drm_kms_helper",
     "derpkms",
+    "lxintel",
     "drm_panel_backlight_quirks",
     "backlight",
     "hwmon",
@@ -249,13 +249,14 @@ fn kms() -> Option<Kms> {
     }
 }
 
-/// The PCI vendor whose functions `load_only` keeps from the drivers, 0: none. Never cleared: the set it loaded is not
+/// The PCI vendor whose display functions `load_only` keeps from the drivers, 0: none. Never cleared: the set it loaded is not
 /// used to drive anything.
 static WITHHELD: AtomicU16 = AtomicU16::new(0);
 
-/// Whether the functions of this vendor are kept from the drivers (`dk_pci_taken`).
-pub fn withheld(vendor: u16) -> bool {
-    WITHHELD.load(Ordering::Acquire) == vendor
+/// Whether the function of this vendor and class is kept from the drivers (`dk_pci_taken`): only a display function,
+/// so that the vendor's network cards and other parts stay with their drivers.
+pub fn withheld(vendor: u16, class: u8) -> bool {
+    class == 0x03 && WITHHELD.load(Ordering::Acquire) == vendor
 }
 
 /// Loads every module of the set, once per start of the system; nothing is run yet.

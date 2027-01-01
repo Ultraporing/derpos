@@ -71,16 +71,20 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 EXPORT_SYMBOL(drm_client_setup);
 
 // i915 and xe set a client up only through Linux's frame buffer console, which is not built: DerpOS's client attaches
-// to the device of the first card file itself.
+// to the first card node itself that takes a client (a card without displays takes none).
 static void attach(void)
 {
-	long opened = lx_dri_open(0);
-	struct file *file = (struct file *)opened;
+	unsigned int minor;
 
-	if (IS_ERR_VALUE(opened))
-		return;
-	drm_client_setup(((struct drm_file *)file->private_data)->minor->dev, NULL);
-	lx_file_put(file);
+	for (minor = 0; minor < 64 && !lx_kms.ready; minor++) {
+		long opened = lx_dri_open(minor);
+		struct file *file = (struct file *)opened;
+
+		if (IS_ERR_VALUE(opened))
+			continue;
+		drm_client_setup(((struct drm_file *)file->private_data)->minor->dev, NULL);
+		lx_file_put(file);
+	}
 }
 
 int lx_kms_ready(void)

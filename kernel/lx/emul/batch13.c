@@ -40,7 +40,6 @@ LX(void, dma_unmap_sg_attrs, (struct device *dev, struct scatterlist *sg, int ne
 LX(int, __auxiliary_driver_register, (void *drv, void *owner, const char *modname)) { return -ENODEV; }
 LX(void, auxiliary_driver_unregister, (void *drv)) { }
 LX(void *, platform_device_register_full, (const void *info)) { return ERR_PTR(-ENODEV); }
-LX(void, platform_device_unregister, (void *pdev)) { }
 LX(int, pci_reset_function, (struct pci_dev *dev)) { return -ENOTTY; }
 LX(int, usb_cdc_wdm_register, (void *intf, void *ep, int bufsize, int use_ncm, void *manage_power)) { return -ENODEV; }
 LX(int, pldmfw_flash_image, (void *context, const void *fw, void *extack)) { return -EOPNOTSUPP; }
