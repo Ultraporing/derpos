@@ -75,6 +75,9 @@ pub const DEVICE: &str = "pci:v00001AF4d00001050";
 /// An AMD card's PCI name starts with this; which of them amdgpu drives it says itself.
 pub const AMD_DEVICE: &str = "pci:v00001002";
 
+/// NVIDIA's PCI name starts with this; its cards also have functions (audio, USB) that are not the display.
+pub const NVIDIA_DEVICE: &str = "pci:v000010DE";
+
 /// The driver sets a machine can have.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Set {
@@ -84,6 +87,15 @@ pub enum Set {
 }
 
 impl Set {
+    /// Is a GPU among `devices` (their PCI names) that this set drives?
+    fn present(self, devices: &[String]) -> bool {
+        devices.iter().any(|d| match self {
+            Set::Virtio => d.starts_with(DEVICE),
+            Set::Amd => d.starts_with(AMD_DEVICE),
+            Set::Nvidia => d.starts_with(NVIDIA_DEVICE) && d.contains("bc03"),
+        })
+    }
+
     fn modules(self) -> &'static [&'static str] {
         match self {
             Set::Virtio => VIRTIO,
@@ -100,6 +112,12 @@ const MAX_MODES: usize = 256;
 pub fn owns(name: &str) -> bool {
     let name = name.strip_suffix(".ko").unwrap_or(name);
     VIRTIO.contains(&name) || AMD.contains(&name) || NVIDIA.contains(&name)
+}
+
+/// Is the module `name` (with or without `.ko`) in a set for a GPU that is among `devices`?
+pub fn serves(name: &str, devices: &[String]) -> bool {
+    let name = name.strip_suffix(".ko").unwrap_or(name);
+    [Set::Virtio, Set::Amd, Set::Nvidia].into_iter().any(|s| s.modules().contains(&name) && s.present(devices))
 }
 
 /// `struct lx_kms_mode` (lx/derp.h).

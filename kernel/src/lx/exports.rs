@@ -15,7 +15,7 @@ const HEADER: usize = 16;
 
 extern "sysv64" fn dk_log(text: *const u8, length: usize) {
     // SAFETY: the module's promise; drivers are kernel code
-    let bytes = unsafe { core::slice::from_raw_parts(text, length.min(1024)) };
+    let bytes = unsafe { core::slice::from_raw_parts(text, length.min(16 * 1024)) };
     crate::println!("{}", alloc::string::String::from_utf8_lossy(bytes));
 }
 

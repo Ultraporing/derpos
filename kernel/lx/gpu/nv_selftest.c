@@ -98,7 +98,10 @@ static void test_proc_tree(void)
 	check(proc_create_data("value", 0444, dir, &test_proc, &value) != NULL, "a /proc file");
 	length = lx_proc_read("driver/derp-test/value", text, 8192);
 	check(length == 5600 && !memcmp(text + 5592, "     42\n", 8), "reading a /proc file");
-	proc_remove(dir);
+	check(proc_create_single_data("single", 0444, dir, test_show, &value) != NULL, "a /proc file of one show");
+	length = lx_proc_read("driver/derp-test/single", text, 8192);
+	check(length == 5600, "reading a /proc file of one show");
+	check(!remove_proc_subtree("driver/derp-test", NULL), "remove_proc_subtree");
 	check(lx_proc_read("driver/derp-test/value", text, 8192) == -ENOENT, "a removed /proc folder");
 	kfree(text);
 }
@@ -131,7 +134,19 @@ static void test_memory(void)
 	free_pages(address, 1);
 	// no program calls: there is no memory to pin
 	check(pin_user_pages(PAGE_SIZE, 1, FOLL_WRITE, pages) == -EFAULT, "pin without a program");
-	check(!find_vma(current->mm, 0), "find_vma without mappings");
+	check(!find_vma(current->mm, 0), "find_vma finds nothing");
+}
+
+static void test_long_text(void)
+{
+	char *word = kzalloc(601, GFP_KERNEL), *text;
+
+	if (word)
+		memset(word, 'x', 600);
+	text = word ? kasprintf(GFP_KERNEL, "<%s>", word) : NULL;
+	check(text && strlen(text) == 602 && text[601] == '>', "a long text is not cut");
+	kfree(text);
+	kfree(word);
 }
 
 static void test_library(void)
@@ -173,6 +188,7 @@ void lx_nv_selftest(void)
 	test_files();
 	test_memory();
 	test_library();
+	test_long_text();
 	test_devices();
 	pr_info("nvidia layer: %u of %u checks ok\n", checks - failures, checks);
 }

@@ -9,7 +9,10 @@ work=$(cd "$1" && pwd)
 out=$(mkdir -p "$2" && cd "$2" && pwd)
 run=$work/NVIDIA-Linux-x86_64-$VERSION.run
 url=https://download.nvidia.com/XFree86/Linux-x86_64/$VERSION/NVIDIA-Linux-x86_64-$VERSION.run
-[ -f "$run" ] || { wget -q -O "$run.part" "$url" && mv "$run.part" "$run"; }
+if [ ! -f "$run" ]; then
+    wget -q -O "$run.part" "$url" || { rm -f "$run.part"; echo "download failed: $url"; exit 1; }
+    mv "$run.part" "$run"
+fi
 echo "$SHA256  $run" | sha256sum -c - >/dev/null || { rm -f "$run"; echo "wrong checksum of $url"; exit 1; }
 rm -rf "$work/nvrun"
 sh "$run" --extract-only --target "$work/nvrun" >/dev/null

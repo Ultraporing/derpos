@@ -240,9 +240,8 @@ pub fn update(base: &str) -> Result<String, String> {
     }
     let mut failed = false;
     let devices = devices();
-    // the GPU drivers come as one set, for a machine that has a GPU they drive
-    let has_gpu = devices.iter().any(|d| d.starts_with(gpu::DEVICE) || d.starts_with(gpu::AMD_DEVICE));
-    let fits = |name: &str, fits: bool| if gpu::owns(name) { has_gpu } else { fits };
+    // the GPU drivers come as sets, each for a machine that has a GPU it drives
+    let fits = |name: &str, fits: bool| if gpu::owns(name) { gpu::serves(name, &devices) } else { fits };
     let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices, &fits, &mut |name| {
         let file = get(name, MAX_MODULE).ok();
         failed |= file.is_none();
@@ -292,6 +291,13 @@ fn usb_selftest() -> bool {
         && glob(b"usb:v0B95p1790d*dc*dsc*dp*icFFiscFFip00in*", names[0].as_bytes())
 }
 
+/// A GPU set is fetched for its own card only: NVIDIA's for an NVIDIA display, not for the card's audio function.
+fn sets_selftest() -> bool {
+    let card = [String::from("pci:v000010DEd00002702sv00001043sd00008888bc03sc00i00")];
+    let audio = [String::from("pci:v000010DEd000022BBsv00001043sd00008888bc04sc03i00")];
+    gpu::serves("nvidia.ko", &card) && !gpu::serves("amdgpu.ko", &card) && !gpu::serves("nvidia.ko", &audio)
+}
+
 fn builtin_selftest() -> bool {
     let devices = [String::from("pci:v00008086d0000100Esv00001AF4sd00001100bc02sc00i00")];
     let (here, gone): (&[u8], &[u8]) = (b"pci:v00008086d0000100Esv*sd*bc*sc*i*", b"pci:v000010ECd*sv*sd*bc*sc*i*");
@@ -321,5 +327,6 @@ pub fn selftest() -> bool {
         && valid_name("via-rhine.ko")
         && !valid_name("../e1000e.ko")
         && builtin_selftest()
+        && sets_selftest()
         && usb_selftest()
 }

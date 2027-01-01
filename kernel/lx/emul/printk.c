@@ -4,18 +4,21 @@
 #include <linux/device.h>
 #include <linux/netdevice.h>
 #include <linux/net.h>
+#include <linux/slab.h>
 #include <linux/string.h>
 #include "derp.h"
 
+// the text goes into `text` as far as there is room; `length` counts all of it
 struct line {
-	char text[256];
-	unsigned int length;
+	char *text;
+	size_t room, length;
 };
 
 static void put(struct line *line, char c)
 {
-	if (line->length < sizeof(line->text))
-		line->text[line->length++] = c;
+	if (line->length < line->room)
+		line->text[line->length] = c;
+	line->length++;
 }
 
 static void field(struct line *line, const char *text, int length, int width, bool left, char fill)
@@ -114,7 +117,7 @@ static void format(struct line *line, const char *f, va_list args)
 
 			if (!text)
 				text = "(null)";
-			while ((precision < 0 || length < precision) && text[length] && length < 200)
+			while ((precision < 0 || length < precision) && text[length])
 				length++;
 			field(line, text, length, width, left, ' ');
 			break;
@@ -158,94 +161,109 @@ static void format(struct line *line, const char *f, va_list args)
 	}
 }
 
+int vsnprintf(char *to, size_t room, const char *text, va_list args)
+{
+	struct line line = { .text = to };
+
+	if (room > INT_MAX) // a length that went below zero: nothing is written, as in Linux
+		room = 0;
+	line.room = room ? room - 1 : 0;
+	format(&line, text, args);
+	if (room)
+		to[line.length < line.room ? line.length : line.room] = 0;
+	return line.length;
+}
+
 int snprintf(char *to, size_t room, const char *text, ...)
 {
-	struct line line;
 	va_list args;
-	size_t copied;
+	int length;
 
-	line.length = 0;
 	va_start(args, text);
-	format(&line, text, args);
+	length = vsnprintf(to, room, text, args);
 	va_end(args);
-	if (room) {
-		copied = line.length < room - 1 ? line.length : room - 1;
-		memcpy(to, line.text, copied);
-		to[copied] = 0;
-	}
-	return line.length;
+	return length;
 }
 
 int sprintf(char *to, const char *text, ...)
 {
-	struct line line;
 	va_list args;
+	int length;
 
-	line.length = 0;
 	va_start(args, text);
-	format(&line, text, args);
+	length = vsnprintf(to, INT_MAX, text, args);
 	va_end(args);
-	memcpy(to, line.text, line.length);
-	to[line.length] = 0;
-	return line.length;
+	return length;
 }
 
 int scnprintf(char *to, size_t room, const char *text, ...)
 {
-	struct line line;
 	va_list args;
-	size_t copied;
+	size_t length;
 
-	line.length = 0;
 	va_start(args, text);
-	format(&line, text, args);
+	length = vsnprintf(to, room, text, args);
 	va_end(args);
-	if (!room)
+	if (!room || room > INT_MAX)
 		return 0;
-	copied = line.length < room - 1 ? line.length : room - 1;
-	memcpy(to, line.text, copied);
-	to[copied] = 0;
-	return copied;
+	return length < room - 1 ? length : room - 1;
 }
 
 void ethtool_sprintf(u8 **data, const char *text, ...)
 {
 }
 
+static void prefixed(struct line *line, const char *who, const char *text, va_list args)
+{
+	if (who) {
+		field(line, who, strlen(who), 0, false, ' ');
+		put(line, ':');
+		put(line, ' ');
+	}
+	format(line, text, args);
+}
+
+// one message for the log, "who: " in front if given; a long one is formatted a second time into memory of its size
+static int say(const char *who, const char *text, va_list args)
+{
+	char own[256], *longer = NULL;
+	struct line line = { .text = own, .room = sizeof(own) };
+	size_t length, skip;
+	va_list again;
+
+	va_copy(again, args);
+	prefixed(&line, who, text, args);
+	if (line.length > line.room) {
+		longer = kmalloc(line.length, GFP_ATOMIC);
+		if (longer) {
+			line = (struct line){ .text = longer, .room = line.length };
+			prefixed(&line, who, text, again);
+		}
+	}
+	va_end(again);
+	length = line.length < line.room ? line.length : line.room;
+	if (length && line.text[length - 1] == '\n')
+		length--;
+	// a level given as an argument ("%sNVLink") is only here now
+	for (skip = 0; skip + 1 < length && line.text[skip] == KERN_SOH_ASCII; skip += 2)
+		;
+	dk_log(line.text + skip, length - skip);
+	kfree(longer);
+	return length;
+}
+
 int _printk(const char *text, ...)
 {
-	unsigned int skip;
-	struct line line;
 	va_list args;
+	int length;
 
-	line.length = 0;
 	// the level, "\001" and one character
 	while (text[0] == KERN_SOH_ASCII && text[1])
 		text += 2;
 	va_start(args, text);
-	format(&line, text, args);
+	length = say(NULL, text, args);
 	va_end(args);
-	if (line.length && line.text[line.length - 1] == '\n')
-		line.length--;
-	// a level given as an argument ("%sNVLink") is only here now
-	for (skip = 0; skip + 1 < line.length && line.text[skip] == KERN_SOH_ASCII; skip += 2)
-		;
-	dk_log(line.text + skip, line.length - skip);
-	return line.length;
-}
-
-static void say(const char *who, const char *text, va_list args)
-{
-	struct line line;
-
-	line.length = 0;
-	field(&line, who, strlen(who), 0, false, ' ');
-	put(&line, ':');
-	put(&line, ' ');
-	format(&line, text, args);
-	if (line.length && line.text[line.length - 1] == '\n')
-		line.length--;
-	dk_log(line.text, line.length);
+	return length;
 }
 
 #define SAYS(name, type, who)                        \
@@ -305,22 +323,6 @@ SAYS(netdev_emerg, struct net_device, of->name)
 SAYS(netdev_alert, struct net_device, of->name)
 SAYS(netdev_crit, struct net_device, of->name)
 
-int vsnprintf(char *to, size_t room, const char *text, va_list args)
-{
-	struct line line;
-	size_t copied;
-
-	line.length = 0;
-	format(&line, text, args);
-	if (room) {
-		copied = line.length < room - 1 ? line.length : room - 1;
-		memcpy(to, line.text, copied);
-		to[copied] = 0;
-	}
-	return line.length;
-}
-
-// a text longer than the line vsnprintf formats in is cut there
 char *kvasprintf(gfp_t flags, const char *text, va_list args)
 {
 	va_list again;

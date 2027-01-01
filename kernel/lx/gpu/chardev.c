@@ -88,15 +88,12 @@ long lx_file_seek(struct file *file, long offset, int whence)
 #define MAP_BASE (1UL << 32)
 
 struct lx_map {
-	struct list_head list; // all mappings, for find_vma
 	struct vm_area_struct vma;
 	unsigned long pages;
 	unsigned long *frames;
 	bool pinned;
 	unsigned long account; // the program charged for the pin
 };
-
-static LIST_HEAD(maps);
 
 // every mapping is a `struct lx_map`, so its page at `address` can be named
 vm_fault_t vmf_insert_pfn_prot(struct vm_area_struct *vma, unsigned long address, unsigned long pfn,
@@ -142,25 +139,17 @@ int vm_insert_page(struct vm_area_struct *vma, unsigned long address, struct pag
 }
 EXPORT_SYMBOL(vm_insert_page);
 
+// DerpOS picks a mapping's address only after the driver set it up, so the drivers do not know where any mapping lies:
+// a lookup by address fails rather than name a wrong one
 struct vm_area_struct *find_vma_intersection(struct mm_struct *mm, unsigned long start, unsigned long end)
 {
-	struct vm_area_struct *best = NULL;
-	struct lx_map *map;
-
-	// the lowest mapping of this program that ends above `start`
-	list_for_each_entry(map, &maps, list) {
-		struct vm_area_struct *vma = &map->vma;
-
-		if (vma->vm_mm == mm && vma->vm_end > start && (!best || vma->vm_start < best->vm_start))
-			best = vma;
-	}
-	return best && best->vm_start < end ? best : NULL;
+	return NULL;
 }
 EXPORT_SYMBOL(find_vma_intersection);
 
 struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long address)
 {
-	return find_vma_intersection(mm, address, ULONG_MAX);
+	return NULL;
 }
 EXPORT_SYMBOL(find_vma);
 
@@ -226,7 +215,6 @@ void lx_map_close(void *mapping)
 {
 	struct lx_map *map = mapping;
 
-	list_del(&map->list);
 	if (map->pinned)
 		unpin_object(&map->vma, map->account);
 	if (map->vma.vm_ops && map->vma.vm_ops->close)
@@ -312,7 +300,6 @@ long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, 
 	if (!map)
 		return -ENOMEM;
 	map->pages = length >> PAGE_SHIFT;
-	INIT_LIST_HEAD(&map->list);
 	map->frames = kvcalloc(map->pages, sizeof(*map->frames), GFP_KERNEL);
 	if (!map->frames) {
 		kfree(map);
@@ -326,7 +313,6 @@ long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, 
 	map->vma.vm_pgoff = pgoff;
 	map->vma.vm_file = get_file(file);
 	map->vma.vm_mm = current->mm;
-	list_add(&map->list, &maps);
 	error = file->f_op->mmap(file, &map->vma); // checks that this client may map the object there
 	if (error) {
 		map->vma.vm_ops = NULL;

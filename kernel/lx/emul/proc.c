@@ -13,7 +13,11 @@ struct proc_dir_entry {
 	struct proc_dir_entry *parent;
 	const struct proc_ops *ops; // NULL: a folder or a link
 	void *data;
+	int (*show)(struct seq_file *, void *); // a file that is one `show`, without `ops`
 	const char *link;
+	loff_t size;
+	kuid_t uid;
+	kgid_t gid;
 	char name[];
 };
 
@@ -94,6 +98,55 @@ struct proc_dir_entry *proc_create_data(const char *name, umode_t mode, struct p
 }
 EXPORT_SYMBOL(proc_create_data);
 
+struct proc_dir_entry *proc_mkdir(const char *name, struct proc_dir_entry *parent)
+{
+	return add(name, parent);
+}
+EXPORT_SYMBOL(proc_mkdir);
+
+struct proc_dir_entry *proc_mkdir_data(const char *name, umode_t mode, struct proc_dir_entry *parent, void *data)
+{
+	struct proc_dir_entry *entry = add(name, parent);
+
+	if (entry)
+		entry->data = data;
+	return entry;
+}
+EXPORT_SYMBOL(proc_mkdir_data);
+
+struct proc_dir_entry *proc_create(const char *name, umode_t mode, struct proc_dir_entry *parent,
+				   const struct proc_ops *ops)
+{
+	return proc_create_data(name, mode, parent, ops, NULL);
+}
+EXPORT_SYMBOL(proc_create);
+
+struct proc_dir_entry *proc_create_single_data(const char *name, umode_t mode, struct proc_dir_entry *parent,
+					       int (*show)(struct seq_file *, void *), void *data)
+{
+	struct proc_dir_entry *entry = add(name, parent);
+
+	if (entry) {
+		entry->show = show;
+		entry->data = data;
+	}
+	return entry;
+}
+EXPORT_SYMBOL(proc_create_single_data);
+
+void proc_set_size(struct proc_dir_entry *entry, loff_t size)
+{
+	entry->size = size;
+}
+EXPORT_SYMBOL(proc_set_size);
+
+void proc_set_user(struct proc_dir_entry *entry, kuid_t uid, kgid_t gid)
+{
+	entry->uid = uid;
+	entry->gid = gid;
+}
+EXPORT_SYMBOL(proc_set_user);
+
 struct proc_dir_entry *proc_symlink(const char *name, struct proc_dir_entry *parent, const char *to)
 {
 	struct proc_dir_entry *entry = add(name, parent);
@@ -132,6 +185,18 @@ void remove_proc_entry(const char *name, struct proc_dir_entry *parent)
 }
 EXPORT_SYMBOL(remove_proc_entry);
 
+int remove_proc_subtree(const char *name, struct proc_dir_entry *parent)
+{
+	struct proc_dir_entry *entry, *dir = folder_of(parent, &name);
+
+	entry = dir ? child(dir, name, strlen(name)) : NULL;
+	if (!entry)
+		return -ENOENT;
+	proc_remove(entry);
+	return 0;
+}
+EXPORT_SYMBOL(remove_proc_subtree);
+
 // the text of an entry (its path without /proc/); every file the drivers make is a seq_file, read into kernel memory
 ssize_t lx_proc_read(const char *path, char *buffer, size_t size)
 {
@@ -144,20 +209,22 @@ ssize_t lx_proc_read(const char *path, char *buffer, size_t size)
 	ssize_t result = -ENOMEM;
 
 	entry = dir ? child(dir, path, strlen(path)) : NULL;
-	if (!entry || !entry->ops || !entry->ops->proc_open)
+	if (!entry || !(entry->show || (entry->ops && entry->ops->proc_open)))
 		result = -ENOENT;
 	else if (inode && file)
 		result = 0;
 	if (!result) {
 		inode->i_private = entry->data;
-		result = entry->ops->proc_open(inode, file);
+		result = entry->show ? single_open(file, entry->show, entry->data) : entry->ops->proc_open(inode, file);
 	}
 	if (!result) {
 		iocb.ki_filp = file;
 		iter = (struct iov_iter){ .iter_type = ITER_KVEC, .data_source = READ, .kvec = &into, .nr_segs = 1,
 					  .count = size };
 		result = seq_read_iter(&iocb, &iter);
-		if (entry->ops->proc_release)
+		if (entry->show)
+			single_release(inode, file);
+		else if (entry->ops->proc_release)
 			entry->ops->proc_release(inode, file);
 	}
 	kfree(file);

@@ -137,7 +137,9 @@ this machine from a folder on a web server and writes them to `/drivers/` of the
 next start. Nothing about the server is trusted: only `https://` is used, the manifest must verify against the key
 in the kernel with a serial above the installed one (no roll-back), and size and SHA-256 of every module must match.
 Modules are written first and the manifest last, so an interrupted update leaves a set that does not verify and
-loads nothing. Not yet done: running it by itself at start and on hot plug, and a server that the project hosts.
+loads nothing. The GPU drivers are fetched as sets, each for a machine with its card (NVIDIA's for a display
+function of vendor 10DE). Not yet done: running it by itself at start and on hot plug, and a server that the project
+hosts.
 Without a key in the image nothing is loaded from disk.
 
     derptool drivers keygen <dir>                         # once; driver.key stays offline, driver-key.bin is public
