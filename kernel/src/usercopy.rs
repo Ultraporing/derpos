@@ -182,7 +182,7 @@ pub fn read_slice<T: Plain>(address: u64, out: &mut [T]) {
     check(address, length);
     let out = out.as_mut_ptr().cast::<u8>();
     // SAFETY: a range of the program that the caller checked; `out` is kernel memory of that length, plain values
-    reach(address, length, false, |from, at, n| unsafe { cross(from, out.add(at), n) });
+    reach(address, length, false, true, |from, at, n| unsafe { cross(from, out.add(at), n) });
 }
 
 /// Writes `data` to the program's memory at `address`.
@@ -194,7 +194,7 @@ pub fn write_slice<T: Plain>(address: u64, data: &[T]) {
     check(address, length);
     let data = data.as_ptr().cast::<u8>();
     // SAFETY: a range of the program that the caller checked; `data` is kernel memory of that length
-    reach(address, length, true, |to, at, n| unsafe { cross(data.add(at), to, n) });
+    reach(address, length, true, true, |to, at, n| unsafe { cross(data.add(at), to, n) });
 }
 
 pub fn read<T: Plain>(address: u64) -> T {
@@ -204,7 +204,7 @@ pub fn read<T: Plain>(address: u64) -> T {
     let out = value.as_mut_ptr().cast::<u8>();
     // SAFETY: a checked range of the program; the value has its size, and any bytes are a `T`
     unsafe {
-        reach(address, size_of::<T>(), false, |from, at, n| cross(from, out.add(at), n));
+        reach(address, size_of::<T>(), false, true, |from, at, n| cross(from, out.add(at), n));
         value.assume_init()
     }
 }
@@ -226,7 +226,7 @@ pub fn fill(address: u64, byte: u8, length: usize) {
         return;
     }
     check(address, length);
-    reach(address, length, true, |to, _, n| {
+    reach(address, length, true, true, |to, _, n| {
         let keys = open();
         // SAFETY: a range of the program that the caller checked; DF is clear in the kernel
         unsafe {
@@ -290,7 +290,7 @@ macro_rules! user_atomic {
             #[inline(always)]
             fn run<R>(self, write: bool, operation: impl FnOnce(&$atomic) -> R) -> R {
                 let (mut operation, mut result) = (Some(operation), None);
-                reach(self.0, size_of::<$int>(), write, |word, _, _| {
+                reach(self.0, size_of::<$int>(), write, true, |word, _, _| {
                     let Some(operation) = operation.take() else { return };
                     let keys = open();
                     // SAFETY: a checked word of the program, shared with its threads only atomically
@@ -302,6 +302,18 @@ macro_rules! user_atomic {
                     (None, Some(operation)) => operation(&<$atomic>::new(0)),
                     (None, None) => unreachable!(),
                 }
+            }
+
+            /// `load` without asking a driver, as under a spin lock: None if the word is not there just now.
+            pub fn try_load(self, order: Ordering) -> Option<$int> {
+                let mut value = None;
+                reach(self.0, size_of::<$int>(), false, false, |word, _, _| {
+                    let keys = open();
+                    // SAFETY: as `run`
+                    value = Some(unsafe { &*(word as *const $atomic) }.load(order));
+                    close(keys);
+                });
+                value
             }
 
             pub fn load(self, order: Ordering) -> $int {

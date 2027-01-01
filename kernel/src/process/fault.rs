@@ -1,6 +1,7 @@
 //! A CPU exception of a user thread: the stack grows, a tracer stops it, the program's handler gets it, or the
 //! program ends.
 
+use super::revoke::Resolved;
 use super::*;
 
 /// A CPU exception in user mode: a Windows program gets it as a structured exception, a Linux program with a handler
@@ -23,11 +24,20 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
         // a page fault below the stack of a Linux program is the stack growing; one in a page a driver took back
         // is resolved by the driver
         let faulted = (frame.vector == 14).then(|| p.revocable_fault(address, &mut frame.error)).flatten();
-        if faulted == Some(false) && !p.windows {
+        if faulted == Some(Resolved::Again) {
+            // the driver is busy: the instruction faults again; meanwhile the lock is free, signals are delivered and
+            // an ending program ends
+            p.own.unlock();
+            task::yield_now();
+            cpu::cli();
+            frame.error = 0; // the way back takes this slot for a flag to clear
+            return killed(frame);
+        }
+        if faulted == Some(Resolved::Refused) && !p.windows {
             code = exit_code_of(frame.vector, frame.error); // SIGBUS if the driver had no page
         }
-        let grown =
-            faulted == Some(true) || !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
+        let grown = faulted == Some(Resolved::There)
+            || !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
         // a traced thread stops first (its maker holds the lock until a new one has its record)
         if !grown && !p.windows && p.own.traced.load(Ordering::Acquire) != 0 {
             p.own.unlock();

@@ -1,6 +1,7 @@
 //! Threads and futexes.
 
 use super::*;
+use crate::sync::Guard;
 
 impl Process {
     /// Lets the other threads of the program run for a moment.
@@ -70,10 +71,13 @@ impl Process {
         let mut let_go = Vec::new(); // dropped after the lock
         {
             // under one lock with the comparison, as for a wait
-            let mut waiters = FUTEX.lock();
-            if expected.is_some_and(|e| usercopy::UserU32::at(address).load(Ordering::Relaxed) != e) {
-                return EAGAIN;
-            }
+            let mut waiters = match expected {
+                Some(expected) => match self.lock_compared(address, expected) {
+                    Ok(waiters) => waiters,
+                    Err(error) => return error,
+                },
+                None => FUTEX.lock(),
+            };
             for waiter in waiters.iter_mut().filter(|w| w.key == from && !w.woken) {
                 if woken < wake {
                     waiter.woken = true;
@@ -94,6 +98,25 @@ impl Process {
         (woken + if expected.is_some() { moved } else { 0 }) as i64
     }
 
+    /// The lock of the waiters, taken with the word at `address` seen to hold `expected`. A driver's page may be gone
+    /// by then, and cannot be asked for under a spin lock: then it is faulted in again first.
+    fn lock_compared(&mut self, address: u64, expected: u32) -> Result<Guard<'static, Vec<Waiter>>, i64> {
+        loop {
+            let waiters = FUTEX.lock();
+            match usercopy::UserU32::at(address).try_load(Ordering::Relaxed) {
+                Some(value) if value == expected => return Ok(waiters),
+                Some(_) => return Err(EAGAIN),
+                None => drop(waiters),
+            }
+            if !self.accessible(address, 4, false) {
+                return Err(EFAULT);
+            }
+            if self.interrupted() {
+                return Err(EINTR);
+            }
+        }
+    }
+
     /// futex wait: sleeps while the word at `address` still has the value `expected`.
     /// `timeout` is a user pointer to a timespec or 0; `absolute` says what it means.
     pub(super) fn futex_wait(
@@ -108,7 +131,7 @@ impl Process {
         if address % 4 != 0 || !self.accessible(address, 4, false) {
             return EFAULT;
         }
-        if usercopy::UserU32::at(address).load(Ordering::Relaxed) != expected as u32 {
+        if usercopy::UserU32::at(address).try_load(Ordering::Relaxed).is_some_and(|v| v != expected as u32) {
             return EAGAIN;
         }
         let mut deadline = None;
@@ -137,10 +160,10 @@ impl Process {
         {
             // the value is compared and the waiter entered under the lock `futex_wake` takes: a thread that changes
             // the word and wakes in between would otherwise find no waiter, and this one would wait for good (#73)
-            let mut waiters = FUTEX.lock();
-            if usercopy::UserU32::at(address).load(Ordering::Relaxed) != expected as u32 {
-                return EAGAIN;
-            }
+            let mut waiters = match self.lock_compared(address, expected as u32) {
+                Ok(waiters) => waiters,
+                Err(error) => return error,
+            };
             waiters.push(Waiter { key, ticket, woken: false, memory });
         }
         let deadline = deadline.map(|d| self.left_over().unwrap_or(d));

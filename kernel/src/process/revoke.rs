@@ -19,7 +19,8 @@ const KEPT: u64 = KEY | DEVICE | DEVICE_RO | REVOCABLE;
 /// A bit of a page fault's error code the CPU never sets: the driver had no page for the address (SIGBUS).
 pub(super) const NO_PAGE: u64 = 1 << 40;
 /// How often a page is asked for that was taken away again before it could be used, and how long the kernel waits for
-/// a driver that is busy (the program's own faults wait as long as it takes, as on Linux).
+/// a driver that is busy (the program's own faults wait as long as it takes, as on Linux). A handler that takes long
+/// to bring a page is not held against it.
 const ATTEMPTS: u32 = 64;
 const BUSY_MOST_TICKS: u64 = 2 * cpu::TIMER_HZ;
 
@@ -35,9 +36,25 @@ impl Patience {
     }
 
     pub(super) fn goes_on(&mut self, found: Faulted) -> bool {
-        self.took += u32::from(matches!(found, Faulted::There));
-        self.took <= ATTEMPTS && cpu::ticks() < self.until
+        match found {
+            Faulted::There => {
+                self.took += 1;
+                self.took <= ATTEMPTS
+            }
+            _ => cpu::ticks() < self.until,
+        }
     }
+}
+
+/// What a program's own fault in a revocable page came to.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Resolved {
+    /// Go on.
+    There,
+    /// The driver was busy: the instruction faults again, after signals had their turn.
+    Again,
+    /// The program may not, or the driver has no page (the error code then says SIGBUS).
+    Refused,
 }
 
 /// A page as a copy for a driver finds it (`Process::seen`).
@@ -56,20 +73,29 @@ pub(super) enum Seen {
 
 /// Runs `work` on the program's `[address, address + length)`, which the caller checked: at once and whole where no
 /// driver has pages in any program, else as `held` does.
-pub fn reach(address: u64, length: usize, write: bool, mut work: impl FnMut(*mut u8, usize, usize)) {
+/// False if a part was left out (`held`); `fault` false: no driver is asked, as under a spin lock.
+pub fn reach(
+    address: u64,
+    length: usize,
+    write: bool,
+    fault: bool,
+    mut work: impl FnMut(*mut u8, usize, usize),
+) -> bool {
     if LIVE.load(Ordering::Acquire) == 0 {
         work(address as *mut u8, 0, length);
+        true
     } else {
-        held(address, length, write, work);
+        held(address, length, write, fault, work)
     }
 }
 
 /// Runs `work` for each page of the program's `[address, address + length)` with a pointer to its bytes, where a
 /// driver may take pages back meanwhile: a revocable page is reached through its frame with interrupts off, so that
 /// the zap's shootdown, and with it the reuse of the frame, waits until the bytes are across. A page that was taken
-/// back is faulted in first; one that cannot be had is left out. `work` gets the offset and the number of bytes.
-fn held(address: u64, length: usize, write: bool, mut work: impl FnMut(*mut u8, usize, usize)) {
-    let mut done = 0;
+/// back is faulted in first (if `fault`); one that cannot be had is left out, and the result is false then. `work` gets
+/// the offset and the number of bytes.
+fn held(address: u64, length: usize, write: bool, fault: bool, mut work: impl FnMut(*mut u8, usize, usize)) -> bool {
+    let (mut done, mut whole) = (0, true);
     while done < length {
         let at = address + done as u64;
         let here = (PAGE - at % PAGE).min((length - done) as u64) as usize;
@@ -93,12 +119,14 @@ fn held(address: u64, length: usize, write: bool, mut work: impl FnMut(*mut u8, 
             if there || revocable.is_none() {
                 break;
             }
-            if !interrupts || !patience.goes_on(Faulted::There) || !refault(page, write) {
+            if !fault || !interrupts || !patience.goes_on(Faulted::There) || !refault(page, write) {
+                whole = false;
                 break;
             }
         }
         done += here;
     }
+    whole
 }
 
 /// Faults in a page of the calling program, under its lock.
@@ -146,8 +174,13 @@ impl View {
     }
 
     /// Which pages of the mapping the program still has through this view.
-    fn kept(&self) -> Vec<bool> {
-        VIEWS.lock().get(&self.0).map_or_else(Vec::new, |shape| shape.slots.iter().map(|s| !s.is_null()).collect())
+    fn kept(&self) -> Option<Vec<bool>> {
+        let views = VIEWS.lock();
+        let slots = &views.get(&self.0)?.slots;
+        let mut kept = Vec::new();
+        kept.try_reserve_exact(slots.len()).ok()?;
+        kept.extend(slots.iter().map(|s| !s.is_null()));
+        Some(kept)
     }
 
     /// The pages `[first, first + count)` of the mapping are no longer the program's.
@@ -247,7 +280,10 @@ impl Process {
     /// A view of the revocable pages at `start`, which `mapping` backs. A fork passes its parent's view: a page the
     /// parent gave up (another mapping lies there, perhaps of another buffer) is not this mapping's in the child.
     pub(super) fn view_of(&mut self, mapping: u64, start: u64, pages: u64, parent: Option<&View>) -> Option<Arc<View>> {
-        let kept = parent.map(View::kept);
+        let kept = match parent {
+            Some(parent) => Some(parent.kept()?),
+            None => None,
+        };
         let mut slots = Vec::new();
         slots.try_reserve_exact(pages as usize).ok()?;
         for i in 0..pages {
@@ -294,9 +330,23 @@ impl Process {
             match self.fault_in(page) {
                 Faulted::Nothing => return None,
                 found if !patience.goes_on(found) => return None,
-                Faulted::Again => task::yield_now(),
+                Faulted::Again => self.wait_unlocked(),
                 Faulted::There => {}
             }
+        }
+    }
+
+    /// Lets others run with the program's lock given up: what keeps a driver busy may be waiting for it.
+    fn wait_unlocked(&self) {
+        let own = self.own.clone();
+        let me = task::current_tid();
+        let mine = me != 0 && own.holder.load(Ordering::Relaxed) == me;
+        if mine {
+            own.unlock();
+        }
+        task::yield_now();
+        if mine {
+            own.lock();
         }
     }
 
@@ -320,9 +370,8 @@ impl Process {
         }
     }
 
-    /// A page fault of the program in a revocable page. `None`: not one. `Some(true)`: go on. `Some(false)`: the
-    /// program may not, or the driver has no page (the error code then says SIGBUS).
-    pub(super) fn revocable_fault(&mut self, address: u64, error: &mut u64) -> Option<bool> {
+    /// A page fault of the program in a revocable page. `None`: not one.
+    pub(super) fn revocable_fault(&mut self, address: u64, error: &mut u64) -> Option<Resolved> {
         if !self.user_address(address) || *error & 32 != 0 {
             return None;
         }
@@ -339,20 +388,18 @@ impl Process {
             if allowed {
                 cpu::tlb::flush_local(page, 1);
             }
-            return Some(allowed);
+            return Some(if allowed { Resolved::There } else { Resolved::Refused });
         }
         if entry & NONE != 0 || write && entry & HAD_WRITE == 0 || fetch && entry & HAD_EXECUTE == 0 {
-            return Some(false);
+            return Some(Resolved::Refused);
         }
-        match self.fault_in(page) {
-            Faulted::There => {}
-            // the driver is busy: the program runs into the fault again, and signals reach it meanwhile
-            Faulted::Again => task::yield_now(),
+        Some(match self.fault_in(page) {
+            Faulted::There => Resolved::There,
+            Faulted::Again => Resolved::Again,
             Faulted::Nothing => {
                 *error |= NO_PAGE;
-                return Some(false);
+                Resolved::Refused
             }
-        }
-        Some(true)
+        })
     }
 }

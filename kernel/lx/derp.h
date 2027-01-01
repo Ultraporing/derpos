@@ -86,10 +86,10 @@ unsigned long lx_user_mm(void); // the `mm` of `current` for the two above (emul
 // The memory of programs (src/process/mm.rs). The calling program's `mm_struct`, or 0.
 unsigned long dk_mm_current(void);
 int dk_mm_set(unsigned long mm); // the calling program's from now on; -1 if it has one or there is no program
-// for the `count` (at most 512) pages from `address`: `wants` says 1 the page is needed, 2 for writing; gets the frame
-// with 1 there, 2 writable, or 0. 0, -EFAULT, -EPERM or -ENOMEM.
 void dk_mm_lock(unsigned long mm); // the program's memory stands still until dk_mm_unlock
 void dk_mm_unlock(unsigned long mm);
+// for the `count` (at most 512) pages from `address`: `wants` says 1 the page is needed, 2 for writing; gets the frame
+// with 1 there, 2 writable, or 0. 0, -EFAULT, -EPERM or -ENOMEM.
 long dk_mm_pages(unsigned long mm, unsigned long address, unsigned long count, unsigned long *wants,
 		 unsigned long struct_size);
 // Mappings of driver files in programs (src/process/revoke.rs): page `index` of `mapping` is now `frame` (with its
