@@ -17,7 +17,7 @@ pub fn run(args: &[String]) -> i32 {
         scratch: "wayland",
         folder: "out",
         work_gib: 8,
-        transfer_mib: 96,
+        transfer_mib: 192,
         packages: "e2fsprogs",
         memory_mib: 4096,
     };

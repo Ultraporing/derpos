@@ -29,7 +29,8 @@ pub fn g_gui_wayland(r: &mut R) {
             "expect:wayland: button 272 up",
             "key:c",
             "expect:wayland: burst served",
-            "expect:wayland: selection cleared",
+            // the source goes: the clipboard keeps the text
+            "expect:wayland: kept 'copied as text/plain",
             // Caps Lock switched while the terminal has the keyboard: the window hears it when it gets it back
             "move:600,400",
             "click",
@@ -54,6 +55,15 @@ pub fn g_gui_wayland(r: &mut R) {
             "move:512,72",
             "click",
             "expect:wayland: closed after",
+            // the clipboard is one with that of Windows programs and of the terminal
+            "type:run winstd.exe clipboard get",
+            "expect:clipboard: got 'copied as text/plain",
+            "type:run winstd.exe clipboard set derpwindows",
+            "expect:clipboard: set true",
+            "wait:1",
+            "key:shift-insert",
+            "key:ret",
+            "new:derpwindows",
         ],
     );
     r.check("desktop: a Wayland client's window gets keys, pointer, clipboard and a new size", ok);
@@ -61,7 +71,7 @@ pub fn g_gui_wayland(r: &mut R) {
     let mut steps = steps.to_vec();
     steps.extend(["expect:wayland hostile: client limit"]);
     let (done, out) = r.gui("hostile", Some(&udisk), &steps);
-    let all = out.contains("wayland hostile: 12 of 12 refused")
+    let all = out.contains("wayland hostile: 19 of 19 refused")
         && out.contains("wayland hostile: pipe as pool true")
         && [
             "flood and a cut file true",
@@ -114,11 +124,50 @@ fn unmodified(r: &mut R) {
         "click",
         "expect:lvgl: window closed",
         "wait:1",
-        "type:run 32/wl-copy derpclip &",
+        // a popup menu over the window's edge, dismissed by a click elsewhere
+        "type:run 64/weston-stacking",
+        "expect:gui: program window 3 opened",
+        "wait:3",
+        "move:300,250",
+        "rclick",
+        "expect:wayland: popup placed",
+        "wait:2",
+        "shot:weston-popup",
+        "move:900,600",
+        "click",
+        "expect:wayland: popup dismissed",
+        "move:347,73",
+        "click",
+        "expect:gui: program window 3 closed",
+        "wait:1",
+        // a flower dragged to another place
+        "type:run 32/weston-dnd",
+        "expect:gui: program window 4 opened",
+        "wait:3",
+        "move:256,160",
+        "wait:1",
+        "down",
+        "wait:1",
+        "move:280,220",
+        "move:300,270",
+        "wait:1",
+        "shot:weston-dnd",
+        "up",
+        "expect:wayland: dropped",
+        "expect:wayland: drag finished",
+        "move:459,73",
+        "click",
+        "expect:gui: program window 4 closed",
+        "wait:1",
+        // pasted once from wl-copy, which ends; then from the clipboard
+        "type:run 32/wl-copy -o derpclip &",
         "wait:4",
+        "type:run 64/wl-paste",
+        "new:derpclip",
+        "wait:3",
         "type:run 64/wl-paste",
         "new:derpclip",
     ];
     let works = !image.is_file() || r.gui("programs", Some(&image), &steps).0;
-    r.check("desktop: unmodified Weston, LVGL and wl-clipboard programs, 32 and 64 bit", works);
+    r.check("desktop: unmodified Weston (popup, drag and drop), LVGL and wl-clipboard programs, 32 and 64 bit", works);
 }

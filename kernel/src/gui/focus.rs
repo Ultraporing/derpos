@@ -24,6 +24,7 @@ pub(super) const LEFT_ALT: u16 = 0x38;
 const WIN_KEYS: [u16; 2] = [0x15B, 0x15C];
 const ESC_PS2: u16 = 0x01;
 const ESC_USB: u16 = 0x29;
+const INSERT: u16 = 0x152;
 
 /// A chord of the desktop used Alt (Alt+Tab): letting Alt go is then no tap for the menu bar. Kept by the hook, which
 /// sees the keys in their order (the desktop may read Alt's press only after Tab was taken).
@@ -136,6 +137,18 @@ impl Desktop<'_> {
         input::set_focus(target);
     }
 
+    /// Shift+Insert or Ctrl+Shift+V over a terminal pastes the clipboard: true if the key did that.
+    fn paste_chord(&mut self, key: &crate::input::KeyEvent) -> bool {
+        let ctrl_v = key.mods.has(Mods::CTRL | Mods::SHIFT) && key.typed() == Some('\x16');
+        let insert = key.mods.has(Mods::SHIFT) && crate::input::codes::set1(key) == INSERT;
+        if !key.pressed || !(ctrl_v || insert) || self.key_window().is_some() {
+            return false;
+        }
+        let Some(App::Terminal(n)) = self.windows.last().map(|w| w.app) else { return false };
+        self.paste_into_terminal(n);
+        true
+    }
+
     /// Reads the events of the desktop. Bounded, so that a flood of pointer reports cannot stop the redraws.
     /// True if there were any.
     pub(super) fn read_input(&mut self) -> bool {
@@ -154,7 +167,8 @@ impl Desktop<'_> {
                         super::native_keys::track(id, &key);
                     }
                     self.menu_key_event(&key);
-                    if let Some(c) = key.typed() {
+                    if self.paste_chord(&key) {
+                    } else if let Some(c) = key.typed() {
                         self.alt_held = key.mods.has(Mods::ALT) && !key.mods.has(Mods::ALTGR);
                         self.ctrl_letter = super::native_keys::ctrl_letter(&key);
                         self.key(c);

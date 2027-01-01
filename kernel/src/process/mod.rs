@@ -114,7 +114,7 @@ pub use statfs::encode_space;
 pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
-pub use wayland::Server as Wayland;
+pub use wayland::{Image, Pointer, Server as Wayland, World, over_pixel};
 
 use crate::cpu::Frame;
 use crate::sync::Lock;
@@ -201,6 +201,11 @@ struct OpenFile {
 }
 
 impl OpenFile {
+    /// An end of a pipe the kernel made.
+    fn of_pipe(end: PipeEnd) -> OpenFile {
+        OpenFile { pipe: Some(end), path: String::new(), ..OpenFile::no_handle() }
+    }
+
     /// Stands in `stdio` for a standard handle a Windows program was started without: neither a file nor the terminal.
     fn no_handle() -> OpenFile {
         let (path, data, at) = (NO_HANDLE_PATH.into(), Arc::default(), Arc::default());

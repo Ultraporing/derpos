@@ -24,6 +24,7 @@ const DEVICE: u32 = 14;
 const SOURCE: u32 = 15;
 const POOL: u32 = 16;
 const FIRST_BUFFER: u32 = 17;
+const SUBCOMPOSITOR: u32 = 30;
 const TEXT: &str = "text/plain;charset=utf-8";
 
 pub fn run(argument: Option<&str>) {
@@ -43,9 +44,10 @@ fn globals(c: &mut Connection) -> Result<bool, String> {
     c.send(Message::new(1, 0).uint(SYNC));
     let wanted = [
         ("wl_compositor", 4, COMPOSITOR),
+        ("wl_subcompositor", 1, SUBCOMPOSITOR),
         ("wl_shm", 1, SHM),
         ("wl_seat", 5, SEAT),
-        ("xdg_wm_base", 2, WM_BASE),
+        ("xdg_wm_base", 3, WM_BASE),
         ("wl_data_device_manager", 3, DATA_MANAGER),
     ];
     let mut bound = 0;
@@ -113,7 +115,7 @@ fn window() -> Result<(), String> {
     let pool = wire::Memory::new(8 << 20).ok_or("no shared memory")?;
     c.send_with(Message::new(SHM, 0).uint(POOL).uint(8 << 20), pool.file);
     let mut window = Window { size: (320, 200), buffer: 0, pool, keys: 0, locked: 0 };
-    let mut offer = 0;
+    let (mut offer, mut gone) = (0, false);
     loop {
         let event = c.receive()?;
         let mut args = event.args();
@@ -158,9 +160,13 @@ fn window() -> Result<(), String> {
             }
             (DEVICE, 0) => offer = args.uint(),
             (DEVICE, 5) => match args.uint() {
-                0 if offer != 0 => println!("wayland: selection cleared"),
                 0 => {}
-                _ => paste(&mut c, offer)?,
+                // the source is gone: the clipboard keeps its text, which the server offers now
+                _ if gone => kept(&mut c, offer)?,
+                _ => {
+                    paste(&mut c, offer)?;
+                    gone = true;
+                }
             },
             (SOURCE, 1) => {
                 let mime = args.string();
@@ -200,6 +206,15 @@ fn paste(c: &mut Connection, offer: u32) -> Result<(), String> {
     burst(c, offer)?;
     // the source goes: this client, which has the keyboard, is told that there is nothing to paste
     c.send(Message::new(SOURCE, 1));
+    Ok(())
+}
+
+/// Reads what the server offers once the source of the selection is gone.
+fn kept(c: &mut Connection, offer: u32) -> Result<(), String> {
+    let (read, write) = wire::pipe().ok_or("no pipe")?;
+    c.send_with(Message::new(offer, 1).string(TEXT), write);
+    wire::close(write);
+    println!("wayland: kept '{}'", String::from_utf8_lossy(&wire::read_all(read)));
     Ok(())
 }
 

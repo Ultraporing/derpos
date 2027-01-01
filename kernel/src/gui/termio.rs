@@ -24,6 +24,9 @@ impl Term {
     }
 }
 
+/// The most characters one paste types into a terminal.
+const PASTE: usize = 4096;
+
 impl Desktop<'_> {
     /// Runs a command line of the desktop itself on the worker task (`reboot` and `shutdown` on the desktop's CPU).
     pub(super) fn start_command(&mut self, line: String) {
@@ -124,6 +127,14 @@ impl Desktop<'_> {
             }
         }
         input::send_char(target, c);
+    }
+
+    /// Types the clipboard's text (Ctrl+Shift+V, Shift+Insert), as much of it as a line editor takes at once.
+    pub(super) fn paste_into_terminal(&mut self, n: usize) {
+        let Some(text) = crate::clipboard::get() else { return };
+        for c in text.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).take(PASTE) {
+            self.type_in_terminal(n, c);
+        }
     }
 
     /// A program opened in the file browser runs in the topmost terminal window, on a thread of its own; its file

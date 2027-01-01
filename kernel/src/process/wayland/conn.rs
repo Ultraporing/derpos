@@ -2,6 +2,9 @@
 //! every count is bounded, a broken message ends the connection, and nothing here waits for the client.
 
 use super::data::Source;
+use super::popup::Positioner;
+use super::region::Region;
+use super::seat::Cursor;
 use super::shm::{Buffer, Pool};
 use super::surface::Surface;
 use super::wire::{self, Args, Event, Fault};
@@ -32,18 +35,21 @@ pub enum Object {
     Pool(Pool),
     Buffer(Buffer),
     Surface(alloc::boxed::Box<Surface>),
-    Region,
+    Region(Region),
+    Subcompositor,
+    /// `wl_subsurface` of the surface with this id.
+    Subsurface(u32),
     Seat(u32),
     Pointer,
     Keyboard,
     Output,
     WmBase,
-    Positioner,
+    Positioner(Positioner),
     /// `xdg_surface` of the surface with this id.
     XdgSurface(u32),
     /// `xdg_toplevel` and `xdg_popup` of the surface with this id.
     Toplevel(u32),
-    Popup,
+    Popup(u32),
     DecorationManager,
     Decoration,
     DataManager,
@@ -51,6 +57,8 @@ pub enum Object {
     DataDevice,
     /// A `wl_data_offer` of the selection with this serial number.
     DataOffer(u64),
+    /// A `wl_data_offer` of the drag with this number.
+    DragOffer(u64),
 }
 
 /// What a request needs from the other clients.
@@ -58,9 +66,35 @@ pub enum Wish {
     /// `wl_data_device.set_selection` with this source (None: nothing).
     Select(Option<u32>),
     /// `wl_data_offer.receive`: the selection `serial` as `mime` into the pipe.
-    Receive { serial: u64, mime: String, into: OpenFile },
+    Receive {
+        serial: u64,
+        mime: String,
+        into: OpenFile,
+    },
     /// The selection's source was destroyed.
     SourceGone(u32),
+    /// `wl_data_device.start_drag` with a press that holds.
+    Drag {
+        source: Option<u32>,
+        icon: Option<u32>,
+    },
+    /// The target of the drag `serial` wants `mime` (empty: nothing).
+    Accept {
+        serial: u64,
+        mime: String,
+    },
+    Actions {
+        serial: u64,
+        taken: (u32, u32),
+    },
+    ReceiveDragged {
+        serial: u64,
+        mime: String,
+        into: OpenFile,
+    },
+    Finish {
+        serial: u64,
+    },
 }
 
 enum Out {
@@ -93,8 +127,20 @@ pub struct Conn {
     /// The surface with the keyboard, and the one the pointer is in.
     pub focus: Option<u32>,
     pub pointed: Option<u32>,
+    /// The pointer buttons held, and the serial and surface of the last press.
+    pub held: u32,
+    pub press: Option<(u32, u32)>,
+    pub cursor: Option<Cursor>,
+    /// Surfaces that are popups, in the order they were made.
+    pub popups: Vec<u32>,
+    /// The screen without the taskbar.
+    pub work: (i32, i32),
+    /// The pixels of the pictures kept for this program (compose.rs).
+    pub pixels: Arc<AtomicUsize>,
     pub modifiers: super::seat::Modifiers,
     pub seat_version: u32,
+    /// The version of `wl_data_device_manager` the client bound.
+    pub data_version: u32,
     /// A data device was made: it is told the selection.
     pub new_device: bool,
     /// The connection is to be closed (after what waits was sent).
@@ -102,7 +148,7 @@ pub struct Conn {
 }
 
 impl Conn {
-    pub fn new(end: PipeEnd, account: Arc<AtomicU64>) -> Conn {
+    pub fn new(end: PipeEnd, account: Arc<AtomicU64>, pixels: Arc<AtomicUsize>) -> Conn {
         let mut objects = BTreeMap::new();
         objects.insert(1, Object::Display);
         Conn {
@@ -117,8 +163,15 @@ impl Conn {
             wishes: Vec::new(),
             focus: None,
             pointed: None,
+            held: 0,
+            press: None,
+            cursor: None,
+            popups: Vec::new(),
+            work: (0, 0),
+            pixels,
             modifiers: Default::default(),
             seat_version: 1,
+            data_version: 1,
             new_device: false,
             dead: false,
         }
@@ -206,6 +259,7 @@ impl Conn {
     /// Reads what the client sent and handles the complete messages.
     pub fn read(&mut self, world: &World) {
         let mut taken = 0;
+        self.work = (world.screen.0, world.screen.1 - world.taskbar);
         while !self.dead && taken < ROUND {
             let (data, _, passed) = self.end.pipe.take_passed(ROUND - taken, false);
             if let Some(passed) = passed {

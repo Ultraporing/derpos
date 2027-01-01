@@ -22,7 +22,7 @@ fn buffer(c: &mut Connection, words: [u32; 5]) {
 
 type Case = (&'static str, fn(&mut Connection));
 
-const CASES: [Case; 12] = [
+const CASES: [Case; 19] = [
     ("length 4", |c| c.send_bytes(&[3, 0, 0, 0, 0, 0, 4, 0], None)),
     ("length 65535", |c| c.send_bytes(&[3, 0, 0, 0, 0, 0, 0xFF, 0xFF], None)),
     ("unknown object", |c| c.send(Message::new(999, 0))),
@@ -35,7 +35,63 @@ const CASES: [Case; 12] = [
     ("negative offset", |c| buffer(c, [u32::MAX - 3, 16, 16, 64, 1])),
     ("stride too small", |c| buffer(c, [0, 64, 64, 4, 1])),
     ("not a buffer", |c| c.send(Message::new(SURFACE, 1).uint(SHM).uint(0).uint(0))),
+    ("subsurface of itself", |c| c.send(subsurface(NEW, SURFACE, SURFACE))),
+    ("subsurface loop", |c| {
+        c.send(Message::new(COMPOSITOR, 0).uint(NEW));
+        c.send(subsurface(NEW + 1, NEW, SURFACE));
+        c.send(subsurface(NEW + 2, SURFACE, NEW));
+    }),
+    ("subsurfaces too deep", |c| {
+        let mut parent = SURFACE;
+        for i in 0..12 {
+            c.send(Message::new(COMPOSITOR, 0).uint(NEW + 2 * i));
+            c.send(subsurface(NEW + 2 * i + 1, NEW + 2 * i, parent));
+            parent = NEW + 2 * i;
+        }
+    }),
+    ("empty positioner", |c| {
+        c.send(Message::new(WM_BASE, 1).uint(NEW));
+        popup(c, XDG_SURFACE, NEW);
+    }),
+    ("popup of nothing", |c| {
+        positioner(c, NEW);
+        popup(c, 0, NEW);
+    }),
+    ("second role", |c| {
+        window_of(c);
+        c.send(Message::new(SEAT, 0).uint(NEW));
+        c.send(Message::new(NEW, 0).uint(0).uint(SURFACE).uint(0).uint(0));
+    }),
+    ("surface before its role object", |c| {
+        window_of(c);
+        c.send(Message::new(SURFACE, 0));
+    }),
 ];
+
+fn subsurface(new: u32, surface: u32, parent: u32) -> Message {
+    Message::new(SUBCOMPOSITOR, 1).uint(new).uint(surface).uint(parent)
+}
+
+/// Makes the client's surface a window.
+fn window_of(c: &mut Connection) {
+    c.send(Message::new(WM_BASE, 2).uint(XDG_SURFACE).uint(SURFACE));
+    c.send(Message::new(XDG_SURFACE, 1).uint(TOPLEVEL));
+}
+
+/// A positioner with a size and an anchor.
+fn positioner(c: &mut Connection, id: u32) {
+    c.send(Message::new(WM_BASE, 1).uint(id));
+    c.send(Message::new(id, 1).uint(50).uint(50));
+    c.send(Message::new(id, 2).uint(0).uint(0).uint(1).uint(1));
+}
+
+/// A popup on a surface of its own, over `parent` (an `xdg_surface`).
+fn popup(c: &mut Connection, parent: u32, positioner: u32) {
+    window_of(c);
+    c.send(Message::new(COMPOSITOR, 0).uint(NEW + 10));
+    c.send(Message::new(WM_BASE, 2).uint(NEW + 11).uint(NEW + 10));
+    c.send(Message::new(NEW + 11, 2).uint(NEW + 12).uint(parent).uint(positioner));
+}
 
 pub fn run() {
     let mut refused = 0;

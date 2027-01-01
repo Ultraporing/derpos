@@ -97,6 +97,11 @@ impl Desktop<'_> {
                 }
             }
             canvas.clip(None);
+            if let App::Native(id) = window.app {
+                for (picture, x, y) in self.wayland.popups(id) {
+                    self.canvas.blend(x, y, picture);
+                }
+            }
         }
 
         self.browser.draw_menu(&mut self.canvas, (self.x, self.y));
@@ -127,6 +132,7 @@ impl Desktop<'_> {
         if let Some(login) = &self.login {
             login.draw(&mut self.canvas);
         }
+        self.draw_dragged();
         self.draw_pointer();
         self.canvas.present();
     }

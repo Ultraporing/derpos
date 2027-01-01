@@ -234,6 +234,8 @@ impl Desktop<'_> {
         if core::mem::replace(&mut self.shown_pointer, picture) != picture {
             trace::line(&alloc::format!("gui: pointer {}", picture.name()));
         }
-        self.canvas.cursor(self.x, self.y, picture);
+        if picture != Pointer::Arrow || !self.draw_client_pointer() {
+            self.canvas.cursor(self.x, self.y, picture);
+        }
     }
 }
