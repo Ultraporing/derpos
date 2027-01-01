@@ -418,6 +418,7 @@ pub const FIRMWARE: Group = Group {
     heavy: false,
     weight: 20,
     checks: &[
+        "firmware: NVIDIA's own files come only from a folder the user makes",
         "firmware: the device that wants some is listed, nothing else, nothing installed",
         "firmware: all groups are listed with their size",
         "firmware: an untrusted server and an unknown name give nothing",

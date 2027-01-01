@@ -4,6 +4,8 @@
 CONFIG_64BIT=y
 # CONFIG_SMP is not set
 CONFIG_PRINTK=y
+# the /proc entries of drivers (emul/proc.c); NVIDIA's modules are built with the same configuration (nvidia.sh)
+CONFIG_PROC_FS=y
 CONFIG_BUG=y
 CONFIG_MODULES=y
 CONFIG_PCI=y

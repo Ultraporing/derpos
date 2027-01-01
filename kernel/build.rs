@@ -37,7 +37,13 @@ const GPU_DRIVERS: &[&str] = &[
     "amdxcp",
     "amdgpu",
     "derpttm",
+    // what only NVIDIA's open modules need (#328)
+    "lxnv",
 ];
+
+/// NVIDIA's open modules (`derptool lxbuild nvidia`): embedded only from the folder `DERP_LX_NVIDIA` names, for tests
+/// and private builds; released images hold nothing of NVIDIA's.
+const NVIDIA_DRIVERS: &[&str] = &["nvidia", "nvidia-modeset", "nvidia-drm", "nvidia-uvm"];
 
 const DRIVERS: &[&str] = &[
     "e1000",
@@ -169,7 +175,14 @@ fn main() {
         let link: Vec<&str> = ["link-arg=/NOENTRY"].into_iter().chain(exports.iter().map(String::as_str)).collect();
         user_dll("userland/windows/dsound", dll, &link, (target, sysroot));
     }
-    for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_LX_USB", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
+    for name in [
+        "DERP_LX_MODULES",
+        "DERP_LX_BUILTIN",
+        "DERP_LX_USB",
+        "DERP_DRIVER_KEY",
+        "DERP_DRIVER_MIN_SERIAL",
+        "DERP_LX_NVIDIA",
+    ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     if std::env::var_os("CARGO_FEATURE_LINUX_DRIVERS").is_none() {
@@ -180,14 +193,18 @@ fn main() {
     let builtin = std::env::var("DERP_LX_BUILTIN").unwrap_or_else(|_| [DRIVERS, GPU_DRIVERS].concat().join(","));
     let mut wanted: Vec<String> = vec![String::from("emul.ko"), String::from("probe.ko")];
     wanted.extend(builtin.split(',').filter(|n| !n.is_empty()).map(|n| format!("{n}.ko")));
-    for name in &wanted {
-        let module = PathBuf::from(&from).join(name);
+    let nvidia = std::env::var("DERP_LX_NVIDIA").ok().filter(|p| !p.is_empty());
+    let extra = nvidia.iter().flat_map(|folder| NVIDIA_DRIVERS.iter().map(move |name| (folder, format!("{name}.ko"))));
+    for (folder, name) in wanted.iter().map(|name| (&from, name.clone())).chain(extra) {
+        let module = PathBuf::from(folder).join(&name);
         println!("cargo:rerun-if-changed={}", module.display());
-        let copied = std::fs::copy(&module, out.join(name));
+        let copied = std::fs::copy(&module, out.join(&name));
         assert!(copied.is_ok(), "{} is missing: run `derptool lxbuild` (or lx/build.sh)", module.display());
     }
     let mut list = String::from("pub static BUILTIN: &[(&str, &[u8])] = &[\n");
-    for name in builtin.split(',').filter(|n| !n.is_empty()) {
+    let embedded =
+        builtin.split(',').filter(|n| !n.is_empty()).chain(nvidia.iter().flat_map(|_| NVIDIA_DRIVERS.iter().copied()));
+    for name in embedded {
         list += &format!("    (\"{name}.ko\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.ko\"))),\n");
     }
     list += "];\n";

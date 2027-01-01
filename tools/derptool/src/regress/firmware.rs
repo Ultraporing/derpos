@@ -156,15 +156,20 @@ fn run(r: &mut R, extra: Vec<String>, tls: &Tls, firmware: &str) {
     let folders = s.c("ls");
     s.c("umount");
     let selftest = s.c("selftest");
+    let folder_only = s.c("firmware get nvidia");
     let o = r.boot(extra, s.list);
 
+    r.check(
+        "firmware: NVIDIA's own files come only from a folder the user makes",
+        has_all(&o[folder_only], &["only from a folder", "lxbuild nvidia-firmware"]),
+    );
     r.check(
         "firmware: the device that wants some is listed, nothing else, nothing installed",
         o[wanted].contains("derptest") && o[wanted].contains("not installed") && !o[wanted].contains("amdgpu"),
     );
     r.check(
         "firmware: all groups are listed with their size",
-        has_all(&o[all], &["r8169", "tg3", "amdgpu", "i915", "xe", "nouveau", "MiB"]),
+        has_all(&o[all], &["r8169", "tg3", "amdgpu", "i915", "xe", "nouveau", "nvidia", "MiB"]),
     );
     r.check(
         "firmware: an untrusted server and an unknown name give nothing",

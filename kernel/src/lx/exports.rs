@@ -15,7 +15,7 @@ const HEADER: usize = 16;
 
 extern "sysv64" fn dk_log(text: *const u8, length: usize) {
     // SAFETY: the module's promise; drivers are kernel code
-    let bytes = unsafe { core::slice::from_raw_parts(text, length.min(1024)) };
+    let bytes = unsafe { core::slice::from_raw_parts(text, length.min(16 * 1024)) };
     crate::println!("{}", alloc::string::String::from_utf8_lossy(bytes));
 }
 
@@ -189,8 +189,8 @@ extern "sysv64" fn dk_pci_msix(index: u32, entry: u32) -> i32 {
 extern "sysv64" fn dk_pci_taken(index: u32) -> i32 {
     // of the virtio devices only the GPU is for the Linux drivers: DerpOS drives the others
     let id = function(index).map_or(!0, |f| f.read(0));
-    // and `lxmod gpu` loads amdgpu only to test the layer: a card in the machine is left alone
-    let tested = id & 0xFFFF == 0x1002 && super::gpu::amd_withheld();
+    // and `lxmod gpu` or `lxmod nvidia` load their drivers only to test them: a card in the machine is left alone
+    let tested = super::gpu::withheld(id as u16);
     i32::from(tested || (id & 0xFFFF == 0x1AF4 && id >> 16 != 0x1050))
 }
 
@@ -297,6 +297,7 @@ pub fn address(name: &str) -> Option<u64> {
             let other = super::threads::address(name)
                 .or_else(|| super::usbdk::address(name))
                 .or_else(|| super::firmware::address(name))
+                .or_else(|| super::nv::address(name))
                 .or_else(|| super::hw::address(name));
             return other.or_else(|| crate::process::dri_address(name));
         }

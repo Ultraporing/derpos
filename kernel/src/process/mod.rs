@@ -95,7 +95,7 @@ pub fn device_bits_selftest() -> bool {
 pub use binsh::program as builtin_shell;
 pub(crate) use dri::{screen_changing, screen_lost};
 #[cfg(feature = "linux-drivers")]
-pub use dri_calls::address as dri_address;
+pub use dri_calls::{address as dri_address, with_page};
 pub use i386::syscall32;
 pub use jobs::{
     answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,

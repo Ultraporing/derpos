@@ -405,6 +405,11 @@ unsafe fn take_frame(heap: &mut Heap, from: u64) -> Option<usize> {
 /// # Safety
 /// `frame` came from `alloc_frame`, is not freed yet and no CPU has a translation that reaches it for a program.
 pub unsafe fn free_frame(frame: u64) {
+    // a driver still reaches it: it comes back when the driver lets go (lx/nv.rs)
+    #[cfg(feature = "linux-drivers")]
+    if crate::lx::nv::keeps(frame) {
+        return;
+    }
     let block = phys::ptr::<Block>(frame);
     let mut heap = HEAP.lock();
     heap.available += FRAME;

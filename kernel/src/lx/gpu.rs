@@ -1,4 +1,4 @@
-//! Linux's DRM drivers as the display (#321): virtio-gpu or amdgpu with the DRM core, loaded as modules like the network
+//! Linux's DRM drivers as the display (#321) and NVIDIA's modules (#328): virtio-gpu or amdgpu with the DRM core, loaded as modules like the network
 //! drivers (from the image, else from the signed set of the boot volume), and DerpOS's in-kernel DRM client
 //! (lx/gpu/kms.c) that gives DerpOS a framebuffer. Loaded on request (`display linux`), never twice.
 
@@ -10,7 +10,7 @@ use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU16, Ordering};
 
 /// The sets of modules, each in the order they are loaded: each needs only the layer and those before it (lx/build.sh
 /// checks the order of the whole list, which both are parts of).
@@ -52,23 +52,55 @@ const AMD: &[&str] = &[
     "amdgpu",
     "derpttm",
 ];
+/// NVIDIA's open modules (#328) with what they sit on; the four of NVIDIA are built by `derptool lxbuild nvidia`, never
+/// part of an image unless the builder asks for it (`DERP_LX_NVIDIA`), else from a signed set of the boot volume.
+const NVIDIA: &[&str] = &[
+    "lxgpu",
+    "drm_panel_orientation_quirks",
+    "i2c-core",
+    "drm",
+    "drm_kms_helper",
+    "derpkms", // its `drm_client_setup`, which nvidia-drm calls
+    "drm_panel_backlight_quirks",
+    "backlight",
+    "drm_display_helper",
+    "lxnv",
+    "nvidia",
+    "nvidia-modeset",
+    "nvidia-drm",
+    "nvidia-uvm",
+];
 /// The virtio-gpu, as the start of its PCI name.
 pub const DEVICE: &str = "pci:v00001AF4d00001050";
 /// An AMD card's PCI name starts with this; which of them amdgpu drives it says itself.
 pub const AMD_DEVICE: &str = "pci:v00001002";
+
+/// NVIDIA's PCI name starts with this; its cards also have functions (audio, USB) that are not the display.
+pub const NVIDIA_DEVICE: &str = "pci:v000010DE";
 
 /// The driver sets a machine can have.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Set {
     Virtio,
     Amd,
+    Nvidia,
 }
 
 impl Set {
+    /// Is a GPU among `devices` (their PCI names) that this set drives?
+    fn present(self, devices: &[String]) -> bool {
+        devices.iter().any(|d| match self {
+            Set::Virtio => d.starts_with(DEVICE),
+            Set::Amd => d.starts_with(AMD_DEVICE),
+            Set::Nvidia => d.starts_with(NVIDIA_DEVICE) && d.contains("bc03"),
+        })
+    }
+
     fn modules(self) -> &'static [&'static str] {
         match self {
             Set::Virtio => VIRTIO,
             Set::Amd => AMD,
+            Set::Nvidia => NVIDIA,
         }
     }
 }
@@ -79,7 +111,13 @@ const MAX_MODES: usize = 256;
 /// Is the module `name` (with or without `.ko`) one of a set?
 pub fn owns(name: &str) -> bool {
     let name = name.strip_suffix(".ko").unwrap_or(name);
-    VIRTIO.contains(&name) || AMD.contains(&name)
+    VIRTIO.contains(&name) || AMD.contains(&name) || NVIDIA.contains(&name)
+}
+
+/// Is the module `name` (with or without `.ko`) in a set for a GPU that is among `devices`?
+pub fn serves(name: &str, devices: &[String]) -> bool {
+    let name = name.strip_suffix(".ko").unwrap_or(name);
+    [Set::Virtio, Set::Amd, Set::Nvidia].into_iter().any(|s| s.modules().contains(&name) && s.present(devices))
 }
 
 /// `struct lx_kms_mode` (lx/derp.h).
@@ -169,30 +207,61 @@ fn kms() -> Option<Kms> {
     }
 }
 
-/// Set by `load_only`, never cleared: the set it loaded is not used to drive anything.
-static TEST_ONLY: AtomicBool = AtomicBool::new(false);
+/// The PCI vendor whose functions `load_only` keeps from the drivers, 0: none. Never cleared: the set it loaded is not
+/// used to drive anything.
+static WITHHELD: AtomicU16 = AtomicU16::new(0);
 
-/// Whether the AMD functions of this machine are kept from the drivers (`dk_pci_taken`).
-pub fn amd_withheld() -> bool {
-    TEST_ONLY.load(Ordering::Acquire)
+/// Whether the functions of this vendor are kept from the drivers (`dk_pci_taken`).
+pub fn withheld(vendor: u16) -> bool {
+    WITHHELD.load(Ordering::Acquire) == vendor
+}
+
+/// Loads every module of the set, once per start of the system; nothing is run yet.
+fn take_set(set: Set) -> Result<(Layer, Symbols, Vec<(&'static str, Module)>), String> {
+    let mut state = STATE.lock();
+    if !matches!(*state, State::Unloaded) {
+        return Err(String::from("the drivers are loaded once per start"));
+    }
+    let prepared = prepare(set)?;
+    *state = State::Failed; // the set is in memory: `display linux` would not load it again
+    Ok(prepared)
+}
+
+/// The test `name` of a module that just started, which takes nothing and returns nothing.
+fn test_of(symbols: &Symbols, name: &str) -> Result<extern "sysv64" fn(), String> {
+    let at = *symbols.get(name).ok_or("the self test is missing")?;
+    // SAFETY: lx/derp.h: these tests are `void f(void)`
+    Ok(unsafe { core::mem::transmute::<usize, extern "sysv64" fn()>(at as usize) })
 }
 
 /// Loads every module of the sets and runs their start functions without a device to take (`lxmod gpu`, a test of
 /// the layer): the drivers are not shown a card that is in the machine.
 pub fn load_only(set: Set) -> Result<(), String> {
-    let mut state = STATE.lock();
-    if !matches!(*state, State::Unloaded) {
-        return Err(String::from("the drivers are loaded once per start"));
-    }
-    let (layer, symbols, modules) = prepare(set)?;
-    *state = State::Failed; // the set is in memory: `display linux` would not load it again
-    TEST_ONLY.store(true, Ordering::Release);
+    let (layer, symbols, modules) = take_set(set)?;
+    WITHHELD.store(0x1002, Ordering::Release);
     let _code = layer.code();
     start_modules(modules)?;
-    let test = symbols.get("lx_gpu_selftest").ok_or("the self test is missing")?;
-    // SAFETY: lx/gpu/selftest.c: `void lx_gpu_selftest(void)`, in a module that just started
-    let test = unsafe { core::mem::transmute::<usize, extern "sysv64" fn()>(*test as usize) };
-    test();
+    test_of(&symbols, "lx_gpu_selftest")?();
+    Ok(())
+}
+
+/// `lxmod nvidia`: the layer's test, then NVIDIA's modules. Without `card` no NVIDIA function is given to them, so the
+/// first one finds no GPU and says so; with `card` they probe it, and its device files are opened.
+pub fn load_nvidia(card: bool) -> Result<(), String> {
+    let (layer, symbols, mut modules) = take_set(Set::Nvidia)?;
+    if !card {
+        WITHHELD.store(0x10DE, Ordering::Release);
+    }
+    let _code = layer.code();
+    let own = modules.iter().position(|(name, _)| name.starts_with("nvidia")).unwrap_or(modules.len());
+    let nvidia = modules.split_off(own);
+    start_modules(modules)?;
+    test_of(&symbols, "lx_nv_selftest")?();
+    // the later ones use what the first one set up, so they start only after it did
+    start_modules(nvidia)?;
+    if card {
+        test_of(&symbols, "lx_nv_card_test")?();
+    }
     Ok(())
 }
 

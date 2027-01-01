@@ -42,8 +42,6 @@ awk '{print $3}' "$work/nm" | sort -u >"$emul_symbols"
 # the source tree keeps no objects of the whole-kernel build below
 trap 'make -s LLVM=1 clean; rm -f Module.symvers vmlinux.symvers' EXIT
 
-# what the modules need to be built whole: /proc/driver/nvidia and the I2C buses of the displays
-printf 'CONFIG_PROC_FS=y\nCONFIG_I2C=y\n' >>.config
 echo "== DRM"
 build_gpu || exit 1
 # NVIDIA's conftest.sh asks Module.symvers which functions this kernel exports and under which licence: without it
@@ -62,7 +60,12 @@ make -C "$nvidia" -k -j"$jobs" modules SYSSRC="$source" NV_KERNEL_MODULES="$MODU
     { grep -m30 -E ': (fatal )?error:|^make.*Error' "$work/nvidia.log"
         echo "the build of the NVIDIA modules failed"; exit 1; }
 
-: >"$work/nvidia.defined"
+# DerpOS's own extension for these modules (gpu/nv_*.c), which may lack nothing itself
+llvm-nm --defined-only --extern-only "$work/gpu/lxnv.ko" >"$work/nm" || exit 1
+awk '{print $3}' "$work/nm" >"$work/nvidia.defined"
+llvm-nm -u "$work/gpu/lxnv.ko" >"$work/nm" || exit 1
+lacks=$(awk '$2 !~ /^dk_/ {print $2}' "$work/nm" | sort -u | comm -23 - "$work/gpu.have")
+[ -z "$lacks" ] || { echo "lxnv.ko lacks:" $lacks; exit 1; }
 for name in $MODULES; do
     module=$nvidia/kernel-open/$name.ko
     [ -f "$module" ] || { echo "$name.ko was not built"; exit 1; }

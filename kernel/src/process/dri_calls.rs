@@ -92,6 +92,24 @@ extern "sysv64" fn dk_fd_file(descriptor: u32) -> u64 {
     with(0, |p| p.dri_of(descriptor.into()).map_or(0, |file| file.pointer()))
 }
 
+/// Closes a descriptor of a driver's file, as `close` does; 0 or -EBADF.
+extern "sysv64" fn dk_fd_close(descriptor: u32) -> i32 {
+    with(-9, |p| if p.dri_of(descriptor.into()).is_some() { p.close(descriptor.into()) as i32 } else { -9 })
+}
+
+/// The first descriptor at or above `from` that is a driver's file, or -1.
+extern "sysv64" fn dk_fd_next(from: u32) -> i32 {
+    with(-1, |p| {
+        let end = p.files.len() as u64 + 3;
+        (u64::from(from)..end).find(|&fd| p.dri_of(fd).is_some()).map_or(-1, |fd| fd as i32)
+    })
+}
+
+/// Runs `work` with the kernel's view of the calling program's page at `address` (writable if asked), under its lock.
+pub fn with_page<R>(address: u64, write: bool, work: impl FnOnce(u64) -> Option<R>) -> Option<R> {
+    with(None, |p| p.translate(address, write).and_then(work))
+}
+
 /// GPU memory the calling program asks for. The count is its own `Arc`, handed to the object that holds the memory,
 /// which can outlive the program.
 extern "sysv64" fn dk_charge(bytes: u64) -> u64 {
@@ -129,6 +147,8 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_fd_install" => dk_fd_install as *const () as u64,
         "dk_fd_release" => dk_fd_release as *const () as u64,
         "dk_fd_file" => dk_fd_file as *const () as u64,
+        "dk_fd_close" => dk_fd_close as *const () as u64,
+        "dk_fd_next" => dk_fd_next as *const () as u64,
         "dk_charge" => dk_charge as *const () as u64,
         "dk_uncharge" => dk_uncharge as *const () as u64,
         "dk_interrupted" => dk_interrupted as *const () as u64,

@@ -130,6 +130,7 @@ const SYMTAB: u32 = 2;
 const RELA: u32 = 4;
 const NOTE: u32 = 7;
 const NOBITS: u32 = 8;
+const UNWIND: u32 = 0x7000_0001;
 const ALLOC: u64 = 2;
 
 impl Drop for Module {
@@ -156,8 +157,8 @@ impl Module {
         let mut places: Vec<Option<usize>> = Vec::new();
         let mut size = 0usize;
         for s in &sections {
-            // notes only describe the module
-            if s.flags & ALLOC == 0 || s.kind == NOTE {
+            // notes only describe the module, and nothing unwinds it (`.eh_frame` of objects NVIDIA ships)
+            if s.flags & ALLOC == 0 || matches!(s.kind, NOTE | UNWIND) {
                 places.push(None);
                 continue;
             }
