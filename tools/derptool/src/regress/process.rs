@@ -35,6 +35,8 @@ pub fn g_stick(r: &mut R) {
     let apps = p.add(apps_steps());
     // after `apps`: the second partition is DerpFS then, the store of the write overlay
     let overlay = p.add(overlay_steps());
+    // the very last: it starts the desktop, which a 32 bit program with a window needs
+    let desk = p.add(steps!["mount d0p1", "gui", "run z32net.exe notices"]);
     let mut extra = r.u();
     extra.extend(r.ide_n(&det, "d1", 2, false));
     let all = r.boot(extra, p.steps);
@@ -52,6 +54,10 @@ pub fn g_stick(r: &mut R) {
     apps_checks(r, &all.seg(apps));
     overlay_checks(r, &all.seg(overlay));
     input_checks(r, &all.seg(keys));
+    r.check(
+        "32 bit Windows program: WSAAsyncSelect tells a window",
+        !crate::c32::available() || all.seg(desk)[2].contains("c32net: notices ok"),
+    );
     let od = all.seg(detect);
     r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
     r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("damaged APFS"));

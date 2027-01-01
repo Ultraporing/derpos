@@ -4,12 +4,12 @@
 //! a result, and every other call once per tick. So an operation completes in the process that owns it, never at
 //! another time or place (`completion.rs` and `apc.rs` tell it to a completion port or a routine). The program's pointers are checked again at completion: it may have freed the buffer.
 //!
-//! OVERLAPPED: Internal (the status, 0x103 while pending), InternalHigh (the bytes), the offset, hEvent.
+//! OVERLAPPED: Internal (the status, 0x103 while pending), InternalHigh (the bytes), the offset, hEvent; the first two
+//! and hEvent have the program's pointer size. Sockets (winsock/overlapped.rs) use the same queue.
 
-use super::apc::{Apc, Target};
+use super::apc::Apc;
 use super::completion::Ports;
 use super::ioops::*;
-use super::sync::{EVENT_AUTO, EVENT_MANUAL};
 use super::*;
 use crate::process::named::Instance;
 use crate::sync::Mutex;
@@ -18,8 +18,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64};
 pub(super) const FLAG_OVERLAPPED: u64 = 0x4000_0000;
 const MAX_PENDING: usize = 64;
 const MAX_BYTES: usize = 4 << 20;
-const OVERLAPPED_SIZE: u64 = 32;
-const PENDING: u32 = 0x103;
+pub(super) const PENDING: u32 = 0x103;
 
 pub(super) const IO_PENDING: u32 = 997;
 const IO_INCOMPLETE: u32 = 996;
@@ -34,17 +33,19 @@ pub(super) struct Call {
     pub(super) ov: u64,
     pub(super) count: u64,
     pub(super) routine: u64,
+    /// The routine of a Winsock call: it gets Winsock's error codes.
+    pub(super) wsa: bool,
 }
 
-struct Pending {
-    call: Call,
+pub(super) struct Pending {
+    pub(super) call: Call,
     /// The thread that made the call: its routine runs there, and CancelIo is about its own operations.
     tid: u32,
     op: Op,
 }
 
 pub(super) struct Queue {
-    list: Mutex<Vec<Pending>>,
+    pub(super) list: Mutex<Vec<Pending>>,
     count: AtomicU32,
     bytes: AtomicU64,
     last: AtomicU64,
@@ -91,6 +92,11 @@ impl Overlapped {
 }
 
 impl Process {
+    /// Whether a wait has to look around every tick: an operation or a socket selection is under way.
+    pub(super) fn polling(&self) -> bool {
+        self.winx.ov.pending() || self.winx.wsa.ready.watching()
+    }
+
     /// Marks the file behind `descriptor` as opened for overlapped use, or not.
     pub(super) fn set_overlapped(&mut self, descriptor: u64, on: bool) {
         if let Some(slot) = descriptor.checked_sub(3).filter(|&s| s < 64) {
@@ -104,7 +110,8 @@ impl Process {
 
     /// A handle is being closed: its waiting operations end cancelled.
     pub(super) fn overlapped_closed(&mut self, descriptor: u64) {
-        self.cancel_overlapped(|p| p.call.descriptor == descriptor);
+        // also an AcceptEx whose socket for the connection this is
+        self.cancel_overlapped(|p| p.call.descriptor == descriptor || p.op.accepts_into(descriptor));
         self.set_overlapped(descriptor, false);
         self.leave_port(descriptor);
     }
@@ -112,83 +119,29 @@ impl Process {
     /// The handle became another one (DuplicateHandle that closes its source): so did its waiting operations.
     pub(super) fn overlapped_moved(&mut self, from: u64, to: u64) {
         let queue = self.winx.ov.queue.clone();
-        for pending in queue.list.lock().iter_mut().filter(|p| p.call.descriptor == from) {
-            pending.call.descriptor = to;
+        for pending in queue.list.lock().iter_mut() {
+            if pending.call.descriptor == from {
+                pending.call.descriptor = to;
+            }
+            if let Op::Socket(socket) = &mut pending.op {
+                socket.moved(from, to);
+            }
         }
         self.set_overlapped(from, false);
         self.leave_port(from);
     }
 
-    /// The event of an OVERLAPPED, if it has one. Bit 0 of the handle says that no completion port is told.
-    fn event_of(&mut self, ov: u64) -> Option<u64> {
-        let event = self.peek64(ov + 24) & !1;
-        matches!(self.object_kind(event), Some(EVENT_MANUAL | EVENT_AUTO)).then_some(event)
-    }
-
-    /// Writes the result into the OVERLAPPED and tells whoever is to know: the routine, or the event and the port.
-    /// `at_once`: in the call itself; one that fails is over with its error. The program's memory is checked now.
-    fn finish_overlapped(&mut self, call: &Call, tid: u32, (status, bytes): (u32, u32), at_once: bool) {
-        let Call { descriptor, ov, routine, .. } = *call;
-        if !self.accessible(ov, OVERLAPPED_SIZE, true) {
-            return;
-        }
-        // the status last: a thread that looks at it (HasOverlappedIoCompleted) then reads the bytes
-        self.store_qword(ov + 8, bytes as u64);
-        self.store_qword(ov, status as u64);
-        let told = !(at_once && is_failure(status));
-        if routine != 0 {
-            if told {
-                self.push_apc(Apc {
-                    thread: Target::Id(tid),
-                    function: routine,
-                    args: [error_of(status) as u64, bytes as u64, ov],
-                });
-            }
-            return; // hEvent is the program's own
-        }
-        if let Some(event) = self.event_of(ov) {
-            self.word(event, 0).store(1, Ordering::Release);
-            self.futex_wake(event, u64::MAX);
-        }
-        if told && self.peek64(ov + 24) & 1 == 0 {
-            self.tell_port(descriptor, ov, (status, bytes), at_once);
-        }
-    }
-
-    /// The end of an operation in the call that started it.
-    fn finish_now(&mut self, call: &Call, status: u32, bytes: u32) -> Done {
-        self.finish_overlapped(call, task::current_tid(), (status, bytes), true);
-        self.overlapped_result(status, bytes, call.count)
-    }
-
-    /// What must hold before an operation starts, or its error.
-    pub(super) fn may_start(&mut self, call: &Call) -> Result<(), u32> {
-        if !self.accessible(call.ov, OVERLAPPED_SIZE, true) {
-            return Err(998);
-        }
-        let queue = self.winx.ov.queue.clone();
-        if queue.list.lock().iter().any(|p| p.call.ov == call.ov) {
-            return Err(87); // the same OVERLAPPED is in use
-        }
-        // a completion must never be lost for want of room
-        if call.routine != 0 { self.room_for_apc(call.descriptor) } else { self.room_in_port(call.descriptor) }
-    }
-
-    /// The start of an operation: the status says pending and the event is not signalled.
-    pub(super) fn begin_overlapped(&mut self, call: &Call) {
-        self.store_qword(call.ov, PENDING as u64);
-        self.store_qword(call.ov + 8, 0);
-        if call.routine != 0 {
-            return;
-        }
-        if let Some(event) = self.event_of(call.ov) {
-            self.word(event, 0).store(0, Ordering::Release);
+    /// For the blocking calls of the sockets, under the process lock: what the program still sends goes on.
+    pub(in crate::process) fn drive_overlapped(&mut self) {
+        if self.windows {
+            self.poll_overlapped(false);
         }
     }
 
     /// Ends the operations that can end. `force` is false for the calls that come all the time: those look at most
     /// once per tick.
     pub(super) fn poll_overlapped(&mut self, force: bool) {
+        self.poll_winsock(force);
         let queue = self.winx.ov.queue.clone();
         if queue.count.load(Ordering::Acquire) == 0 {
             return;
@@ -216,7 +169,12 @@ impl Process {
 
     fn release_queue(&self, queue: &Queue, op: &Op) {
         queue.count.fetch_sub(1, Ordering::AcqRel);
-        queue.bytes.fetch_sub(op.written().map_or(0, |w| w.data.len() as u64), Ordering::AcqRel);
+        queue.bytes.fetch_sub(op.held(), Ordering::AcqRel);
+    }
+
+    /// Whether a waiting `AcceptEx` has the socket for its connection: nothing else may take it then.
+    pub(super) fn accept_reserved(&mut self, descriptor: u64) -> bool {
+        self.winx.ov.queue.list.lock().iter().any(|p| p.op.accepts_into(descriptor))
     }
 
     /// Ends the waiting operations that `hit` names as cancelled. True if there were any.
@@ -252,7 +210,7 @@ impl Process {
     }
 
     /// The end of an overlapped call that ran: TRUE or the error of the status.
-    fn overlapped_result(&mut self, status: u32, bytes: u32, count: u64) -> Done {
+    pub(super) fn overlapped_result(&mut self, status: u32, bytes: u32, count: u64) -> Done {
         self.store_dword(count, bytes);
         if status == 0 {
             return Done::Return(1);
@@ -265,7 +223,10 @@ impl Process {
         let [handle, buffer, length, count, ov, routine] = args;
         let length = length & 0xFFFF_FFFF;
         let Some(descriptor) = self.descriptor_of(handle) else { return self.no_such_handle() };
-        let call = Call { descriptor, ov, count, routine };
+        let call = Call { descriptor, ov, count, routine, wsa: false };
+        if self.is_inet_socket(descriptor) {
+            return self.socket_io(write, &call, [buffer, length]);
+        }
         if let Err(error) = self.may_start(&call) {
             return self.overlapped_fail(error);
         }
@@ -316,7 +277,7 @@ impl Process {
     }
 
     /// The first try of an operation, unless one before it on the same pipe still waits.
-    fn try_now(&mut self, op: &mut Op) -> Option<(u32, u32)> {
+    pub(super) fn try_now(&mut self, op: &mut Op) -> Option<(u32, u32)> {
         self.poll_overlapped(true);
         let queue = self.winx.ov.queue.clone();
         let waits = queue.list.lock().iter().any(|p| p.op.conflicts(op));
@@ -328,9 +289,9 @@ impl Process {
     }
 
     /// Queues an operation; one there is no room for comes back.
-    fn enqueue(&mut self, call: &Call, op: Op) -> Result<(), Op> {
+    pub(super) fn enqueue(&mut self, call: &Call, op: Op) -> Result<(), Op> {
         let queue = self.winx.ov.queue.clone();
-        let size = op.written().map_or(0, |w| w.data.len() as u64);
+        let size = op.held();
         {
             let mut list = queue.list.lock();
             if list.len() >= MAX_PENDING || queue.bytes.load(Ordering::Acquire) + size > MAX_BYTES as u64 {
@@ -389,7 +350,7 @@ impl Process {
         let Call { descriptor, ov, .. } = *call;
         let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return self.overlapped_fail(5) };
         let before = file.at();
-        let offset = self.peek64(ov + 16);
+        let offset = self.peek64(ov + 2 * self.ptr_size());
         if let Some(file) = self.file(descriptor) {
             file.set_at(offset.min(u32::MAX as u64) as usize);
         }
@@ -408,7 +369,7 @@ impl Process {
     /// ConnectNamedPipe(handle, ov) on an overlapped handle, with the instance: queued until a client comes.
     pub(super) fn overlapped_connect(&mut self, handle: u64, instance: Arc<Instance>, ov: u64) -> Done {
         let Some(descriptor) = self.descriptor_of(handle) else { return self.no_such_handle() };
-        let call = Call { descriptor, ov, count: 0, routine: 0 };
+        let call = Call { descriptor, ov, count: 0, routine: 0, wsa: false };
         if let Err(error) = self.may_start(&call) {
             return self.overlapped_fail(error);
         }
@@ -424,15 +385,13 @@ impl Process {
     /// GetOverlappedResult(Ex)(handle, ov, &count, wait in ms or None for a plain wait flag). `alertable` is the stack
     /// pointer of a call that lets routines run.
     fn overlapped_wait(&mut self, ov: u64, count: u64, wait: Option<u64>, alertable: Option<u64>) -> Done {
-        if !self.accessible(ov, OVERLAPPED_SIZE, false) {
+        if !self.accessible(ov, self.overlapped_size(), false) {
             return self.overlapped_fail(998);
         }
         let deadline = wait.and_then(deadline_in);
         loop {
             self.poll_overlapped(true);
-            let status = self.peek32(ov);
-            if status != PENDING {
-                let bytes = self.peek32(ov + 8);
+            if let Some((status, bytes)) = self.overlapped_status(ov) {
                 return self.overlapped_result(status, bytes, count);
             }
             if wait.is_none() {

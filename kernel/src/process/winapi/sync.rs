@@ -331,7 +331,7 @@ impl Process {
             }
             // with several handles only one can be slept on, and a process ends without a wake: looked at again
             // after a tick
-            let mut until = if objects.len() > 1 || objects[0].2 == PROCESS || alertable || self.winx.ov.pending() {
+            let mut until = if objects.len() > 1 || objects[0].2 == PROCESS || alertable || self.polling() {
                 Some(deadline.unwrap_or(u64::MAX).min(cpu::ticks() + 1))
             } else if matches!(objects[0].2, EVENT_MANUAL | EVENT_AUTO) {
                 // another thread may start an operation that sets the event just before the sleep
@@ -348,6 +348,16 @@ impl Process {
                 return WAIT_FAILED;
             }
         }
+    }
+
+    /// An alertable or plain wait of a 32 bit program, whose routines its stub runs.
+    pub(in crate::process) fn wait_alertable(&mut self, handles: &[u64], all: bool, ms: u64, alertable: bool) -> u64 {
+        let result = self.wait_objects(handles, all, ms, alertable);
+        if result == WAIT_IO_COMPLETION {
+            // nothing to run is not possible: the wait ended for a routine
+            self.run_apcs(0, result);
+        }
+        result
     }
 
     fn wait_multiple(&mut self, [count, array, all, milliseconds]: [u64; 4], alertable: bool) -> u64 {

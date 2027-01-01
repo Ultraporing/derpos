@@ -33,23 +33,23 @@ pub fn tcp_take(socket: Socket, max: usize, keep: bool) -> Taken {
     }
 }
 
-/// (bytes waiting, closed or reset by the peer, a number that moves whenever something arrives).
+/// (bytes waiting, closed or reset by the peer, a number that moves whenever something arrives or the peer takes
+/// something of what was sent, which makes room: edge triggered epolls look at it).
 pub fn tcp_status(socket: Socket) -> (usize, bool, u32) {
     let mut guard = NET.lock();
     let Some(net) = guard.as_mut() else { return (0, true, 0) };
     net.poll();
     let found = net.conns.iter().find(|c| c.id == socket.0);
-    found.map_or((0, true, 0), |c| (c.buffer.len(), c.fin || c.state == 0, c.ack))
+    found.map_or((0, true, 0), |c| {
+        (c.buffer.len(), c.fin || c.state == 0, c.ack.wrapping_add(c.una).wrapping_add(c.state.into()))
+    })
 }
 
-/// Sends the FIN and goes on; the connection stays for what the peer still sends.
-pub fn tcp_shutdown(socket: Socket) {
-    let mut guard = NET.lock();
-    let Some(net) = guard.as_mut() else { return };
-    if let Some(at) = net.conns.iter().position(|c| c.id == socket.0 && c.state == 2) {
-        net.tcp_segment(at, 0x11, &[], &[]);
-        net.conns[at].seq = net.conns[at].seq.wrapping_add(1);
-    }
+/// Did a reset end the connection?
+pub fn tcp_was_reset(socket: Socket) -> bool {
+    let guard = NET.lock();
+    let Some(net) = guard.as_ref() else { return false };
+    net.conns.iter().find(|c| c.id == socket.0).is_some_and(|c| c.state == 0 && !c.fin)
 }
 
 pub fn tcp_abandon(socket: Socket) {
@@ -112,8 +112,7 @@ pub fn udp_arrivals(port: u16) -> u64 {
     PORTS.lock().iter().find(|p| p.0 == port).map_or(0, |p| p.1)
 }
 
-/// Closes and forgets the abandoned connections. A FIN that was sent before (shutdown) is sent once more with the next
-/// number, which the peer drops; the connection is gone here either way.
+/// Closes the abandoned connections (what they still hold is sent first) and forgets the ports' datagrams.
 pub fn reap() {
     super::listen::close_abandoned();
     let gone = core::mem::take(&mut *ABANDONED.lock());
@@ -125,13 +124,15 @@ pub fn reap() {
     let Some(net) = guard.as_mut() else { return };
     // unless another socket has taken the port by now
     net.udp.retain(|d| !closed.contains(&d.0) || PORTS.lock().iter().any(|p| p.0 == d.0));
+    let closing = !gone.is_empty();
     for socket in gone {
         if let Some(at) = net.conns.iter().position(|c| c.id == socket.0) {
-            if net.conns[at].state == 2 {
-                net.tcp_segment(at, 0x11, &[], &[]);
-            }
-            net.conns.remove(at);
+            net.close_conn(at);
         }
+    }
+    drop(guard);
+    if closing {
+        super::send::kick();
     }
 }
 

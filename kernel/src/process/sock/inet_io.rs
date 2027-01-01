@@ -60,6 +60,7 @@ impl Process {
             return ENETUNREACH;
         }
         let here = to.is_loopback() || to.is_any();
+        sock.settle();
         let state = sock.state.lock().clone();
         if sock.udp {
             let to = if to.is_any() { Addr::loopback(to.v4().is_some(), to.port) } else { to };
@@ -84,6 +85,9 @@ impl Process {
             }
             return 0;
         }
+        if state.connecting.is_some() {
+            return EALREADY;
+        }
         if state.tcp.is_some() || state.listener.is_some() || state.local.as_ref().is_some_and(|l| l.listening()) {
             return EISCONN;
         }
@@ -106,22 +110,21 @@ impl Process {
             sock.count.connections.fetch_sub(1, Ordering::AcqRel);
             return EAGAIN;
         }
-        let result = self.unlocked(|| {
+        let started = self.unlocked(|| {
             net::reap();
-            net::tcp_connect_from(ip, port, state.port)
+            net::tcp_connect_start(ip, port, state.port)
         });
-        let error = match result {
+        let error = match started {
             Ok(tcp) => {
                 let mut state = sock.state.lock();
                 if state.tcp.is_none() {
-                    (state.tcp, state.peer) = (Some(tcp), Some(to));
-                    return 0;
+                    (state.tcp, state.connecting, state.error) = (Some(tcp), Some(to), 0);
+                    drop(state);
+                    return self.finish_connect(sock);
                 }
                 net::tcp_abandon(tcp); // another thread was faster
-                EISCONN
+                EALREADY
             }
-            Err("connection refused") => ECONNREFUSED,
-            Err("no answer from the server") => ETIMEDOUT,
             Err("too many connections") => EAGAIN,
             Err("address in use") => EADDRINUSE,
             Err(_) => ENETUNREACH,
@@ -130,9 +133,38 @@ impl Process {
         error
     }
 
+    /// The end of a `connect` over the network: a socket that does not wait says so at once.
+    fn finish_connect(&mut self, sock: &Inet) -> i64 {
+        loop {
+            sock.settle();
+            let (pending, error) = {
+                let state = sock.state.lock();
+                (state.connecting.is_some(), state.error)
+            };
+            if !pending {
+                // a blocking call reports the error itself: none is left for SO_ERROR
+                if error != 0 {
+                    sock.take_error();
+                }
+                return error;
+            }
+            if sock.nonblock.load(Ordering::Acquire) {
+                return EINPROGRESS;
+            }
+            if self.interrupted() {
+                return EINTR;
+            }
+            self.sleep_unlocked(key(&*self.shared.events));
+        }
+    }
+
     /// Sends `data` (to `to` for a datagram socket without a fixed peer).
     pub(super) fn inet_send(&mut self, sock: &Inet, data: &[u8], to: Option<&[u8]>, flags: u64) -> i64 {
+        sock.settle();
         let state = sock.state.lock().clone();
+        if state.connecting.is_some() {
+            return if self.windows { ENOTCONN } else { EAGAIN };
+        }
         if state.write_off {
             return self.broken_pipe(flags);
         }
@@ -141,19 +173,41 @@ impl Process {
             if data.is_empty() {
                 return 0;
             }
+            let nonblock = flags & MSG_DONTWAIT != 0 || sock.nonblock.load(Ordering::Acquire);
+            // one send at a time, so that two do not mix
             while sock.sending.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                if nonblock {
+                    return EAGAIN;
+                }
                 if self.interrupted() {
                     return EINTR;
                 }
+                self.drive_overlapped(); // an overlapped send may have the turn
                 self.sleep_unlocked(key(&sock.sending));
             }
-            let sent = self.unlocked(|| net::tcp_send(tcp, data));
-            sock.sending.store(false, Ordering::Release);
-            return match sent {
-                Ok(()) => data.len() as i64,
-                Err("connection lost" | "not connected") => self.broken_pipe(flags),
-                Err(_) => ETIMEDOUT,
+            // into the connection's buffer: only a full one makes a blocking send wait
+            let mut done = 0;
+            let result = loop {
+                match net::tcp_queue(tcp, &data[done..]) {
+                    Ok(n) => done += n,
+                    Err(_) if done > 0 => break done as i64,
+                    Err(_) => break self.broken_pipe(flags),
+                }
+                if done == data.len() || (done > 0 && (nonblock || self.interrupted())) {
+                    break done as i64;
+                }
+                if nonblock {
+                    break EAGAIN;
+                }
+                if self.interrupted() {
+                    break EINTR;
+                }
+                self.drive_overlapped();
+                self.sleep_unlocked(key(&*self.shared.events));
             };
+            sock.sending.store(false, Ordering::Release);
+            task::wake(key(&sock.sending));
+            return result;
         }
         let to = match to {
             Some(raw) => match Addr::parse(raw, sock.v6) {
@@ -281,7 +335,7 @@ impl Process {
     }
 
     /// The next connection of a listening socket, from the network or from loopback.
-    pub(super) fn inet_accept(&mut self, sock: &Inet, nonblock: bool) -> Result<Accepted, i64> {
+    pub(super) fn inet_accept(&mut self, sock: &Inet, nonblock: bool, wait: bool) -> Result<Accepted, i64> {
         let start = cpu::ticks();
         loop {
             let state = sock.state.lock().clone();
@@ -318,7 +372,7 @@ impl Process {
                 sock.count.connections.fetch_sub(1, Ordering::AcqRel);
             }
             let late = state.timeout != 0 && cpu::ticks() >= start + state.timeout;
-            if sock.nonblock.load(Ordering::Acquire) || late {
+            if !wait || sock.nonblock.load(Ordering::Acquire) || late {
                 return Err(EAGAIN);
             }
             if self.interrupted() {
@@ -348,7 +402,11 @@ impl Process {
         let start = cpu::ticks();
         let mut got = Vec::new();
         loop {
+            sock.settle();
             let state = sock.state.lock().clone();
+            if state.connecting.is_some() && self.windows {
+                return Err(ENOTCONN);
+            }
             if sock.udp {
                 if let Some((from, mut data)) = state.local.as_ref().and_then(|l| l.take(state.peer, keep)) {
                     let whole = data.len();
@@ -405,6 +463,7 @@ impl Process {
                 }
                 return Err(if self.interrupted() { EINTR } else { EAGAIN });
             }
+            self.drive_overlapped(); // the answer may wait for what this program still sends
             self.sleep_unlocked(key(&*self.shared.events));
         }
     }

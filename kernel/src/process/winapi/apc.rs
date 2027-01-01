@@ -21,7 +21,7 @@ const RESULT: u64 = 0x30;
 pub(super) struct Apc {
     pub(super) thread: Target,
     pub(super) function: u64,
-    pub(super) args: [u64; 3],
+    pub(super) args: [u64; 4],
 }
 
 /// The thread a routine is for.
@@ -68,7 +68,8 @@ impl Process {
         if self.winx.ov.queue.apcs.lock().len() >= APC_LIMIT {
             return Err(NO_RESOURCES);
         }
-        if self.winx.ov.apc_stub == 0 {
+        // a 32 bit program's stubs make the calls themselves
+        if self.win32.is_none() && self.winx.ov.apc_stub == 0 {
             self.winx.ov.apc_stub = self.stub_for("ApcReturn").map_err(|_| 8u32)?;
         }
         Ok(())
@@ -82,8 +83,36 @@ impl Process {
     /// Runs the routines of the calling thread before the wait function called at `rsp` returns `result` (0: a failure
     /// with the error WAIT_IO_COMPLETION). None if there are none.
     pub(super) fn run_apcs(&mut self, rsp: u64, result: u64) -> Option<Done> {
+        if self.win32.is_some() {
+            return self.run_apcs32(rsp, result);
+        }
         let apc = self.next_apc()?;
         Some(self.enter_apc(apc, rsp, result))
+    }
+
+    /// The routines of a 32 bit program go into the list of calls its stub makes (`win32`); the alertable wait is
+    /// one of the functions that have such a list, and returns `result`.
+    fn run_apcs32(&mut self, rsp: u64, result: u64) -> Option<Done> {
+        if !self.has_apc() {
+            return None;
+        }
+        let mut calls = Vec::new();
+        while let Some(apc) = self.next_apc() {
+            calls.push((apc.function, apc.args));
+        }
+        // the list is the process's: the wait itself runs without the lock
+        while !self.with_own(|p| {
+            p.call_chain(rsp, &calls, Some(result));
+            // FALSE: the error is WAIT_IO_COMPLETION once the routines, which set errors of their own, are over
+            if result == 0
+                && let Some(w) = p.win32.as_mut()
+            {
+                w.fail_after(WAIT_IO_COMPLETION as u32);
+            }
+        }) {
+            task::yield_now();
+        }
+        Some(Done::Return(result))
     }
 
     fn enter_apc(&mut self, apc: Apc, back: u64, result: u64) -> Done {
@@ -94,8 +123,7 @@ impl Process {
         if frame.into_iter().any(|(address, value)| self.copy_out(address, &value.to_le_bytes()).is_err()) {
             return Done::Exit(139); // the stack is used up
         }
-        let [a, b, c] = apc.args;
-        Done::Enter(apc.function, at, [a, b, c, 0])
+        Done::Enter(apc.function, at, apc.args)
     }
 
     /// `ApcReturn`: a routine is over; its `ret` left the stack pointer 8 bytes into the frame.
@@ -155,7 +183,7 @@ impl Process {
             Target::Object(handle)
         };
         self.prepare_apcs()?;
-        self.push_apc(Apc { thread: target, function, args: [data, 0, 0] });
+        self.push_apc(Apc { thread: target, function, args: [data, 0, 0, 0] });
         Ok(())
     }
 }

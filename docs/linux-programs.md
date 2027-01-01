@@ -42,7 +42,7 @@ login, and `logout` ends the programs in the background.
   exceeded) are not told to the program, IPv6 beyond `::1` is unreachable, and `-t` (TTL) has no effect.
 - `ip addr`, `ip link`, `ip route` and `getifaddrs` (route netlink) show `lo` and the network card with its IPv4
   address, its default route and the route to its network; nothing can be changed.
-- A run holds at most 16 internet sockets, 4 of them open TCP connections (the kernel has 8 in all).
+- A run holds at most 16 internet sockets, 4 of them open TCP connections (the kernel has 8 to 64 in all, by memory).
 - Nobody on the network reaches a server of a program unless it was started with `--listen` (`linux --listen`, `run --listen` for a
   Linux program of a volume): without it `listen` and a `bind` of a UDP port fail with EACCES, and that is said once.
   A UDP client socket still has a port, and datagrams from any host that learns it are received, as on other systems.

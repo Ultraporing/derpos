@@ -306,14 +306,14 @@ impl Process {
     }
 
     /// (count, &handles, all, milliseconds): the handles are 32 bit.
-    fn wait_multiple32(&mut self, args: &[u64; 8]) -> u64 {
+    fn wait_multiple32(&mut self, args: &[u64; 8], alertable: bool) -> u64 {
         let (count, array) = (args[0], args[1]);
         if count == 0 || count > MAXIMUM_WAIT || !self.accessible(array, count * 4, false) {
             self.set_error(INVALID);
             return u32::MAX as u64;
         }
         let handles: Vec<u64> = (0..count).map(|i| handle(self.peek32(array + i * 4) as u64)).collect();
-        self.wait_for(&handles, args[2] as u32 != 0, args[3])
+        self.wait_alertable(&handles, args[2] as u32 != 0, args[3], alertable)
     }
 }
 
@@ -352,7 +352,8 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> 
             0
         }
         "DeleteCriticalSection" => 0,
-        "WaitForMultipleObjects" => p.wait_multiple32(args),
+        "WaitForMultipleObjects" => p.wait_multiple32(args, false),
+        "WaitForMultipleObjectsEx" => p.wait_multiple32(args, args[4] as u32 != 0),
         _ => return None,
     })
 }

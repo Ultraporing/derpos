@@ -5,9 +5,12 @@
 //! name lookups. The same code serves 32 bit programs: `ptr_size` and the helpers below know their structures.
 //! Every pointer and length comes from the program and is checked.
 
+mod extension;
 mod io;
 mod names;
+mod notify;
 mod options;
+pub(super) mod overlapped;
 mod ready;
 
 use super::*;
@@ -47,7 +50,7 @@ const HOST_NAME: &str = "derpos";
 pub(super) struct Wsa {
     /// WSAStartup calls not yet matched by WSACleanup.
     started: u32,
-    ready: ready::Events,
+    pub(super) ready: notify::Events,
     memory: names::Memory,
     /// The calls that wait: thread, descriptor, and whether the socket was closed meanwhile.
     waiting: Vec<(u32, u64, bool)>,
@@ -83,6 +86,8 @@ fn wsa_error(error: i64) -> u32 {
         95 => WSAEOPNOTSUPP,
         97 => WSAEAFNOSUPPORT,
         98 => 10048,  // WSAEADDRINUSE
+        114 => 10037, // WSAEALREADY
+        115 => 10036, // WSAEINPROGRESS
         99 => 10049,  // WSAEADDRNOTAVAIL
         101 => 10051, // WSAENETUNREACH
         104 => 10054, // WSAECONNRESET
@@ -95,41 +100,6 @@ fn wsa_error(error: i64) -> u32 {
 }
 
 impl Process {
-    /// Is it a 32 bit program, whose pointers and `SOCKET`s have 4 bytes?
-    fn narrow(&self) -> bool {
-        self.win32.is_some()
-    }
-
-    fn ptr_size(&self) -> u64 {
-        if self.narrow() { 4 } else { 8 }
-    }
-
-    /// A pointer a structure of the program holds, as the kernel sees it (0 stays 0).
-    fn pointer_at(&mut self, address: u64) -> u64 {
-        match self.value_at(address) {
-            0 => 0,
-            value if self.narrow() => BASE + value,
-            value => value,
-        }
-    }
-
-    /// A pointer sized number of the program (a `SOCKET`, a `size_t`).
-    fn value_at(&mut self, address: u64) -> u64 {
-        if self.narrow() { u64::from(self.peek32(address)) } else { self.peek64(address) }
-    }
-
-    /// A pointer as the program knows it.
-    fn program_pointer(&self, pointer: u64) -> u64 {
-        if pointer != 0 && self.narrow() { pointer - BASE } else { pointer }
-    }
-
-    /// Stores a pointer sized number; false if the program cannot be written there.
-    fn put_value(&mut self, address: u64, value: u64) -> bool {
-        let bytes = value.to_le_bytes();
-        let size = self.ptr_size() as usize;
-        self.copy_out(address, &bytes[..size]).is_ok()
-    }
-
     /// Runs `call`, which may wait for these sockets: `closesocket` in another thread ends its wait.
     fn blocking<T>(&mut self, descriptors: &[u64], call: impl FnOnce(&mut Self) -> T) -> T {
         let tid = task::current_tid();
@@ -268,10 +238,6 @@ fn plain(p: &mut Process, name: &str, a: [u64; 4]) -> Option<Result<u64, (u32, u
         "inet_ntop" | "InetNtopW" => address_to_text(p, a, name.ends_with('W')).map_err(|e| (e, 0)),
         // there is no database of services or protocols
         "getservbyname" | "getservbyport" | "getprotobyname" | "getprotobynumber" => Err((WSANO_DATA, 0)),
-        // asynchronous selection by window messages and overlapped I/O are not there
-        "WSAAsyncSelect" | "WSAAsyncGetHostByName" | "WSACancelAsyncRequest" | "WSAGetOverlappedResult" => {
-            Err((WSAEOPNOTSUPP, if name == "WSAAsyncSelect" { SOCKET_ERROR } else { 0 }))
-        }
         _ => return None,
     })
 }
@@ -281,7 +247,17 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         .or_else(|| io::call(p, rsp, name, a))
         .or_else(|| options::call(p, rsp, name, a))
         .or_else(|| ready::call(p, rsp, name, a))
-        .or_else(|| names::call(p, rsp, name, a));
+        .or_else(|| notify::call(p, name, a))
+        .or_else(|| names::call(p, rsp, name, a))
+        .or_else(|| overlapped::call(p, rsp, name, a))
+        .or_else(|| extension::call(p, rsp, name, a));
+    // an alertable wait that found completion routines runs them first
+    if name == "WSAWaitForMultipleEvents"
+        && answer == Some(Ok(0xC0))
+        && let Some(done) = p.run_apcs(rsp, 0xC0)
+    {
+        return done;
+    }
     match answer {
         Some(Ok(value)) => Done::Return(value),
         Some(Err((error, value))) => {

@@ -80,6 +80,7 @@ impl Net {
             let Some(frame) = self.nic.receive() else { break };
             self.handle(&frame);
         }
+        self.drive_sends();
     }
 
     /// Whose MAC address a packet for `ip` goes to: its own on the local network, else the gateway's.

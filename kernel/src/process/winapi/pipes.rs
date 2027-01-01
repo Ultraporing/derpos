@@ -18,6 +18,11 @@ impl Process {
         (descriptor < 3 && !self.no_standard(descriptor) || self.file(descriptor).is_some()).then_some(descriptor)
     }
 
+    /// Is the handle a socket of the network layer?
+    pub(in crate::process) fn socket_handle(&mut self, handle: u64) -> bool {
+        self.descriptor_of(handle).is_some_and(|d| self.is_inet_socket(d))
+    }
+
     /// Whether a child gets the handle of `descriptor`; the console's three are always passed on.
     pub(in crate::process) fn set_inherit(&mut self, descriptor: u64, inherit: bool) {
         if let Some(slot) = descriptor.checked_sub(3).filter(|&s| s < 64) {

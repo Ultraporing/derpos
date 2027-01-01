@@ -159,6 +159,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let tid = task::current_tid();
             p.read_limits();
             loop {
+                p.poll_overlapped(false); // socket notices and overlapped operations while it waits
                 let asked = a[1] == 0 || threads_only;
                 let posted = asked.then(|| p.winx.thread_messages.get(tid, range, remove)).flatten();
                 let found = match posted.is_some() || threads_only {

@@ -71,6 +71,7 @@ pub use guest::{GuestLink, ephemeral_port, guest_port};
 mod reasm;
 pub(crate) use stack::selftest as tcp_selftest;
 mod rtl8139;
+mod send;
 mod stack;
 mod tcp;
 mod udp;
@@ -83,6 +84,7 @@ pub use choose::{attach_usb, init, init_late};
 use dhcp::*;
 use e1000::*;
 pub use listen::{tcp_accept, tcp_listen, tcp_unlisten, tcp_waiting};
+pub use send::{tcp_close, tcp_queue, tcp_room, tcp_send, tcp_shutdown};
 use stack::*;
 pub use tcp::*;
 pub use udp::udp_exchange;
@@ -135,6 +137,10 @@ struct Conn {
     /// Segments that arrived ahead of `ack`.
     reasm: reasm::Reassembly,
     fin: bool,
+    /// While state 1: when the SYN is sent again, and how many were sent.
+    syn: (cpu::Deadline, u8),
+    /// What it sends (send.rs).
+    tx: send::Sending,
 }
 
 static NET: Mutex<Option<Net>> = Mutex::new(None);

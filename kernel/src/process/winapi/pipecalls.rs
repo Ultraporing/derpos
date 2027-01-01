@@ -69,7 +69,7 @@ impl Process {
         if !self.wants_overlapped(a[0], ov) {
             return self.answered(|p| p.transact(&end, &buffers, count));
         }
-        let call = Call { descriptor, ov, count, routine: 0 };
+        let call = Call { descriptor, ov, count, routine: 0, wsa: false };
         if let Err(error) = self.may_start(&call) {
             return self.overlapped_fail(error);
         }
