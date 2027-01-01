@@ -15,7 +15,7 @@ impl Files {
     pub(super) fn scrub(&mut self, mut args: &str) -> Result<()> {
         let name = word(&mut args);
         let found = if name.is_empty() { None } else { self.find_volume(name).ok() };
-        let Some(volume) = found.map(|at| self.volumes[at].clone()) else {
+        let Some(volume) = found.map(|at| self.volumes[at].anew()) else {
             println!("usage: scrub <DerpFS volume from lsblk>  (erases its free space)");
             crate::script::fail();
             return Ok(());

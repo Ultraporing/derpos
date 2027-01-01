@@ -54,7 +54,7 @@ impl Files {
             "" => None,
             name => {
                 let at = self.find_volume(name)?;
-                Some(self.volumes[at].clone())
+                Some(self.volumes[at].anew())
             }
         };
         if self.mounted.is_some() {

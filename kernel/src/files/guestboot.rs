@@ -74,7 +74,7 @@ impl Files {
         let id = self.volume_id(name)?;
         let at = self.find_volume(&id)?;
         let claim = claims::exclusive(&id)?;
-        Ok(GuestVolume { volume: self.volumes[at].clone(), _claim: claim })
+        Ok(GuestVolume { volume: self.volumes[at].anew(), _claim: claim })
     }
 
     /// Takes the whole disk `number` (`d0`, `d1`, ...) for a guest, which only reads it.

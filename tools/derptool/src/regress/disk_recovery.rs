@@ -29,8 +29,8 @@ fn faulty(file: &str, node: &str, rules: &[(&str, bool, Option<usize>)]) -> Stri
 }
 
 fn one_kind(r: &mut R, kind: &str) {
-    // d0: single failures and one bad place; d1: one failing flush; d2: a write that hangs
-    let disks: Vec<PathBuf> = (0..3).map(|i| r.work.join(format!("{kind}{i}.img"))).collect();
+    // d0: single failures and one bad place; d1: one failing flush; d2: a write that hangs; d3: a flush that fails before its second volume is mounted
+    let disks: Vec<PathBuf> = (0..4).map(|i| r.work.join(format!("{kind}{i}.img"))).collect();
     let once = r.work.join("once.txt");
     let bad = r.work.join("bad.bin");
     let _ = fs::write(&once, "ONCE-UNREADABLE but read at the second try\n");
@@ -46,6 +46,8 @@ fn one_kind(r: &mut R, kind: &str) {
     r.tool_ok("mkdisk", &[s_(&disks[1])]);
     r.tool_ok("mkext4", &[s_(&disks[1]), "--journal".into()]); // a second volume on the drive whose flush fails
     r.tool_ok("mkdisk", &[s_(&disks[2])]);
+    r.tool_ok("mkdisk", &[s_(&disks[3])]);
+    r.tool_ok("mkext4", &[s_(&disks[3]), "--journal".into()]);
 
     let rules = [
         ("write", true, None),
@@ -58,9 +60,11 @@ fn one_kind(r: &mut R, kind: &str) {
         "-blockdev",
         faulty(&base(&disks[1]), "b", &[("flush", true, None)]),
         "-drive",
-        format!("format=raw,file={},if=none,id=slow", base(&disks[2]))
+        format!("format=raw,file={},if=none,id=slow", base(&disks[2])),
+        "-blockdev",
+        faulty(&base(&disks[3]), "late", &[("flush", true, None)])
     ];
-    for (i, drive) in ["a", "b", "slow"].iter().enumerate() {
+    for (i, drive) in ["a", "b", "slow", "late"].iter().enumerate() {
         extra.push("-device".into());
         extra.push(match kind {
             "nvme" => format!("nvme,drive={drive},serial=derp{i}"),
@@ -74,13 +78,18 @@ fn one_kind(r: &mut R, kind: &str) {
         "sha256 bad.bin",
         "write later.txt the drive is still there",
         "cat later.txt",
-        "mount d1p2 -w",
+        // both volumes of d1 stay mounted, the second at a mount point
         "mount d1p1 -w",
+        "mount d1p2 /two -w",
         "write lost.txt x",
         "write kept.txt after the failed flush",
-        "mount d1p2 -w",
-        "write other.txt x",
-        "write other.txt after its error",
+        "ls /two",
+        "write /two/other.txt x",
+        "write /two/other.txt after its error",
+        "mount d3p1 -w",
+        "write lost.txt x",
+        "mount d3p2 -w",
+        "write fresh.txt x",
         "mount d2p1 -w",
         "write early.txt x"
     ];
@@ -118,17 +127,21 @@ fn one_kind(r: &mut R, kind: &str) {
         o[8].contains("I/O error") && !o[9].contains("I/O error") && holds(&disks[1], "after the failed flush"),
     );
     // the hung write and the `cat` after it are one output
-    let (write, read) = o[15].split_once("cat late.txt").unwrap_or_default();
+    let (write, read) = o[19].split_once("cat late.txt").unwrap_or_default();
     r.check(
         &format!("{kind} recovery: a hung write is reset and repeated"),
-        write.contains("timed out") && !o[15].contains("I/O error") && read.contains("written after a timeout"),
+        write.contains("timed out") && !o[19].contains("I/O error") && read.contains("written after a timeout"),
     );
     r.check(
         &format!("{kind} recovery: a lost write fails the next flush of every volume on the drive"),
         o[11].contains("I/O error") && !o[12].contains("I/O error"),
     );
+    r.check(
+        &format!("{kind} recovery: a volume mounted after a loss is not told of it"),
+        o[14].contains("I/O error") && o[15].contains("read-write") && !o[16].contains("error"),
+    );
     // the write that hangs for good and the one after it are one output
-    let end = &o[16];
+    let end = &o[20];
     r.check(
         &format!("{kind} recovery: a drive that stays silent is given up, once"),
         end.matches("disabled").count() == 1
@@ -140,7 +153,7 @@ fn one_kind(r: &mut R, kind: &str) {
     let sound = disks[..2].iter().all(|d| r.disk_ok(d)) && holds(&disks[2], "written after a timeout");
     r.check(&format!("{kind} recovery: the file systems are sound afterwards"), sound);
     if !(written && sound && write.contains("timed out")) {
-        r.say((0..17).map(|i| o[i].clone()).collect::<Vec<_>>().join("\n---\n"));
+        r.say((0..21).map(|i| o[i].clone()).collect::<Vec<_>>().join("\n---\n"));
     }
 }
 

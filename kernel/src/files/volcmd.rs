@@ -98,7 +98,7 @@ impl Files {
 
     pub(super) fn mkfs(&mut self, mut args: &str) -> Result<()> {
         let (name, flag) = (word(&mut args), word(&mut args));
-        let volume = self.find_volume(name).ok().map(|at| self.volumes[at].clone());
+        let volume = self.find_volume(name).ok().map(|at| self.volumes[at].anew());
         let (Some(volume), "" | "--force") = (volume, flag) else {
             println!("usage: mkfs <volume from lsblk> [--force]");
             crate::script::fail();
@@ -141,7 +141,7 @@ impl Files {
     /// so that nothing changes it during the walk.
     pub(super) fn fsck(&mut self, mut args: &str) -> Result<()> {
         let name = word(&mut args);
-        let Some(volume) = self.find_volume(name).ok().map(|at| self.volumes[at].clone()) else {
+        let Some(volume) = self.find_volume(name).ok().map(|at| self.volumes[at].anew()) else {
             println!("usage: fsck <DerpFS volume from lsblk>");
             crate::script::fail();
             return Ok(());

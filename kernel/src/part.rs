@@ -145,6 +145,14 @@ impl Volume {
         result?;
         if losses != before { Err("I/O error: earlier writes may be lost") } else { Ok(()) }
     }
+    /// The volume for a new mount or use: it hears of losses from now on, not of old ones.
+    pub fn anew(&self) -> Volume {
+        Volume { seen: seen_now(&self.device), ..self.clone() }
+    }
+    /// `flush` for a view through this volume, whose own `Volume` looks at the losses.
+    pub fn flush_disk(&self) -> Result<()> {
+        self.device.flush()
+    }
     pub fn losses(&self) -> u64 {
         self.device.losses()
     }

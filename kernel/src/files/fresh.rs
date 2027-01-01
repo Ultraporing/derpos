@@ -71,7 +71,7 @@ impl Files {
     pub fn open_read_only(&mut self, name: &str) -> Result<Box<dyn FileSystem>> {
         self.sync_volumes();
         let at = self.find_volume(name)?;
-        let volume = self.volumes[at].clone();
+        let volume = self.volumes[at].anew();
         if volume.foreign().is_some() {
             return Err("no supported filesystem");
         }
