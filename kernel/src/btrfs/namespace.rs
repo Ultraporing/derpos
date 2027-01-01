@@ -237,6 +237,10 @@ impl Btrfs {
         if location.kind != INODE_ITEM || location.object != ino {
             return Err(BAD);
         }
+        // the folder's size counts every name twice
+        if le64(&self.inode_item(place.dir)?, 16)? < 2 * place.name.len() as u64 {
+            return Err(BAD);
+        }
         let tree = self.tree(place.dir.tree)?;
         let key = Key::new(ino, INODE_REF, place.dir.ino);
         let refs = self.search(tree, key, key)?.pop();

@@ -122,7 +122,11 @@ impl Hfs {
             return Err("HFS+: the journal is on another device: read only");
         }
         let volume = self.total_blocks * self.block_size;
-        if at % 512 != 0 || !(64 << 10..=MAX_SIZE).contains(&size) || at.checked_add(size).is_none_or(|e| e > volume) {
+        if at % 512 != 0
+            || size % 512 != 0
+            || !(64 << 10..=MAX_SIZE).contains(&size)
+            || at.checked_add(size).is_none_or(|e| e > volume)
+        {
             return Err(BAD);
         }
         let mut journal = Journal {

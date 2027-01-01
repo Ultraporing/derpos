@@ -61,16 +61,17 @@ pub fn push_entry<T>(out: &mut Vec<T>, entry: T) -> Result<()> {
 
 /// A name from the disk as text, likewise without a panic; bytes that are no UTF-8 show as U+FFFD.
 pub fn entry_name(bytes: &[u8]) -> Result<String> {
+    // the length first, so that nothing has to grow or shrink afterwards
+    let bad = |invalid: &[u8]| if invalid.is_empty() { 0 } else { char::REPLACEMENT_CHARACTER.len_utf8() };
+    let length = bytes.utf8_chunks().map(|piece| piece.valid().len() + bad(piece.invalid())).sum();
     let mut out = String::new();
-    // each bad byte may take three
-    out.try_reserve(bytes.len() * 3).map_err(|_| "out of memory")?;
+    out.try_reserve_exact(length).map_err(|_| "out of memory")?;
     for piece in bytes.utf8_chunks() {
         out.push_str(piece.valid());
         if !piece.invalid().is_empty() {
             out.push(char::REPLACEMENT_CHARACTER);
         }
     }
-    out.shrink_to_fit();
     Ok(out)
 }
 

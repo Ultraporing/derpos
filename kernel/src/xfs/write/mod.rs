@@ -30,9 +30,8 @@ const INCOMPAT_PARENT: u32 = 0x80;
 const INCOMPAT_METADIR: u32 = 0x100;
 /// The biggest change one transaction takes, as a part of the log.
 const LOG_SHARE: u64 = 4;
-/// The directory block size that is written: the one mkfs.xfs chooses for blocks of up to 4 KiB. With smaller
-/// filesystem blocks a directory block is several of them.
-/// Directory block sizes written. A larger block does not fit into one log record as DerpOS writes them.
+/// Directory block sizes written (with smaller filesystem blocks a directory block is several of them). A larger one
+/// does not fit into one log record as DerpOS writes them.
 const DIR_BLOCKS: core::ops::RangeInclusive<u64> = 4096..=16384;
 
 /// What writing needs from the superblock.
@@ -189,8 +188,9 @@ impl<'a> Txn<'a> {
         agcommit::finish(&mut self)?;
         self.superblock()?;
         let mut changed = Vec::new();
+        changed.try_reserve_exact(self.staged.len()).map_err(|_| "out of memory")?;
         for (position, data) in core::mem::take(&mut self.staged) {
-            let mut old = alloc::vec![0; data.len()];
+            let mut old = crate::mem::file_buffer(data.len())?;
             self.fs.read_raw(position, &mut old)?;
             if old != data {
                 changed.push((position, data));

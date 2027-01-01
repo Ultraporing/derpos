@@ -68,6 +68,10 @@ struct Xfs {
     last: Option<(String, Inode, u64)>, // with `Volume::writes` at the lookup
 }
 
+/// Data blocks of the biggest folder DerpOS changes. A folder that would get more is refused before anything of it is
+/// written, so that none DerpOS wrote is too big for it afterwards. `tools/fshost` makes it small.
+pub static DATA_BLOCKS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1 << 14);
+
 /// A piece of a file: logical block, physical (filesystem) block, length, written or not.
 #[derive(Clone, Copy)]
 struct Extent {

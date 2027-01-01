@@ -57,6 +57,12 @@ pub fn run() -> Result<bool, String> {
     ok &= report("fs robustness: btrfs cuts a file of many extents".into(), &failures);
     let failures = checks::btrfs_cut_refusals(walk::driver("btrfs"), &fixture("fshost/btrfs-cut")?);
     ok &= report("fs robustness: btrfs refuses before it cuts".into(), &failures);
+    let failures = checks::btrfs_damaged(walk::driver("btrfs"), &fixture("fshost/btrfs")?);
+    ok &= report("fs robustness: btrfs removes files despite damage".into(), &failures);
+    for name in ["xfs", "xfs-1k"] {
+        let failures = checks::xfs_folder_limit(walk::driver("xfs"), &fixture(&format!("fshost/{name}"))?);
+        ok &= report(format!("fs robustness: {name} keeps folders within its limit"), &failures);
+    }
     let failures = checks::journal_elsewhere(walk::driver("hfsplus"), &fixture("fshost/hfsplus-journal")?);
     ok &= report("fs robustness: hfsplus refuses a misplaced journal".into(), &failures);
     let failures = checks::journal_names(walk::driver("hfsplus"), &fixture("fshost/hfsplus-journal")?);

@@ -4,7 +4,15 @@
 
 use super::{put16, put32, put64};
 use crate::block::Result;
+use crate::fs::push_entry;
 use alloc::vec::Vec;
+
+/// An empty list with room for `count`: a folder's lists are as long as the disk says.
+fn room<T>(count: usize) -> Result<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(count).map_err(|_| "out of memory")?;
+    Ok(out)
+}
 
 /// File positions (bytes) of the leaf blocks and of the free index blocks.
 pub const LEAF_OFFSET: u64 = 1 << 35;
@@ -99,12 +107,12 @@ fn short(layout: &Layout, entries: &[Entry]) -> Option<Vec<u8>> {
 }
 
 /// The start of a data block: magic, checksum, address, log position, owner.
-fn data_block(layout: &Layout, magic: &[u8; 4]) -> Vec<u8> {
-    let mut data = alloc::vec![0u8; layout.block];
+fn data_block(layout: &Layout, magic: &[u8; 4]) -> Result<Vec<u8>> {
+    let mut data = crate::mem::file_buffer(layout.block)?;
     data[..4].copy_from_slice(magic);
     data[24..40].copy_from_slice(layout.uuid);
     put64(&mut data, 40, layout.inode);
-    data
+    Ok(data)
 }
 
 fn write_entry(data: &mut [u8], at: usize, e: &Entry) -> usize {
@@ -145,15 +153,15 @@ impl Layout<'_> {
     }
 }
 
-fn single_block(layout: &Layout, all: &[Entry]) -> Option<DirBlock> {
+fn single_block(layout: &Layout, all: &[&Entry]) -> Result<Option<DirBlock>> {
     let names: usize = all.iter().map(|e| entry_size(e.name.len())).sum();
     let tail = all.len() * 8 + 8;
     if DATA_HEADER + names + tail > layout.block {
-        return None;
+        return Ok(None);
     }
-    let mut data = data_block(layout, b"XDB3");
+    let mut data = data_block(layout, b"XDB3")?;
     let mut at = DATA_HEADER;
-    let mut hashes = Hashes::new();
+    let mut hashes: Hashes = room(all.len())?;
     for e in all {
         hashes.push((hash(&e.name), (at / 8) as u32));
         at += write_entry(&mut data, at, e);
@@ -163,38 +171,39 @@ fn single_block(layout: &Layout, all: &[Entry]) -> Option<DirBlock> {
     unused(&mut data, at, leaf);
     put_hashes(&mut data, leaf, &hashes);
     put32(&mut data, layout.block - 8, all.len() as u32);
-    Some(DirBlock { offset: 0, data, crc_at: 4, address_at: 8 })
+    Ok(Some(DirBlock { offset: 0, data, crc_at: 4, address_at: 8 }))
 }
 
 /// The data blocks, with the largest free space of each and the leaf entries of all names.
-fn data_blocks(layout: &Layout, all: &[Entry]) -> (Vec<DirBlock>, Vec<u16>, Hashes) {
-    let (mut blocks, mut best, mut hashes) = (Vec::new(), Vec::new(), Hashes::new());
+fn data_blocks(layout: &Layout, all: &[&Entry]) -> Result<(Vec<DirBlock>, Vec<u16>, Hashes)> {
+    let (mut blocks, mut best, mut hashes) = (Vec::new(), Vec::new(), room(all.len())?);
     let mut next = 0;
     while next < all.len() {
         let index = blocks.len();
-        let mut data = data_block(layout, b"XDD3");
+        let mut data = data_block(layout, b"XDD3")?;
         let mut at = DATA_HEADER;
         while next < all.len() && at + entry_size(all[next].name.len()) <= layout.block {
             hashes.push((hash(&all[next].name), ((index * layout.block + at) / 8) as u32));
-            at += write_entry(&mut data, at, &all[next]);
+            at += write_entry(&mut data, at, all[next]);
             next += 1;
         }
         unused(&mut data, at, layout.block);
-        best.push((layout.block - at) as u16);
-        blocks.push(DirBlock { offset: index as u64 * layout.per_block(), data, crc_at: 4, address_at: 8 });
+        push_entry(&mut best, (layout.block - at) as u16)?;
+        let offset = index as u64 * layout.per_block();
+        push_entry(&mut blocks, DirBlock { offset, data, crc_at: 4, address_at: 8 })?;
     }
     hashes.sort_unstable();
-    (blocks, best, hashes)
+    Ok((blocks, best, hashes))
 }
 
 /// The header of a leaf or node block of the hash tree.
-fn hash_block(layout: &Layout, magic: u16, count: usize, offset: u64) -> DirBlock {
-    let mut data = alloc::vec![0u8; layout.block];
+fn hash_block(layout: &Layout, magic: u16, count: usize, offset: u64) -> Result<DirBlock> {
+    let mut data = crate::mem::file_buffer(layout.block)?;
     put16(&mut data, 8, magic);
     data[32..48].copy_from_slice(layout.uuid);
     put64(&mut data, 48, layout.inode);
     put16(&mut data, 56, count as u16);
-    DirBlock { offset, data, crc_at: 12, address_at: 16 }
+    Ok(DirBlock { offset, data, crc_at: 12, address_at: 16 })
 }
 
 fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<Vec<DirBlock>> {
@@ -202,14 +211,14 @@ fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<V
     let mut out = Vec::new();
     // one leaf block with the free index at its end
     if LEAF_HEADER + hashes.len() * 8 + best.len() * 2 + 4 <= layout.block {
-        let mut leaf = hash_block(layout, 0x3DF1, hashes.len(), first);
+        let mut leaf = hash_block(layout, 0x3DF1, hashes.len(), first)?;
         put_hashes(&mut leaf.data, LEAF_HEADER, hashes);
         let tail = layout.block - 4;
         for (i, &free) in best.iter().enumerate() {
             put16(&mut leaf.data, tail - (best.len() - i) * 2, free);
         }
         put32(&mut leaf.data, tail, best.len() as u32);
-        out.push(leaf);
+        push_entry(&mut out, leaf)?;
         return Ok(out);
     }
     let room = (layout.block - LEAF_HEADER) / 8;
@@ -219,12 +228,12 @@ fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<V
     }
     // with several leaves, a node in front of them leads to each by its highest hash
     let base = first + if count > 1 { step } else { 0 };
-    let mut node = hash_block(layout, 0x3EBE, count, first);
+    let mut node = hash_block(layout, 0x3EBE, count, first)?;
     put16(&mut node.data, 58, 1);
     let (mut next, mut leaves) = (0, Vec::new());
     for i in 0..count {
         let take = hashes.len() / count + usize::from(i < hashes.len() % count);
-        let mut leaf = hash_block(layout, 0x3DFF, take, base + i as u64 * step);
+        let mut leaf = hash_block(layout, 0x3DFF, take, base + i as u64 * step)?;
         put_hashes(&mut leaf.data, LEAF_HEADER, &hashes[next..next + take]);
         if i + 1 < count {
             put32(&mut leaf.data, 0, (base + (i as u64 + 1) * step) as u32);
@@ -235,16 +244,17 @@ fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<V
         next += take;
         put32(&mut node.data, LEAF_HEADER + i * 8, hashes[next - 1].0);
         put32(&mut node.data, LEAF_HEADER + i * 8 + 4, (base + i as u64 * step) as u32);
-        leaves.push(leaf);
+        push_entry(&mut leaves, leaf)?;
     }
     if count > 1 {
-        out.push(node);
+        push_entry(&mut out, node)?;
     }
+    out.try_reserve(leaves.len()).map_err(|_| "out of memory")?;
     out.append(&mut leaves);
     // the free index moves to blocks of its own
     let per_block = (layout.block - DATA_HEADER) / 2;
     for (i, part) in best.chunks(per_block).enumerate() {
-        let mut data = data_block(layout, b"XDF3");
+        let mut data = data_block(layout, b"XDF3")?;
         put32(&mut data, 48, (i * per_block) as u32);
         put32(&mut data, 52, part.len() as u32);
         put32(&mut data, 56, part.len() as u32);
@@ -252,7 +262,7 @@ fn leaf_blocks(layout: &Layout, hashes: &[(u32, u32)], best: &[u16]) -> Result<V
             put16(&mut data, DATA_HEADER + j * 2, free);
         }
         let offset = FREE_OFFSET / layout.fsblock as u64 + i as u64 * step;
-        out.push(DirBlock { offset, data, crc_at: 4, address_at: 8 });
+        push_entry(&mut out, DirBlock { offset, data, crc_at: 4, address_at: 8 })?;
     }
     Ok(out)
 }
@@ -262,14 +272,17 @@ pub fn build(layout: &Layout, entries: &[Entry]) -> Result<Image> {
         return Ok(Image::Short(data));
     }
     let dot = |name: &[u8], inode| Entry { name: name.to_vec(), inode, ftype: 2 };
-    let mut all = alloc::vec![dot(b".", layout.inode), dot(b"..", layout.parent)];
-    all.extend_from_slice(entries);
-    if let Some(block) = single_block(layout, &all) {
+    let dots = [dot(b".", layout.inode), dot(b"..", layout.parent)];
+    let mut all: Vec<&Entry> = room(entries.len() + 2)?;
+    all.extend(dots.iter().chain(entries));
+    if let Some(block) = single_block(layout, &all)? {
         return Ok(Image::Blocks { size: layout.block as u64, blocks: alloc::vec![block] });
     }
-    let (mut blocks, best, hashes) = data_blocks(layout, &all);
+    let (mut blocks, best, hashes) = data_blocks(layout, &all)?;
     let size = blocks.len() as u64 * layout.block as u64;
-    blocks.append(&mut leaf_blocks(layout, &hashes, &best)?);
+    let mut tail = leaf_blocks(layout, &hashes, &best)?;
+    blocks.try_reserve(tail.len()).map_err(|_| "out of memory")?;
+    blocks.append(&mut tail);
     Ok(Image::Blocks { blocks, size })
 }
 
