@@ -32,7 +32,8 @@ const INCOMPAT_METADIR: u32 = 0x100;
 const LOG_SHARE: u64 = 4;
 /// The directory block size that is written: the one mkfs.xfs chooses for blocks of up to 4 KiB. With smaller
 /// filesystem blocks a directory block is several of them.
-const DIR_BLOCK: u64 = 4096;
+/// Directory block sizes written. A larger block does not fit into one log record as DerpOS writes them.
+const DIR_BLOCKS: core::ops::RangeInclusive<u64> = 4096..=16384;
 
 /// What writing needs from the superblock.
 pub struct Geometry {
@@ -247,8 +248,8 @@ pub fn geometry(sb: &[u8]) -> Result<Geometry> {
         || sb[126] != 0
         || incompat & INCOMPAT_METADIR != 0 && (be32(sb, 272)? != 0 || be64(sb, 24)? != 0)
         || !matches!(block, 1024 | 2048 | 4096)
-        || sb[192] > 2
-        || (block as u64) << sb[192] != DIR_BLOCK
+        || sb[192] > 4
+        || !DIR_BLOCKS.contains(&((block as u64) << sb[192]))
         || inode < 512
         || !inode.is_power_of_two()
         || inode as u32 > block

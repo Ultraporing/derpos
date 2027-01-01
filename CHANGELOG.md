@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- XFS: volumes with directory blocks of 8 or 16 KiB can be written, and folders beyond 50000 entries where the memory
+  allows (#271).
 - HFS+: journaled volumes (the macOS default) can be written (#271): every change goes through the journal, and
   `mount -w` replays a journal left by a power cut. Not yet tried with a volume written by macOS.
 - File systems (#271, #330): XFS no longer stops at 64 MiB files and ext4 no longer at 32 MiB per write; folders of

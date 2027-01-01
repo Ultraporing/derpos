@@ -10,9 +10,12 @@ use crate::xfs::{Extent, be16, be32, be64};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-/// The biggest folder DerpOS changes.
-const MAX_ENTRIES: usize = 50_000;
 const BAD_DIR: &str = "damaged XFS directory";
+
+/// The biggest folder DerpOS changes: all its entries and blocks are built in memory, so it goes with the memory.
+fn max_entries() -> usize {
+    (crate::mem::file_limit() / 4096).clamp(50_000, 1 << 20) as usize
+}
 
 pub struct Directory {
     pub parent: u64,
@@ -60,7 +63,7 @@ fn data_names(block: &[u8], end: usize, out: &mut Directory) -> Result<()> {
         if name == b".." {
             out.parent = number;
         } else if name != b"." {
-            if length == 0 || out.entries.len() >= MAX_ENTRIES {
+            if length == 0 || out.entries.len() >= max_entries() {
                 return Err("XFS: the folder has too many entries for DerpOS");
             }
             out.entries.push(Entry { name: name.to_vec(), inode: number, ftype });
@@ -79,7 +82,6 @@ impl Txn<'_> {
             let fork = &inode.raw[inode.data_fork()];
             return short(fork.get(..inode.size() as usize).ok_or(BAD_DIR)?);
         }
-        // geometry() allows directory blocks of 4 KiB only
         let per_block = 1u64 << self.fs.dir_blk_log;
         let unit = self.fs.block_size * per_block;
         let (list, _) = self.data_extents(inode)?;
@@ -179,7 +181,7 @@ impl Txn<'_> {
 
     /// Writes the entries of `directory` as the content of `inode`.
     pub fn store_directory(&mut self, inode: &mut Dinode, directory: &Directory) -> Result<()> {
-        if directory.entries.len() > MAX_ENTRIES {
+        if directory.entries.len() > max_entries() {
             return Err("XFS: the folder has too many entries for DerpOS");
         }
         let (old, tree) = match inode.format() {
