@@ -5,9 +5,6 @@ use super::write::{Txn, names::Place};
 use super::{TYPE_DIR, TYPE_FILE, TYPE_MASK, Xfs, log};
 use crate::block::Result;
 
-/// The biggest piece one call writes.
-const MAX_WRITE: usize = 64 * 1024 * 1024;
-
 impl Xfs {
     /// The position the next log record goes to; an error if the log holds changes.
     pub(super) fn log_head(&self, start: u64, blocks: u64) -> Result<log::Head> {
@@ -67,9 +64,6 @@ impl Xfs {
     }
 
     pub(super) fn replace_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
-        if data.len() > MAX_WRITE {
-            return Err("file too big for DerpOS (64 MiB)");
-        }
         let (existing, place) = self.target(path)?;
         self.change(|txn| {
             let number = match existing {
@@ -81,9 +75,6 @@ impl Xfs {
     }
 
     pub(super) fn write_piece(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
-        if data.len() > MAX_WRITE {
-            return Err("file too large");
-        }
         let (Some(number), _) = self.target(path)? else { return Err("not found") };
         self.change(|txn| txn.write(number, offset, data, None, false))
     }

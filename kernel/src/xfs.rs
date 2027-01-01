@@ -21,8 +21,6 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MAX_FILE: u64 = 64 * 1024 * 1024;
-const MAX_DIR_BYTES: u64 = 16 * 1024 * 1024;
 const BAD: &str = "damaged XFS filesystem";
 
 const TYPE_MASK: u16 = 0xF000;

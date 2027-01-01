@@ -108,9 +108,6 @@ impl Writer {
         if data.is_empty() {
             return Ok(());
         }
-        if data.len() > MAX_WRITE {
-            return Err("write too large (limit 32 MiB per call)");
-        }
         let before = node.raw.clone();
         let bs = self.bs() as u64;
         let end = offset.checked_add(data.len() as u64).ok_or(TOO_BIG)?;

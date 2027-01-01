@@ -204,8 +204,10 @@ removed. Two things differ:
 
 ## Writing btrfs
 
-Reading a file in pieces looks up only the extents around each piece, so also very fragmented files are read. Writing
-or removing a file needs all its extents at once and is refused beyond about a million of them.
+Reading, writing and cutting a file in pieces look only at the extents around each piece, so very fragmented files
+work too. Removing or shortening a file of more than 65536 extents goes in several transactions, from its end: after a
+power cut in between, the file is still there, shorter than before but not shorter than asked for. Replacing the
+whole content of a file of more than about a million extents in one write is refused.
 
 `mount <volume> -w` writes btrfs on one device with crc32c checksums and the free space tree (what `mkfs.btrfs`
 and current distributions make). Files and folders can be created, removed, renamed and moved (within one

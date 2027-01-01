@@ -1,6 +1,6 @@
 //! Directories: short form in the inode, block, leaf and node directories.
 
-use super::{BAD, Inode, MAX_DIR_BYTES, Xfs, be16, be32, be64};
+use super::{BAD, Inode, Xfs, be16, be32, be64};
 use crate::block::Result;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -36,7 +36,7 @@ impl Xfs {
             }
             max_end
         };
-        if directory_size > MAX_DIR_BYTES {
+        if directory_size > crate::mem::file_limit() {
             return Err("XFS directory too big");
         }
         let probe = Inode {
@@ -47,7 +47,7 @@ impl Xfs {
             extents: directory.extents,
             fork: directory.fork.clone(),
         };
-        let data = self.content(&probe, MAX_DIR_BYTES, limit)?;
+        let data = self.content(&probe, crate::mem::file_limit(), limit)?;
         let unit = (self.block_size << self.dir_blk_log) as usize;
         for block in data.chunks(unit) {
             let magic = be32(block, 0).unwrap_or(0);

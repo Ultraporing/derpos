@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- File systems (#271, #330): XFS no longer stops at 64 MiB files and ext4 no longer at 32 MiB per write; folders of
+  ext4 and XFS are bounded by the memory, not 8 or 16 MiB. btrfs files of more than a million extents can be written
+  in pieces, cut and removed (removal in several transactions).
 - Linux's Intel graphics drivers i915 and xe (#321) build unchanged and link against the driver layer of kernels with
   Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
   `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they

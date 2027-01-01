@@ -38,8 +38,6 @@ pub(super) const EXTENTS: u32 = 0x80000;
 /// data, casefold: inodes we never change.
 pub(super) const FROZEN: u32 = 0x4 | 0x800 | IMMUTABLE | APPEND | 0x10_0000 | 0x20_0000 | 0x1000_0000 | 0x4000_0000;
 
-pub(super) const MAX_WRITE: usize = 32 * 1024 * 1024;
-pub(super) const MAX_DIR_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const MAX_LINKS: u16 = 64999;
 pub(super) const ROOT: u32 = 2;
 pub(super) const DAMAGED: &str = "damaged ext4: refusing to write";
