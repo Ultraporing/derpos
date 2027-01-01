@@ -52,8 +52,9 @@ pub enum Connecting {
 pub fn tcp_connect_start(destination: Ip, port: u16, bound: u16) -> Result<Socket, &'static str> {
     let mut guard = NET.lock();
     let net = guard.as_mut().ok_or("no network card")?;
-    net.make_room(8);
-    if net.conns.len() >= 8 {
+    let most = super::send::connections();
+    net.make_room(most);
+    if net.conns.len() >= most {
         return Err("too many connections");
     }
     let mac = net.resolve(destination).ok_or("no answer to the address request")?;

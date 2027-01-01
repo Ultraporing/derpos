@@ -37,7 +37,10 @@ fn check(name: &str, ok: std::io::Result<bool>) {
 /// The server's address, as the test machine sees its host.
 const HOST: &str = "10.0.2.2";
 
-pub fn sockets(web: u16, echo: u16) {
+pub fn sockets(web: u16, echo: u16, sink: u16) {
+    if sink != 0 {
+        check("writer", writer(sink));
+    }
     check("tcp", page(web));
     check("udp", udp(echo));
     check("refused", Ok(TcpStream::connect(("127.0.0.1", web)).is_err()));
@@ -87,6 +90,30 @@ fn edge(socket: &UdpSocket, port: u16) -> std::io::Result<bool> {
     let second = wait(5000) == 1;
     unsafe { close(epoll) };
     Ok(added && first && second)
+}
+
+/// An edge triggered epoll tells a writer that found the buffer full when the peer has made room, although nothing
+/// arrives from it. The server reads nothing for eight seconds.
+fn writer(port: u16) -> std::io::Result<bool> {
+    const OUT_EDGE: u32 = 4 | 1 << 31;
+    let mut stream = TcpStream::connect((HOST, port))?;
+    stream.set_nonblocking(true)?;
+    let epoll = unsafe { epoll_create1(0) };
+    let mut event = [OUT_EDGE, 0, 0];
+    let added = unsafe { epoll_ctl(epoll, 1, stream.as_raw_fd(), event.as_mut_ptr()) } == 0;
+    let mut wait = |ms: i32| unsafe { epoll_wait(epoll, event.as_mut_ptr(), 1, ms) };
+    let first = wait(5000) == 1;
+    let data = [b'w'; 1 << 16];
+    let start = std::time::Instant::now();
+    let mut full = false;
+    while !full && start.elapsed() < Duration::from_secs(4) {
+        full = stream.write(&data).is_err_and(|e| e.kind() == ErrorKind::WouldBlock);
+    }
+    // the room is there before the next look, which has not seen the buffer full: only the progress tells
+    std::thread::sleep(Duration::from_secs(12));
+    let told = full && wait(5000) == 1;
+    unsafe { close(epoll) };
+    Ok(added && first && told)
 }
 
 /// Pointers and lengths that are wrong are refused.

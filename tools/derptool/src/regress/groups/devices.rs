@@ -263,6 +263,7 @@ pub const NET: Group = Group {
         "Winsock: the send buffer: nothing waits for the peer, a silent peer is waited for",
         "Winsock: what is sent and closed arrives, whole and without a gap",
         "sockets of a Linux program: TCP to a web server",
+        "sockets of a Linux program: an edge triggered writer is told of room",
         "sockets of a Linux program: UDP datagrams",
         "sockets of a Linux program: low ports and foreign addresses are not bound, bad arguments refused",
         "loopback: TCP over 127.0.0.1 and ::1 without --listen, ports freed, nothing beyond reached",

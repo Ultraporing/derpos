@@ -33,13 +33,16 @@ pub fn tcp_take(socket: Socket, max: usize, keep: bool) -> Taken {
     }
 }
 
-/// (bytes waiting, closed or reset by the peer, a number that moves whenever something arrives).
+/// (bytes waiting, closed or reset by the peer, a number that moves whenever something arrives or the peer takes
+/// something of what was sent, which makes room: edge triggered epolls look at it).
 pub fn tcp_status(socket: Socket) -> (usize, bool, u32) {
     let mut guard = NET.lock();
     let Some(net) = guard.as_mut() else { return (0, true, 0) };
     net.poll();
     let found = net.conns.iter().find(|c| c.id == socket.0);
-    found.map_or((0, true, 0), |c| (c.buffer.len(), c.fin || c.state == 0, c.ack))
+    found.map_or((0, true, 0), |c| {
+        (c.buffer.len(), c.fin || c.state == 0, c.ack.wrapping_add(c.una).wrapping_add(c.state.into()))
+    })
 }
 
 /// Did a reset end the connection?

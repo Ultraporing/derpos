@@ -42,6 +42,11 @@ impl Sending {
     }
 }
 
+/// The most connections of the stack at a time: by the machine's memory, 8 to 64.
+pub(super) fn connections() -> usize {
+    (crate::mem::stats().1 / (16 << 20)).clamp(8, 64)
+}
+
 /// The most a connection buffers: by the machine's memory, 64 to 512 KiB.
 fn limit() -> usize {
     (crate::mem::stats().1 / 4096).clamp(64 << 10, 512 << 10)
@@ -50,6 +55,21 @@ fn limit() -> usize {
 impl Conn {
     pub(super) fn closing(&self) -> bool {
         self.tx.closing.is_some()
+    }
+
+    /// Whether it may go to make room: nobody has it, and it holds nothing that still has to arrive.
+    fn evictable(&self) -> bool {
+        self.closing() && self.tx.buffer.is_empty()
+    }
+
+    /// Takes in a segment's data. A connection that nobody has acknowledges it and keeps none.
+    pub(super) fn take_in(&mut self, seq: u32, data: &[u8]) {
+        if self.buffer.len() < 1 << 20 {
+            self.reasm.input(&mut self.ack, seq, data, &mut self.buffer);
+        }
+        if self.closing() {
+            self.buffer = Vec::new();
+        }
     }
 
     /// The acknowledgement `ack`, already known to fit (`una` to `seq`); `window` as the segment says.
@@ -68,6 +88,10 @@ impl Conn {
         }
         let data = n.min(tx.buffer.len());
         tx.buffer.drain(..data);
+        // the time a closed connection has is for a peer that takes nothing
+        if data > 0 && tx.closing.is_some() {
+            tx.closing = Some(cpu::Deadline::after_ms(LINGER_MS));
+        }
         tx.sent = tx.sent.saturating_sub(data);
         // the one number beyond the data is the FIN's
         if n > data && tx.fin != Fin::Open {
@@ -161,10 +185,11 @@ impl Net {
         self.conns.iter().any(|c| c.closing() || c.state == 2 && c.tx.busy())
     }
 
-    /// Before a new connection: if there are `most` already, the oldest one that nobody has goes.
+    /// Before a new connection: if there are `most` already, the oldest one that nobody has and that has delivered
+    /// everything goes.
     pub(super) fn make_room(&mut self, most: usize) {
         if self.conns.len() >= most
-            && let Some(at) = self.conns.iter().position(Conn::closing)
+            && let Some(at) = self.conns.iter().position(Conn::evictable)
         {
             self.tcp_segment(at, 0x04, &[], &[]);
             self.conns.remove(at);
@@ -306,4 +331,38 @@ pub fn tcp_close(socket: Socket) {
         drop(guard);
         pause(seen);
     }
+}
+
+/// For `selftest`: what a closed connection keeps and for how long, and the number of connections.
+pub(super) fn selftest() -> bool {
+    let mut c = Conn {
+        id: 0,
+        mac: [0; 6],
+        remote: [0; 4],
+        local_port: 0,
+        remote_port: 0,
+        state: 2,
+        seq: 104,
+        ack: 500,
+        una: 100,
+        window: 0,
+        mss: 536,
+        buffer: Vec::new(),
+        reasm: Default::default(),
+        fin: false,
+        syn: (cpu::Deadline::after_ms(0), 0),
+        tx: Default::default(),
+    };
+    c.tx.buffer.extend(b"data");
+    c.tx.sent = 4;
+    let open = !c.evictable();
+    // closed, its time almost over, data not yet taken: it stays, and progress gives it its time again
+    c.tx.closing = Some(cpu::Deadline::after_ms(0));
+    let kept = !c.evictable();
+    c.acknowledged(102, 1000);
+    let renewed = !c.tx.closing.as_ref().is_some_and(cpu::Deadline::expired) && !c.evictable();
+    c.take_in(500, b"late");
+    let discarded = c.buffer.is_empty() && c.ack == 504;
+    c.acknowledged(104, 1000);
+    open && kept && renewed && discarded && c.evictable() && (8..=64).contains(&connections())
 }

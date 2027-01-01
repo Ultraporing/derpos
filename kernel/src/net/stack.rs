@@ -243,9 +243,7 @@ impl Net {
                 if !data.is_empty() {
                     // in order, or kept until the gap before it is filled; acknowledged either way (a duplicate
                     // acknowledgement tells the sender about the gap)
-                    if c.buffer.len() < 1 << 20 {
-                        c.reasm.input(&mut c.ack, seq, data, &mut c.buffer);
-                    }
+                    c.take_in(seq, data);
                     reply = true;
                 }
                 if flags & 1 != 0 && seq.wrapping_add(data.len() as u32) == c.ack {
@@ -325,6 +323,7 @@ fn mss_option(mut options: &[u8]) -> Option<usize> {
 /// padded, clamped and broken option lists.
 pub(crate) fn selftest() -> bool {
     super::reasm::selftest()
+        && super::send::selftest()
         && ack_acceptable(1000, 1000, 1000)
         && ack_acceptable(1000u32.wrapping_sub(0xFFFF), 1000, 1000)
         && !ack_acceptable(1000u32.wrapping_sub(0x10000), 1000, 1000)

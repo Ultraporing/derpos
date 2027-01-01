@@ -68,8 +68,10 @@ pub(super) fn selftest() {
         "arithmetic: $(( )) operators, precedence, overflow and bad input",
         crate::arith::selftest() && crate::script::pattern_selftest(),
     ));
-    results
-        .push(("tcp: reassembly out of order, and the MSS option of an untrusted SYN-ACK", crate::net::tcp_selftest()));
+    results.push((
+        "tcp: reassembly, closed connections, the MSS option of an untrusted SYN-ACK",
+        crate::net::tcp_selftest(),
+    ));
     results
         .push(("interrupt storms: a vector is switched off after a window of unclaimed ones", crate::irq::selftest()));
     results.push(("sound: mixer, volumes, saturation, rate conversion, codec graph", crate::hda::selftest()));

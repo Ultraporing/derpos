@@ -58,7 +58,9 @@ pub fn g_net(r: &mut R) {
     });
     let echo = udp_echo();
     let (sink, sunk) = slow_sink();
-    let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo}")]);
+    let (lazy, _lazy_read) = slow_sink(); // only for its silence
+    let sockets =
+        p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo} {lazy}")]);
     let inbound = free_port();
     // on the port that the network is forwarded to: nothing from outside may arrive at a loopback listener
     let local = p.add(steps!["mount d0p1", "dhcp", "run musl.elf loopback", "run musl.elf ping"]);
@@ -120,6 +122,7 @@ pub fn g_net(r: &mut R) {
     avx_check(r, &all.seg(avx));
     let s = &all.seg(sockets)[2];
     r.check("sockets of a Linux program: TCP to a web server", s.contains("tcp ok"));
+    r.check("sockets of a Linux program: an edge triggered writer is told of room", s.contains("writer ok"));
     r.check("sockets of a Linux program: UDP datagrams", s.contains("udp ok"));
     r.check(
         "sockets of a Linux program: low ports and foreign addresses are not bound, bad arguments refused",
