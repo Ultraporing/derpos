@@ -321,6 +321,7 @@ them `lxgpu.ko` and before `virtio-gpu` also `derpkms.ko` (both `kernel/lx/gpu`)
 | Interrupts | MSI-X, one DerpOS vector per entry, for drivers that ask for MSI-X only |
 | Files, `fd`s, character devices | `gpu/files.c`; the descriptors are the calling program's |
 | Programs | `gpu/chardev.c`, `emul/user.c` (user memory), `process/dri.rs`, `process/dri_calls.rs` |
+| Their mappings and memory | `gpu/mappings.c`, `gpu/mm.c`, `process/revoke.rs`, `process/mm.rs` (below) |
 | Display | `gpu/kms.c` is an in-kernel DRM client in the place of `drm_client_setup`: dumb buffer, atomic commits, damage rectangles as `dirtyfb` |
 
 ### amdgpu
@@ -341,7 +342,7 @@ What the layer adds for it:
 |---|---|
 | Caching attributes (`set_pages_array_wc/uc`, `ioremap_wc/cache`, `memremap`, `vmap`, mappings of programs) | `paging::set_caching` splits 2 MiB pages and sets PAT bits in the kernel's maps |
 | FPU for DC (`kernel_fpu_begin`) | `lx/hw.rs` saves the vector state, interrupts stay off until the end |
-| Buffers programs or DerpOS have mapped | pinned with `amdgpu_bo_pin` (`gpu/derpttm.c`): DerpOS cannot take mappings back; in video memory all the CPU reaches but an eighth (kept for the display), in RAM within the program's memory limit (`limits program`) |
+| The picture DerpOS shows | pinned with `amdgpu_bo_pin` while it is shown (`gpu/derpttm.c`) |
 | Devres with groups and actions, shrinkers, split pages, processor and memory facts | `emul/devres.c`, `shrink.c`, `cpu.c` |
 | PCI Express link, ROM BAR, saved configuration, the firmware's display card | `emul/pci_express.c` |
 | GPU buddy allocator, kobjects, CEC notifiers, UUIDs | Linux's own files, compiled into `lxgpu.ko` |
@@ -349,13 +350,13 @@ What the layer adds for it:
 The legacy `GEM_MMAP` ioctl (chips up to Tiger Lake; Mesa uses `GEM_MMAP_OFFSET`) maps into the program from inside the
 call (`gpu/usermap.c`). Never run with a card.
 
-Missing, and said to the driver as such (the last three hold for amdgpu too):
+Missing, and said to the driver as such (holds for amdgpu too):
 
 | Missing | What it needs |
 |---|---|
-| Mappings through the graphics aperture (`I915_MMAP_OFFSET_GTT`, `ENODEV`; old Mesa drivers of old chips) | mappings of a program that DerpOS can take back and fault in again through the driver (`unmap_mapping_range`) |
-| User pointers (`GEM_USERPTR`, `VM_BIND` of a program's memory) and shared virtual memory | DerpOS's memory manager telling the layer when pages of a program change (unmap, protect, fork, exit), `hmm_range_fault` on a program's pages, and access to them from a driver's worker |
-| xe's user fences (`EOPNOTSUPP`; `lx/prepare.sh` changes this one line of xe) | a reference to a program's memory that a worker writes through later (`kthread_use_mm`) |
+| Shared virtual memory and compute (ROCm's `/dev/kfd`, CUDA's `nvidia-uvm`, xe's GPU SVM) | device private memory (`ZONE_DEVICE`, page migration), which DerpOS has not; NVIDIA's nodes are not given to programs |
+
+The GTT mapping of i915 (`I915_MMAP_OFFSET_GTT`) needs nothing of its own any more, as the other mappings below.
 
 Also missing: ACPI, so no OpRegion (the display's table comes from the card's ROM or the driver's defaults: laptop panels
 may stay dark); audio over HDMI, the management engine parts (HDCP, PXP); relay and debugfs logs, sysfs, perf counters,
@@ -389,6 +390,25 @@ forked children), also after it has closed the card file they came from, and so 
 `vm.max_map_count`); else `ENOMEM`. A mapping of a dma-buf that was exported without `DRM_RDWR` never becomes
 writable (`mmap`, `mprotect`: `EACCES`).
 
+**Mappings are taken back (`unmap_mapping_range`).** `mmap` of a driver's file maps no page. The program's first
+access faults, DerpOS asks the driver's fault handler, and what it inserts goes into the program
+(`process/revoke.rs`, `gpu/mappings.c`). So a driver may move or evict a mapped buffer: its pages leave every program
+that has them (a fork's child too), on every processor, before the call returns, and the next access faults them in
+again. Nothing is pinned for a program. A handler that puts no page there without an error (a lock was busy) is asked
+again; a page the driver has no memory for gives `SIGBUS`. The kernel faults such a page in for system calls (`write`
+from a mapped buffer), and no page is taken back while a piece of it is being copied. A driver's `copy_from_user`
+asks the handler without the program's lock held, and not at all with page faults disabled. Other programs (`ptrace`,
+`/proc/<pid>/mem`) do not reach driver memory (Linux: `EIO`).
+
+**Memory of programs (userptr).** A program that calls a DRM driver has its own `mm_struct` (`gpu/mm.c`). Linux's
+`mm/mmu_notifier.c` is built unchanged; DerpOS's memory manager calls it before it takes pages or rights away
+(`munmap`, `MAP_FIXED`, `mprotect`, `mremap`, and for the whole memory at exit and `execve`), and frees no frame
+before the notifiers returned. A notifier is registered while the memory stands still. `fork` copies at once, so the parent's pages do not change and nothing is told.
+`hmm_range_fault` is DerpOS's own: it walks the program's page tables (grows the stack if asked), gives no pages of
+driver memory (`-EFAULT`), and `-EPERM` for writing where the program may not. `kthread_use_mm` lets a driver's worker
+copy to and from the program, with the program's rights (xe's user fences); after the program ended every copy fails.
+amdgpu (`CONFIG_DRM_AMDGPU_USERPTR`), i915 and xe get these; **none has run on a card**.
+
 **Programs are hostile.** The drivers never dereference a program's address: module code runs on tables without the
 program's pages, so `copy_from_user`, `get_user` and their relatives go through DerpOS, which checks every page
 against what the program may read or write. Buffers come out of the kernel's memory and fail with `ENOMEM` before its
@@ -396,8 +416,9 @@ reserve is touched. A number a driver call has reserved for a new descriptor is 
 on it give `EBUSY`. A program waiting in the driver (a fence, an event) is interrupted by signals and by its end. The
 DRM core checks which client may map which object.
 
-A test program is `hello-std dri [sysfs|card|show|hostile|security|budget|hold]` (`userland/linux/std/src/dri/`); CI
-runs it, and it runs on Linux too.
+A test program is `hello-std dri [sysfs|card|show|hostile|security|budget|hold|mm]` (`userland/linux/std/src/dri/`); CI
+runs it, and it runs on Linux too, but for `mm`: that one uses test calls (`gpu/mm_test.c`, private ioctls of type
+`D` on a DRM file) which `display selftest` turns on, as QEMU has no GPU that evicts or reads a program's memory.
 
 **Finding the device.** libdrm, and so Mesa, reads `/sys`: while Linux's driver runs, DerpOS answers for the
 virtio-gpu what Linux has there (`process/sysfs.rs`): `/sys/dev/char/226:*`, `/sys/class/drm`, and the PCI function

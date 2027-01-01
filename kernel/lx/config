@@ -74,12 +74,14 @@ CONFIG_DRM_VIRTIO_GPU=m
 CONFIG_DRM_VIRTIO_GPU_KMS=y
 CONFIG_DRM_CLIENT_LOG=y
 # amdgpu (#321) with its display code (DC). It brings TTM, the GPU scheduler, I2C, backlight and hwmon of Linux with
-# it. No ACPI, no HSA (compute) and no user pointers: nothing they need exists here.
+# it. No ACPI and no HSA (compute, /dev/kfd). User pointers (GEM_USERPTR) bring MMU_NOTIFIER and HMM_MIRROR.
 CONFIG_I2C=m
 CONFIG_HWMON=m
 CONFIG_BACKLIGHT_CLASS_DEVICE=m
 CONFIG_DRM_AMDGPU=m
 CONFIG_DRM_AMD_DC=y
+CONFIG_DRM_AMDGPU_USERPTR=y
+CONFIG_MMU_NOTIFIER=y
 # Intel graphics (#321): i915, and xe for the newest chips.
 CONFIG_DRM_I915=m
 CONFIG_DRM_XE=m

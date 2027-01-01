@@ -1,5 +1,6 @@
 //! Page tables, the program's memory and brk (mmap and its relatives: `space.rs`).
 
+use super::revoke::REVOCABLE;
 use super::{elf32, *};
 use crate::limits;
 
@@ -147,9 +148,12 @@ impl Process {
             return None;
         }
         self.grow_stack(address);
-        let entry = unsafe { *self.entry(address, false).ok()?? };
-        let needed = PRESENT | USER | if write { WRITABLE } else { 0 };
-        (entry & needed == needed).then_some(phys::phys_to_virt((entry & ADDRESS) + address % PAGE))
+        let entry = self.access(address & !(PAGE - 1), write)?;
+        // a driver may take a revocable page back at any time, except while this thread is its processor
+        if entry & REVOCABLE != 0 && !super::dri::holds_processor() {
+            return None;
+        }
+        Some(phys::phys_to_virt((entry & ADDRESS) + address % PAGE))
     }
 
     /// Is every byte of the range accessible to the program?
@@ -160,7 +164,8 @@ impl Process {
         }
         let mut page = address & !(PAGE - 1);
         while page < end {
-            if self.translate(page, write).is_none() {
+            self.grow_stack(page);
+            if self.access(page, write).is_none() {
                 return false;
             }
             page += PAGE;
@@ -204,7 +209,17 @@ impl Process {
 
     /// A page of `child` at `address` with the content of the page `pte` and the same rights.
     fn inherit(child: &mut Process, address: u64, pte: u64) -> Result<(), &'static str> {
-        // a driver's memory is shared, as the mapping is (`Process::devices`)
+        // a driver's memory is shared, as the mapping is (`Process::devices`); the child faults revocable pages in
+        if pte & REVOCABLE != 0 {
+            if child.space.sink == 0 {
+                child.space.sink = child.page()?;
+            }
+            let sink = child.space.sink;
+            let entry = child.entry(address, true)?.ok_or("no page table")?;
+            // SAFETY: an entry of the child's tables
+            unsafe { *entry = super::revoke::revoked(pte, sink) }
+            return Ok(());
+        }
         if pte & DEVICE != 0 {
             let entry = child.entry(address, true)?.ok_or("no page table")?;
             // SAFETY: an entry of the child's tables

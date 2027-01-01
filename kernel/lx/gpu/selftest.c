@@ -1,4 +1,7 @@
 // `lxmod gpu`: checks what the layer gives the graphics drivers, on a machine without a card. Each failure is named.
+#include <linux/hmm.h>
+#include <linux/mmu_notifier.h>
+#include <linux/sched/mm.h>
 #include <linux/device.h>
 #include <linux/gfp.h>
 #include <linux/gpu_buddy.h>
@@ -260,11 +263,61 @@ static void test_binding(void)
 	check(!pci_register_driver(&late) && probes == 2, "a bound PCI function is not probed again");
 }
 
-// ---- what may be pinned follows the card: without a resizable BAR, and with a 16 GiB one
-static void test_pins(void)
+// ---- a memory's notifiers, as DerpOS's memory manager calls them (mm.c). No program is behind this one.
+static int invalidations, releases;
+
+static bool invalidated(struct mmu_interval_notifier *notifier, const struct mmu_notifier_range *range,
+			unsigned long sequence)
 {
-	check(lx_pins_fit(224UL << 20, 256UL << 20) && !lx_pins_fit(225UL << 20, 256UL << 20), "pins of a small BAR");
-	check(lx_pins_fit(14UL << 30, 16UL << 30) && !lx_pins_fit(15UL << 30, 16UL << 30), "pins of a 16 GiB card");
+	mmu_interval_set_seq(notifier, sequence);
+	invalidations++;
+	return true;
+}
+
+static void memory_released(struct mmu_notifier *notifier, struct mm_struct *mm)
+{
+	releases++;
+}
+
+static const struct mmu_interval_notifier_ops interval_ops = { .invalidate = invalidated };
+static const struct mmu_notifier_ops classic_ops = { .release = memory_released };
+
+static void test_notifiers(void)
+{
+	unsigned long base = 0x100000, sequence, pfns[2] = { 0 };
+	struct mmu_notifier classic = { .ops = &classic_ops };
+	struct mmu_interval_notifier interval;
+	struct hmm_range range = { .notifier = &interval, .hmm_pfns = pfns, .default_flags = HMM_PFN_REQ_FAULT };
+	struct mm_struct *mm = lx_mm_new();
+
+	invalidations = releases = 0;
+	if (!mm || mmu_interval_notifier_insert(&interval, mm, base, 2 * PAGE_SIZE, &interval_ops)) {
+		check(false, "an interval notifier");
+		return;
+	}
+	check(!mmu_notifier_register(&classic, mm), "a notifier of the whole memory");
+	sequence = mmu_interval_read_begin(&interval);
+	lx_mm_invalidate_start((unsigned long)mm, base + 2 * PAGE_SIZE, base + 3 * PAGE_SIZE);
+	lx_mm_invalidate_end((unsigned long)mm, base + 2 * PAGE_SIZE, base + 3 * PAGE_SIZE);
+	check(!invalidations && !mmu_interval_check_retry(&interval, sequence), "a change beside the range");
+	lx_mm_invalidate_start((unsigned long)mm, base + PAGE_SIZE, base + 2 * PAGE_SIZE);
+	check(invalidations == 1 && mmu_interval_check_retry(&interval, sequence), "a change of the range");
+	lx_mm_invalidate_end((unsigned long)mm, base + PAGE_SIZE, base + 2 * PAGE_SIZE);
+	sequence = mmu_interval_read_begin(&interval);
+	range.start = base;
+	range.end = base + 2 * PAGE_SIZE;
+	range.notifier_seq = sequence;
+	mmap_read_lock(mm);
+	check(hmm_range_fault(&range) == -EFAULT, "no pages without a program");
+	mmap_read_unlock(mm);
+	mmgrab(mm); // `lx_mm_gone` drops the program's reference
+	lx_mm_gone((unsigned long)mm);
+	check(invalidations >= 2 && releases == 1 && mmu_interval_check_retry(&interval, sequence),
+	      "the end of a memory is heard");
+	check(!mmget_not_zero(mm), "an ended memory is not taken up");
+	mmu_interval_notifier_remove(&interval);
+	mmu_notifier_unregister(&classic, mm);
+	mmdrop(mm);
 }
 
 void lx_gpu_selftest(void)
@@ -278,6 +331,6 @@ void lx_gpu_selftest(void)
 	test_library();
 	test_pci();
 	test_binding();
-	test_pins();
+	test_notifiers();
 	pr_info("gpu emulation: %u of %u checks ok\n", checks - failures, checks);
 }

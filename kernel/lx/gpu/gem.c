@@ -407,9 +407,3 @@ void kfree_const(const void *memory)
 {
 	kfree(memory);
 }
-
-// ---- mappings into programs (gpu/chardev.c has vmf_insert_pfn and pins what could move, so no mapping ever has to be
-// taken back).
-void unmap_mapping_range(struct address_space *mapping, loff_t const start, loff_t const length, int even_cows)
-{
-}

@@ -200,6 +200,7 @@ static void report(const char *what, const char *wrong)
 
 void lx_kms_selftest(void)
 {
+	lx_mm_test_enable();
 	mutex_lock(&lx_kms_lock);
 	report("fences", fence_test());
 	report("reservations", resv_test());

@@ -2,59 +2,74 @@
 //! inside the program's system call, on the modules' processor, and give that up while they wait for the program's
 //! lock, so that the holder of the lock can call into the drivers.
 
-use super::devmap;
 use super::dri::DriFile;
-use super::*;
+use super::{devmap, mm, revoke, *};
 
 const PAGE_BYTES: u64 = PAGE;
 
 /// Runs `work` on the calling thread's program with its lock held; `none` for a thread without one.
 fn with<R>(none: R, work: impl FnOnce(&mut Process) -> R) -> R {
-    let Some(process) = current() else { return none };
-    let own = process.own.clone();
-    if !own.try_lock() {
-        crate::lx::released(|| own.lock());
-    }
-    let result = work(process);
-    own.unlock();
-    result
+    mm::with_mm(0, none, work)
 }
 
-/// Copies between the program's memory at `user` and the kernel's at `kernel`, page by page through the frames; the
-/// number of bytes not copied, because the program has no such memory (with that right).
-fn copy(user: u64, kernel: *mut u8, length: u64, to_user: bool) -> u64 {
-    with(length, |p| {
-        let mut done = 0;
-        while done < length {
-            let Some(at) = user.checked_add(done) else { break };
-            let chunk = (PAGE_BYTES - at % PAGE_BYTES).min(length - done);
-            let Some(seen) = p.translate(at, to_user) else { break };
-            // SAFETY: `translate` gives the frame's place in the physical map for the rest of its page; the other
-            // side is the driver's buffer of `length` bytes
-            unsafe {
-                let (there, here) = (seen as *mut u8, kernel.add(done as usize));
-                let (from, to) = if to_user { (here, there) } else { (there, here) };
-                core::ptr::copy(from, to, chunk as usize);
+/// Copies between the memory of `mm`'s program at `user` and the kernel's at `kernel`, page by page through the
+/// frames; the number of bytes not copied, because the program has no such memory (with that right). A page a driver
+/// took back is asked for with the program's lock given up, as Linux's fault handlers drop `mmap_lock`: whoever holds
+/// a lock the handler takes may be waiting for this one. Not asked for if `fault` is 0 (page faults disabled).
+fn copy(mm: u64, user: u64, kernel: *mut u8, length: u64, to_user: bool, fault: u32) -> u64 {
+    let mut done = 0;
+    let mut patience = revoke::Patience::new();
+    let mut last = u64::MAX;
+    while done < length {
+        let wanted = mm::with_mm(mm, None, |p| {
+            while done < length {
+                let at = user.checked_add(done)?;
+                let chunk = (PAGE_BYTES - at % PAGE_BYTES).min(length - done);
+                match p.seen(at, to_user) {
+                    revoke::Seen::At(seen) => {
+                        // SAFETY: the frame's place in the physical map for the rest of its page; the other side is
+                        // the driver's buffer of `length` bytes
+                        unsafe {
+                            let (there, here) = (seen as *mut u8, kernel.add(done as usize));
+                            let (from, to) = if to_user { (here, there) } else { (there, here) };
+                            core::ptr::copy(from, to, chunk as usize);
+                        }
+                        done += chunk;
+                    }
+                    revoke::Seen::Fault { pin, mapping, index } => return Some((pin, mapping, index)),
+                    revoke::Seen::No => return None,
+                }
             }
-            done += chunk;
+            None
+        });
+        let Some((_pin, mapping, index)) = wanted.filter(|_| fault != 0) else { break };
+        if last != done {
+            (last, patience) = (done, revoke::Patience::new());
         }
-        length - done
-    })
+        let found = super::dri::fault(mapping, index);
+        match found {
+            super::dri::Faulted::Nothing => break,
+            _ if !patience.goes_on(found) => break,
+            // the one that keeps the driver busy may need the processor
+            super::dri::Faulted::Again => crate::lx::released(task::yield_now),
+            // a CPU may still translate the page to the sink
+            super::dri::Faulted::There => _ = cpu::tlb::shootdown(),
+        }
+    }
+    length - done
 }
 
-extern "sysv64" fn dk_copy_in(to: *mut u8, from: u64, length: u64) -> u64 {
-    copy(from, to, length, false)
+extern "sysv64" fn dk_copy_in(mm: u64, to: *mut u8, from: u64, length: u64, fault: u32) -> u64 {
+    copy(mm, from, to, length, false, fault)
 }
 
-extern "sysv64" fn dk_copy_out(to: u64, from: *const u8, length: u64) -> u64 {
-    copy(to, from.cast_mut(), length, true)
+extern "sysv64" fn dk_copy_out(mm: u64, to: u64, from: *const u8, length: u64, fault: u32) -> u64 {
+    copy(mm, to, from.cast_mut(), length, true, fault)
 }
 
 /// A mapping a driver made by itself (lx/gpu/usermap.c), shown in the program: shared, read and write.
-extern "sysv64" fn dk_user_map(mapping: u64, frames: *const u64, pages: u64, address: u64) -> i64 {
-    // SAFETY: the layer passes the mapping's array of one frame for each of its `pages`
-    let frames = unsafe { core::slice::from_raw_parts(frames, pages as usize) };
-    let Some(mapping) = crate::lx::dri::Mapping::adopt(mapping, frames) else { return -12 };
+extern "sysv64" fn dk_user_map(mapping: u64, pages: u64, address: u64) -> i64 {
+    let mapping = crate::lx::dri::Mapping::adopt(mapping, pages);
     with(-14, |p| {
         const SHARED: u64 = 1;
         const FIXED: u64 = 0x10;
@@ -64,6 +79,16 @@ extern "sysv64" fn dk_user_map(mapping: u64, frames: *const u64, pages: u64, add
         }
         p.map_device(address, flags, 3, true, devmap::Backing::Driver(mapping))
     })
+}
+
+/// `vmf_insert_pfn`: programs that fault page `index` of `mapping` see this frame (with its caching in the low bits).
+extern "sysv64" fn dk_view_insert(mapping: u64, index: u64, frame: u64) {
+    revoke::insert(mapping, index, frame, crate::paging::caching_bits(frame & 3));
+}
+
+/// `unmap_mapping_range`: the pages leave every program that has them.
+extern "sysv64" fn dk_view_zap(mapping: u64, first: u64, count: u64) {
+    revoke::zap(mapping, first, count);
 }
 
 extern "sysv64" fn dk_fd_reserve(flags: u32) -> i32 {
@@ -123,8 +148,15 @@ extern "sysv64" fn dk_fd_next(from: u32) -> i32 {
 }
 
 /// Runs `work` with the kernel's view of the calling program's page at `address` (writable if asked), under its lock.
-pub fn with_page<R>(address: u64, write: bool, work: impl FnOnce(u64) -> Option<R>) -> Option<R> {
-    with(None, |p| p.translate(address, write).and_then(work))
+pub fn with_page<R>(mm: u64, address: u64, write: bool, work: impl FnOnce(u64) -> Option<R>) -> Option<R> {
+    mm::with_mm(mm, None, |p| {
+        // driver memory cannot be pinned (Linux: EFAULT for PFN mappings)
+        let page = p.mapped(address & !(PAGE - 1))?;
+        if page & revoke::REVOCABLE != 0 {
+            return None;
+        }
+        p.translate(address, write).and_then(work)
+    })
 }
 
 /// GPU memory the calling program asks for. The count is its own `Arc`, handed to the object that holds the memory,
@@ -162,6 +194,13 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_copy_out" => dk_copy_out as *const () as u64,
         "dk_fd_reserve" => dk_fd_reserve as *const () as u64,
         "dk_user_map" => dk_user_map as *const () as u64,
+        "dk_view_insert" => dk_view_insert as *const () as u64,
+        "dk_view_zap" => dk_view_zap as *const () as u64,
+        "dk_mm_current" => mm::dk_mm_current as *const () as u64,
+        "dk_mm_set" => mm::dk_mm_set as *const () as u64,
+        "dk_mm_pages" => mm::dk_mm_pages as *const () as u64,
+        "dk_mm_lock" => mm::dk_mm_lock as *const () as u64,
+        "dk_mm_unlock" => mm::dk_mm_unlock as *const () as u64,
         "dk_fd_install" => dk_fd_install as *const () as u64,
         "dk_fd_release" => dk_fd_release as *const () as u64,
         "dk_fd_file" => dk_fd_file as *const () as u64,

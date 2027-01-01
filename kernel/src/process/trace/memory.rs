@@ -30,6 +30,10 @@ impl Process {
             if !force && (entry & USER == 0 || write && entry & WRITABLE == 0) {
                 return false;
             }
+            // a driver may take its memory back while this looks at the frame (Linux: EIO for PFN mappings)
+            if entry & crate::process::revoke::REVOCABLE != 0 {
+                return false;
+            }
             if write && entry & WRITABLE == 0 && entry & (ALIAS | DEVICE | DEVICE_RO) != 0 {
                 return false;
             }

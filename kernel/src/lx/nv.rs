@@ -90,13 +90,14 @@ pub fn keeps(frame: u64) -> bool {
     })
 }
 
-/// Holds the frame of the calling program's page at `address` (with the right to write it if `write` is set) and
+/// Holds the frame of the page at `address` of `mm`'s program (0: the calling one;
+/// with the right to write it if `write` is set) and
 /// makes its `struct page` usable; the physical address, or 0.
-extern "sysv64" fn dk_user_pin(address: u64, write: u32, struct_size: usize) -> u64 {
+extern "sysv64" fn dk_user_pin(mm: u64, address: u64, write: u32, struct_size: usize) -> u64 {
     if struct_size > 256 || address % 4096 != 0 {
         return 0;
     }
-    process::with_page(address, write != 0, |seen| {
+    process::with_page(mm, address, write != 0, |seen| {
         let frame = phys::of(seen as *const u8);
         let first = paging::VMEMMAP + frame / 4096 * struct_size as u64;
         (frame != 0 && paging::back_vmemmap(first, first + struct_size as u64) && pin(frame)).then_some(frame)

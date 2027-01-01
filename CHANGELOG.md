@@ -4,6 +4,11 @@
 - SATA (AHCI) and NVMe drives are no longer given up after one failed or hanging command (#350): the port or
   controller is reset and the command repeated, and only a request that still fails reports an error. A lost
   write or refused flush stays an error: every volume of the drive is told at its next flush.
+- Linux's GPU drivers get what they need of a program's memory (#358): mappings of buffers are taken back and faulted in
+  again (`unmap_mapping_range`; buffers programs have mapped are no longer pinned, and i915's GTT mmap is not refused),
+  Linux's mmu notifiers hear of `munmap`, `mprotect`, `mremap`, `execve` and exit, `hmm_range_fault` finds a program's
+  pages (userptr, also of amdgpu), and a driver's worker reaches them with `kthread_use_mm` (xe's user fences). Tested
+  in QEMU with virtio-gpu and test calls (`display selftest`, `hello-std dri mm`); never on a real GPU.
 - Intel VT-x (#287): hardware task switches of DOS programs and guests are carried out, as on AMD-V.
 - Virtual machines on Intel VT-x (#287): guests with several processors run (tested in Bochs), a guest that spins with
   interrupts off cannot keep the machine (the VMX preemption timer ends each turn), and Linux sees its processors as
@@ -25,7 +30,7 @@
   Linux drivers; `display linux` takes them for an Intel card (firmware: `firmware get i915`, for newer chips also
   `firmware get xe`), and `lxmod intel` loads them without a card and checks the layer. QEMU has no Intel GPU, so they
   have never driven one. The old `GEM_MMAP` ioctl and `PWRITE` work; user pointers, aperture mappings and xe's user
-  fences are refused. Also for amdgpu: a driver that asks about the calling program's memory no longer crashes the
+  fences are refused (until #358 above). Also for amdgpu: a driver that asks about the calling program's memory no longer crashes the
   kernel.
 - Linux programs open windows on the desktop (#313): the kernel is a Wayland compositor for 32 and 64 bit programs,
   with shared memory pictures (`memfd`, `/dev/shm`), keyboard (the desktop's layout), pointer, clipboard between

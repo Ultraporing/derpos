@@ -1,5 +1,5 @@
-// What Intel's drivers (#321) ask about programs, and the parts of Linux there are no files for. The `mm_struct` of
-// the programs (emul/sched.c) is empty: whatever would follow a program's memory says that it cannot.
+// What Intel's drivers (#321) ask about programs, and the parts of Linux there are no files for. The memory of
+// programs is mm.c.
 #include <linux/anon_inodes.h>
 #include <linux/configfs.h>
 #include <linux/file.h>
@@ -7,8 +7,6 @@
 #include <linux/kthread.h>
 #include <linux/mm.h>
 #include <linux/module.h>
-#include <linux/mmu_notifier.h>
-#include <linux/hmm.h>
 #include <linux/pagemap.h>
 #include <linux/perf_event.h>
 #include <linux/pid.h>
@@ -20,72 +18,6 @@
 #include <linux/utsname.h>
 #include "derp.h"
 #include "gpu.h"
-
-// ---- the memory of programs: there is none to watch, so nothing that needs it begins
-int mmu_interval_notifier_insert(struct mmu_interval_notifier *notifier, struct mm_struct *mm, unsigned long start,
-				 unsigned long length, const struct mmu_interval_notifier_ops *ops)
-{
-	return -EOPNOTSUPP;
-}
-EXPORT_SYMBOL(mmu_interval_notifier_insert);
-
-// only an inserted notifier is removed or read, and none is ever inserted
-void mmu_interval_notifier_remove(struct mmu_interval_notifier *notifier)
-{
-	WARN_ON_ONCE(1);
-}
-EXPORT_SYMBOL(mmu_interval_notifier_remove);
-
-unsigned long mmu_interval_read_begin(struct mmu_interval_notifier *notifier)
-{
-	WARN_ON_ONCE(1);
-	return 0;
-}
-EXPORT_SYMBOL(mmu_interval_read_begin);
-
-void mmu_notifier_synchronize(void)
-{
-	// no callback is ever running
-}
-EXPORT_SYMBOL(mmu_notifier_synchronize);
-
-int hmm_range_fault(struct hmm_range *range)
-{
-	return -EFAULT;
-}
-EXPORT_SYMBOL(hmm_range_fault);
-
-// NVIDIA's unified memory asks for this one; refused like the one above, so it watches no memory
-int __mmu_notifier_register(struct mmu_notifier *subscription, struct mm_struct *mm)
-{
-	return -EOPNOTSUPP;
-}
-EXPORT_SYMBOL(__mmu_notifier_register);
-
-// the last user of an address space is gone (mmdrop): it was made with kmalloc
-void __mmdrop(struct mm_struct *mm)
-{
-	kfree(mm);
-}
-EXPORT_SYMBOL(__mmdrop);
-
-void mmput(struct mm_struct *mm)
-{
-	WARN_ON_ONCE(mm);
-}
-EXPORT_SYMBOL(mmput);
-
-void kthread_use_mm(struct mm_struct *mm)
-{
-	WARN_ON_ONCE(1);
-}
-EXPORT_SYMBOL(kthread_use_mm);
-
-void kthread_unuse_mm(struct mm_struct *mm)
-{
-	WARN_ON_ONCE(1);
-}
-EXPORT_SYMBOL(kthread_unuse_mm);
 
 // ---- who a program is
 struct pid_namespace init_pid_ns;
