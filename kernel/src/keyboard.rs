@@ -44,7 +44,10 @@ impl Keyboard {
             (_, 0x1D) => self.ctrl = down,
             (false, 0x38) => self.alt = down,
             (true, 0x38) => self.altgr = down,
-            (false, 0x3A) if down => self.caps_lock = !self.caps_lock,
+            (false, 0x3A) if down => {
+                self.caps_lock = !self.caps_lock;
+                keymap::set_caps_lock(self.caps_lock);
+            }
             (false, 0x45) if down => self.num_lock = !self.num_lock,
             _ if !down => {}
             (true, 0x1C) => return ('\n', None), // keypad enter

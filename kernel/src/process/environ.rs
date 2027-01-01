@@ -3,13 +3,16 @@
 use super::*;
 
 /// What a program gets that another program did not start.
-pub(super) const DEFAULT_ENV: [&str; 6] = [
+pub(super) const DEFAULT_ENV: [&str; 8] = [
     "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "HOME=/root",
     "USER=root",
     "SHELL=/bin/sh",
     "TERM=linux",
     "LANG=C.UTF-8",
+    // where the desktop's Wayland server is (wayland/)
+    "XDG_RUNTIME_DIR=/run/user/0",
+    "WAYLAND_DISPLAY=wayland-0",
 ];
 /// The most strings of argv and of envp, the most bytes of one, and of all of them together.
 pub(super) const STRINGS: usize = 256;

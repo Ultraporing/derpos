@@ -140,6 +140,10 @@ impl Process {
         if unix.queue.lock().is_some() {
             return EINVAL;
         }
+        // the desktop's compositor, unless the run has a server of its own under that name
+        if name == super::super::wayland::SOCKET && !unix.message && !self.shared.unix.has(&name) {
+            return self.wayland_connect(descriptor, unix.nonblock.load(Ordering::Acquire));
+        }
         let server = self.shared.unix.0.lock().iter().find(|e| e.0 == name).map(|e| e.1.clone());
         let Some(server) = server else { return ENOENT };
         let Some(server) = server.upgrade() else { return ECONNREFUSED };

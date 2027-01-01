@@ -88,6 +88,7 @@ impl Keyboard {
         match usage {
             0x39 => {
                 self.caps_lock = !self.caps_lock;
+                keymap::set_caps_lock(self.caps_lock);
                 return ('\0', None);
             }
             0x53 => {

@@ -15,7 +15,7 @@ pub(super) fn translated(number: u32, a: [u64; 6]) -> Option<i64> {
     }
     if !matches!(
         number,
-        13 | 78 | 104 | 105 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300 | 325 | 326
+        13 | 78 | 104 | 105 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300 | 309 | 324 | 325 | 326
     ) {
         return None; // not ours: no interrupt window for the calls that go on to the general path
     }
@@ -120,6 +120,10 @@ impl Process {
                 self.stat32(info, at(a[2]))
             }
             300 => EINVAL,
+            // ppoll with a 32 bit timespec (what musl uses while the time fits); the signal mask is not used
+            309 => self.ppoll32(at(a[0]), a[1], at(a[2])),
+            // fallocate(fd, mode, offset, length), each 64 bit number in two registers
+            324 => self.fallocate(a[0], a[1], wide(a[2], a[3]), wide(a[4], a[5])),
             // timerfd_settime and timerfd_gettime with 32 bit times (what musl uses)
             325 => self.settime32(a[0], a[1], at(a[2]), at(a[3])),
             326 => match self.timer_left(a[0]) {
@@ -128,6 +132,20 @@ impl Process {
             },
             _ => ENOSYS,
         }
+    }
+
+    fn ppoll32(&mut self, entries: u64, count: u64, timeout: u64) -> i64 {
+        let mut milliseconds = u64::MAX; // -1: no limit
+        if timeout != 0 {
+            let Some(spec) = self.take::<8>(timeout) else { return EFAULT };
+            let seconds = i32::from_le_bytes([spec[0], spec[1], spec[2], spec[3]]);
+            let nanoseconds = i32::from_le_bytes([spec[4], spec[5], spec[6], spec[7]]);
+            if seconds < 0 || !(0..1_000_000_000).contains(&nanoseconds) {
+                return EINVAL;
+            }
+            milliseconds = (seconds.min(3600) as u64) * 1000 + (nanoseconds as u64).div_ceil(1_000_000);
+        }
+        self.poll(entries, count, milliseconds, false, 0, 0)
     }
 
     /// `struct itimerspec` of i386: four signed 32 bit words.
