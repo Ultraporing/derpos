@@ -51,6 +51,14 @@ pub fn test_gpu() {
     }
 }
 
+/// `lxmod intel`: the same with i915 and xe.
+pub fn test_intel() {
+    match gpu::load_only(gpu::Set::Intel) {
+        Ok(()) => crate::println!("lxmod: i915 and xe are loaded"),
+        Err(e) => crate::println!("lxmod: {e}"),
+    }
+}
+
 /// `lxmod nvidia`: NVIDIA's open modules (`derptool lxbuild nvidia`) and the layer's test for them; with `card`, on
 /// the card in the machine.
 pub fn test_nvidia(card: bool) {

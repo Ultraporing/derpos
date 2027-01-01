@@ -51,12 +51,14 @@ mod with {
         if active() {
             return Ok(());
         }
-        // the virtio-gpu, else an AMD card, whose own driver DerpOS does not have: it shows the firmware's picture
+        // the virtio-gpu, else an AMD or Intel card, whose own driver DerpOS does not have: it shows the firmware's
+        // picture. Of both, the one the firmware draws on.
         let device = virtio_gpu();
         let set = match device {
             Some(_) => gpu::Set::Virtio,
-            None if amd_card() => gpu::Set::Amd,
-            None => return Err(String::from("there is no virtio-gpu and no AMD card in this machine")),
+            None if has_card(0x1002) && (gpu::drawn_by() != Some(0x8086) || !has_card(0x8086)) => gpu::Set::Amd,
+            None if has_card(0x8086) => gpu::Set::Intel,
+            None => return Err(String::from("there is no virtio-gpu and no AMD or Intel card in this machine")),
         };
         let size = console::framebuffer().map(|f| (f.1 as u32, f.2 as u32)).unwrap_or((0, 0));
         let mut released = false;
@@ -73,7 +75,11 @@ mod with {
                 adopt(picture);
                 crate::display::start_flusher();
                 crate::display::damage_all();
-                let name = if set == gpu::Set::Amd { "amdgpu" } else { "virtio-gpu" };
+                let name = match set {
+                    gpu::Set::Amd => "amdgpu",
+                    gpu::Set::Intel => "i915/xe",
+                    _ => "virtio-gpu",
+                };
                 println!("display: {name} (Linux) {}x{}", picture.width, picture.height);
                 Ok(())
             }
@@ -86,7 +92,7 @@ mod with {
                     console::use_firmware_framebuffer();
                     screen::resized();
                     // no reset brings the card back to what the firmware set up
-                    println!("display: the AMD card did not come up. If the screen stays dark or garbled, restart");
+                    println!("display: the card did not come up. If the screen stays dark or garbled, restart");
                     println!("display: the machine (`reboot`, or the power button).");
                 }
                 Err(e)
@@ -94,10 +100,10 @@ mod with {
         }
     }
 
-    /// A display controller of AMD (class 0x03)?
-    fn amd_card() -> bool {
+    /// A display controller (class 0x03) of this vendor?
+    fn has_card(vendor: u32) -> bool {
         let mut found = false;
-        crate::pci::for_each(|f| found |= f.read(0) & 0xFFFF == 0x1002 && f.read(8) >> 24 == 3);
+        crate::pci::for_each(|f| found |= f.read(0) & 0xFFFF == vendor && f.read(8) >> 24 == 3);
         found
     }
 

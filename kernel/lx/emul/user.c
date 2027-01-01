@@ -131,3 +131,15 @@ PUT_USER(1);
 PUT_USER(2);
 PUT_USER(4);
 PUT_USER(8);
+// `__get_user` and `__put_user`, whose caller has checked the range: every copy is checked here all the same
+#define NOCHECK(way, size)                                                                           \
+	asm(".globl __" way "_user_nocheck_" #size "\n.set __" way "_user_nocheck_" #size ", __" way \
+	    "_user_" #size "\n")
+NOCHECK("get", 1);
+NOCHECK("get", 2);
+NOCHECK("get", 4);
+NOCHECK("get", 8);
+NOCHECK("put", 1);
+NOCHECK("put", 2);
+NOCHECK("put", 4);
+NOCHECK("put", 8);

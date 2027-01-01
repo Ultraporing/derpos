@@ -346,11 +346,29 @@ What the layer adds for it:
 | PCI Express link, ROM BAR, saved configuration, the firmware's display card | `emul/pci_express.c` |
 | GPU buddy allocator, kobjects, CEC notifiers, UUIDs | Linux's own files, compiled into `lxgpu.ko` |
 
-Missing, and said to the driver as such: resizable BARs (the CPU sees only the part of video memory the firmware
-mapped), PCIe atomics, performance counters (`perf`), power management and suspend, ACPI, HSA/KFD (compute), user
-pointers, swap. A pinned mapped buffer cannot be evicted: beyond those bounds, or with no video memory left to move, a
-mapping is `ENOMEM` where Linux would move buffers out. Not done: `/sys` for the card (Mesa's RADV needs it), more than one GPU,
-the HDMI audio function, 32-bit programs.
+The legacy `GEM_MMAP` ioctl (chips up to Tiger Lake; Mesa uses `GEM_MMAP_OFFSET`) maps into the program from inside the
+call (`gpu/usermap.c`). Never run with a card.
+
+Missing, and said to the driver as such (the last three hold for amdgpu too):
+
+| Missing | What it needs |
+|---|---|
+| Mappings through the graphics aperture (`I915_MMAP_OFFSET_GTT`, `ENODEV`; old Mesa drivers of old chips) | mappings of a program that DerpOS can take back and fault in again through the driver (`unmap_mapping_range`) |
+| User pointers (`GEM_USERPTR`, `VM_BIND` of a program's memory) and shared virtual memory | DerpOS's memory manager telling the layer when pages of a program change (unmap, protect, fork, exit), `hmm_range_fault` on a program's pages, and access to them from a driver's worker |
+| xe's user fences (`EOPNOTSUPP`; `lx/prepare.sh` changes this one line of xe) | a reference to a program's memory that a worker writes through later (`kthread_use_mm`) |
+
+Also missing: ACPI, so no OpRegion (the display's table comes from the card's ROM or the driver's defaults: laptop panels
+may stay dark); audio over HDMI, the management engine parts (HDCP, PXP); relay and debugfs logs, sysfs, perf counters,
+configfs; xe's I2C link to the controller of add-in cards; suspend.
+
+**Hardware test (#329), never tried.** Intel GPU, no virtio-gpu, a kernel with the Linux drivers, serial log or boot log
+to the stick on:
+
+1. `firmware get i915` (xe chips: `firmware get xe` too), then `display linux`.
+2. Report the whole log with the PCI ID, which driver took the card, every `i915`/`xe`/`drm` line, whether GuC, HuC and
+   DMC loaded, and the picture on each connector (laptop panel, HDMI, DP).
+3. `display modes` and `display mode`, `display selftest`, the desktop, `run hello-std dri` and `dri card` (some checks
+   assume virtio-gpu: report all lines), interrupts in `irq`, and stability after 30 minutes.
 
 ### `/dev/dri` for programs
 

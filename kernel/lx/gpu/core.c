@@ -8,6 +8,7 @@
 #include <linux/property.h>
 #include <linux/slab.h>
 #include "derp.h"
+#include "gpu.h"
 
 struct node {
 	struct list_head list;
@@ -48,22 +49,28 @@ static void bind(struct device *dev, struct device_driver *drv)
 	if (dev->bus->match && dev->bus->match(dev, drv) <= 0)
 		return;
 	dev->driver = drv;
+	lx_bus_tell(dev, BUS_NOTIFY_BIND_DRIVER);
 	error = dev->bus->probe ? dev->bus->probe(dev) : drv->probe ? drv->probe(dev) : 0;
 	if (error) {
 		pr_warn("%s: probe of %s failed with error %d\n", drv->name, dev_name(dev), error);
 		dev->driver = NULL;
+		lx_bus_tell(dev, BUS_NOTIFY_DRIVER_NOT_BOUND);
+		return;
 	}
+	lx_bus_tell(dev, BUS_NOTIFY_BOUND_DRIVER);
 }
 
 static void unbind(struct device *dev)
 {
 	if (!dev->driver)
 		return;
+	lx_bus_tell(dev, BUS_NOTIFY_UNBIND_DRIVER);
 	if (dev->bus && dev->bus->remove)
 		dev->bus->remove(dev);
 	else if (dev->driver->remove)
 		dev->driver->remove(dev);
 	dev->driver = NULL;
+	lx_bus_tell(dev, BUS_NOTIFY_UNBOUND_DRIVER);
 }
 
 int bus_register(const struct bus_type *bus)
@@ -97,6 +104,24 @@ void driver_unregister(struct device_driver *drv)
 	forget(&drivers, drv);
 }
 
+struct device_driver *driver_find(const char *name, const struct bus_type *bus)
+{
+	struct node *node;
+
+	list_for_each_entry(node, &drivers, list) {
+		struct device_driver *drv = node->of;
+
+		if (drv->bus == bus && !strcmp(drv->name, name))
+			return drv;
+	}
+	return NULL;
+}
+
+void device_link_remove(void *consumer, struct device *supplier)
+{
+	// no link was ever made (device_link_add)
+}
+
 void device_initialize(struct device *dev)
 {
 	mutex_init(&dev->mutex);
@@ -114,6 +139,7 @@ int device_add(struct device *dev)
 	error = remember(&devices, dev);
 	if (error)
 		return error;
+	lx_bus_tell(dev, BUS_NOTIFY_ADD_DEVICE);
 	list_for_each_entry(node, &drivers, list)
 		bind(dev, node->of);
 	return 0;
@@ -127,7 +153,14 @@ int device_register(struct device *dev)
 
 void device_unregister(struct device *dev)
 {
+	struct node *node;
+
 	unbind(dev);
+	list_for_each_entry(node, &devices, list)
+		if (node->of == dev) {
+			lx_bus_tell(dev, BUS_NOTIFY_DEL_DEVICE);
+			break;
+		}
 	forget(&devices, dev);
 }
 
@@ -180,8 +213,13 @@ ssize_t show_class_attr_string(const struct class *cls, const struct class_attri
 	return 0;
 }
 
-// no composite devices
+// no composite devices: a part is there, and no aggregate driver (audio, HDCP) ever asks for it
 int component_add(struct device *dev, const struct component_ops *ops)
+{
+	return 0;
+}
+
+int component_add_typed(struct device *dev, const struct component_ops *ops, int subcomponent)
 {
 	return 0;
 }
@@ -305,6 +343,11 @@ int device_for_each_child(struct device *parent, void *data, device_iter_t fn)
 int device_match_name(struct device *dev, const void *name)
 {
 	return sysfs_streq(dev_name(dev), name);
+}
+
+int device_match_of_node(struct device *dev, const void *node)
+{
+	return node && dev->of_node == node;
 }
 
 int device_match_fwnode(struct device *dev, const void *fwnode)

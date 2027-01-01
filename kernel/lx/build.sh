@@ -9,7 +9,9 @@
 modules() {
     log="$work/modpost.log"
     status=0
-    make -s LLVM=1 -j"$jobs" M="$1" KBUILD_MODPOST_WARN=1 modules 2>"$log" || status=$?
+    # a GPU driver never reaches a program's memory by itself (gpu/uaccess_lx.h)
+    case $1 in drivers/gpu) extra="-include $work/gpu/uaccess_lx.h" ;; *) extra= ;; esac
+    make -s LLVM=1 -j"$jobs" M="$1" KBUILD_MODPOST_WARN=1 KCFLAGS="$extra" modules 2>"$log" || status=$?
     awk '/Module.symvers is missing/ {skip=1; next} skip && /^[ \t]/ {next} {skip=0} !/undefined!$/ && !/suppressed [0-9]+ unresolved/ {print}' "$log"
     if grep -q 'undefined!' "$log"; then
         echo "$1: modpost warned about kernel symbols that the DerpOS emulation layer supplies at load time (expected)"
@@ -33,7 +35,7 @@ while read -r dir; do
 done <"$work/driver-dirs"
 # The GPU drivers (#321): what Linux builds, then DerpOS's support modules and its display client. The kernel loads
 # them in the order below (kernel/src/lx/gpu.rs names the same ones).
-for dir in drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/gpu; do
+for dir in drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/char/agp drivers/gpu; do
     # objects of a build with another configuration would be taken over (`derptool lxbuild gpu`, nvidia.sh)
     make -s LLVM=1 M="$dir" clean || exit 1
     modules "$dir" || exit 1
@@ -42,7 +44,8 @@ modules "$work/gpu" || exit 1
 gpu="lxgpu virtio_ring virtio virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci virtio_dma_buf
 drm_panel_orientation_quirks i2c-core drm drm_shmem_helper drm_kms_helper derpkms virtio-gpu
 drm_panel_backlight_quirks i2c-algo-bit backlight hwmon drm_buddy drm_exec drm_suballoc_helper gpu-sched ttm
-drm_display_helper drm_ttm_helper amdxcp amdgpu derpttm lxnv"
+drm_display_helper drm_ttm_helper amdxcp amdgpu derpttm lxnv
+lxintel intel-gtt drm_gpuvm drm_gpusvm_helper i915 derpi915 xe derpxe"
 cp "$work/emul/emul.ko" "$work/probe/probe.ko" "$out/"
 for driver in $drivers; do
     cp "drivers/net/$driver.ko" "$out/" || exit 1
@@ -52,7 +55,7 @@ done
 llvm-nm --defined-only --extern-only "$out/emul.ko" | awk '{print $3}' | sort -u >"$work/emul.symbols"
 open=0
 for name in $gpu; do
-    module=$(find "$work/gpu" drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/gpu \
+    module=$(find "$work/gpu" drivers/i2c drivers/video/backlight drivers/hwmon drivers/virtio drivers/char/agp drivers/gpu \
         -name "$name.ko" | head -1)
     [ -n "$module" ] || { echo "$name.ko was not built"; open=1; continue; }
     cp "$module" "$out/" || exit 1
@@ -72,6 +75,14 @@ for name in $gpu; do
     lacks=$(llvm-nm -u "$out/$name.ko" | awk '$2 !~ /^dk_/ {print $2}' | sort -u | comm -23 - "$work/gpu.symbols")
     [ -z "$lacks" ] || { echo "$name.ko lacks:" $lacks; open=1; }
     llvm-nm --defined-only --extern-only "$out/$name.ko" | awk '{print $3}' | sort -u - "$work/gpu.symbols" -o "$work/gpu.symbols"
+done
+# An inline access to a program's memory (stac opens it) would fault in the kernel: uaccess_lx.h turns every one a
+# GPU driver has into a checked call, and this finds one it misses.
+for name in $gpu; do
+    if llvm-objdump -d -j .altinstr_replacement "$out/$name.ko" 2>/dev/null | grep -qw stac; then
+        echo "$name.ko reaches a program's memory by itself"
+        open=1
+    fi
 done
 [ "$open" -eq 0 ] || exit 1
 for module in "$out"/*.ko; do

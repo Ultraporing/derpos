@@ -148,40 +148,7 @@ int wait_for_random_bytes(void)
 }
 EXPORT_SYMBOL(wait_for_random_bytes);
 
-void on_each_cpu_cond_mask(smp_cond_func_t wanted, smp_call_func_t func, void *info, bool wait,
-			   const struct cpumask *mask)
-{
-	if (cpumask_test_cpu(0, mask) && (!wanted || wanted(0, info)))
-		func(info);
-}
-EXPORT_SYMBOL(on_each_cpu_cond_mask);
-
-// the last user of an address space is gone (mmdrop): it was made with kmalloc
-void __mmdrop(struct mm_struct *mm)
-{
-	kfree(mm);
-}
-EXPORT_SYMBOL(__mmdrop);
-
 // ---- PIDs
-struct pid_namespace init_pid_ns;
-EXPORT_SYMBOL(init_pid_ns);
-
-struct pid *get_task_pid(struct task_struct *task, enum pid_type type)
-{
-	struct pid *pid = kzalloc(struct_size(pid, numbers, 1), GFP_KERNEL);
-
-	if (!pid)
-		return NULL;
-	if (!task)
-		task = current;
-	refcount_set(&pid->count, 1);
-	pid->numbers[0].nr = type == PIDTYPE_PID ? task->pid : task->tgid;
-	pid->numbers[0].ns = &init_pid_ns;
-	return pid;
-}
-EXPORT_SYMBOL(get_task_pid);
-
 pid_t pid_vnr(struct pid *pid)
 {
 	return pid ? pid->numbers[0].nr : 0;
@@ -216,17 +183,6 @@ void __init lx_nv_screen_init(void)
 }
 
 // ---- lib/
-int memcmp(const void *left, const void *right, size_t length)
-{
-	const unsigned char *a = left, *b = right;
-
-	for (; length; a++, b++, length--)
-		if (*a != *b)
-			return *a < *b ? -1 : 1;
-	return 0;
-}
-EXPORT_SYMBOL(memcmp);
-
 int strcasecmp(const char *a, const char *b)
 {
 	int left, right;

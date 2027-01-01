@@ -76,37 +76,7 @@ int set_page_dirty_lock(struct page *page)
 }
 EXPORT_SYMBOL(set_page_dirty_lock);
 
-// ---- pages of the calling program. DerpOS keeps a held frame until the last reference to its `struct page` is gone
-// (__folio_put), also if the program unmaps it meanwhile.
-long pin_user_pages(unsigned long start, unsigned long count, unsigned int flags, struct page **pages)
-{
-	unsigned long i;
-
-	if (start & ~PAGE_MASK || !count)
-		return -EINVAL;
-	for (i = 0; i < count; i++) {
-		unsigned long frame;
-		struct page *page;
-
-		LX_ACROSS(frame, dk_user_pin(start + (i << PAGE_SHIFT), !!(flags & FOLL_WRITE), sizeof(*page)));
-		if (!frame)
-			break;
-		page = pfn_to_page(frame >> PAGE_SHIFT);
-		if (!page_count(page)) {
-			memset(page, 0, sizeof(*page));
-			set_page_count(page, 1);
-		} else {
-			// held already: one hold in DerpOS is enough
-			get_page(page);
-			dk_user_unpin(frame);
-		}
-		pages[i] = page;
-		cond_resched();
-	}
-	return i ? i : -EFAULT;
-}
-EXPORT_SYMBOL(pin_user_pages);
-
+// ---- pages of the calling program (usermm.c pins them)
 long get_user_pages_remote(struct mm_struct *mm, unsigned long start, unsigned long count, unsigned int flags,
 			   struct page **pages, int *locked)
 {
@@ -114,6 +84,13 @@ long get_user_pages_remote(struct mm_struct *mm, unsigned long start, unsigned l
 	return mm == current->mm ? pin_user_pages(start, count, flags, pages) : -EFAULT;
 }
 EXPORT_SYMBOL(get_user_pages_remote);
+
+long pin_user_pages_remote(struct mm_struct *mm, unsigned long start, unsigned long count, unsigned int flags,
+			   struct page **pages, int *locked)
+{
+	return get_user_pages_remote(mm, start, count, flags, pages, locked);
+}
+EXPORT_SYMBOL(pin_user_pages_remote);
 
 void unpin_user_pages_dirty_lock(struct page **pages, unsigned long count, bool dirty)
 {

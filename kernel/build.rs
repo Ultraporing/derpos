@@ -37,6 +37,15 @@ const GPU_DRIVERS: &[&str] = &[
     "amdxcp",
     "amdgpu",
     "derpttm",
+    // i915 and xe and what they sit on beyond the above
+    "lxintel",
+    "intel-gtt",
+    "drm_gpuvm",
+    "drm_gpusvm_helper",
+    "i915",
+    "derpi915",
+    "xe",
+    "derpxe",
     // what only NVIDIA's open modules need (#328)
     "lxnv",
 ];

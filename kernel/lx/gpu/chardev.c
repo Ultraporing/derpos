@@ -7,6 +7,9 @@
 #include <linux/poll.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_gem.h>
 #include <drm/drm_ioctl.h>
 #include "derp.h"
 #include "gpu.h"
@@ -56,6 +59,12 @@ long lx_file_ioctl(struct file *file, unsigned int command, unsigned long argume
 	get_file(file);
 	if (file->f_op->unlocked_ioctl)
 		result = file->f_op->unlocked_ioctl(file, command, argument);
+	{
+		long failed = lx_user_maps_done();
+
+		if (failed && result >= 0)
+			result = failed;
+	}
 	lx_file_put(file);
 	return result == -ENOIOCTLCMD ? -ENOTTY : result;
 }
@@ -91,8 +100,9 @@ struct lx_map {
 	struct vm_area_struct vma;
 	unsigned long pages;
 	unsigned long *frames;
-	bool pinned;
-	unsigned long account; // the program charged for the pin
+	const struct lx_pinner *pinner; // who holds the object where it is, NULL: nobody
+	void *cookie;		       // what the pinner needs to let go of it
+	unsigned long account;	       // the program charged for the pin
 };
 
 // every mapping is a `struct lx_map`, so its page at `address` can be named
@@ -147,12 +157,6 @@ struct vm_area_struct *find_vma_intersection(struct mm_struct *mm, unsigned long
 }
 EXPORT_SYMBOL(find_vma_intersection);
 
-struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long address)
-{
-	return NULL;
-}
-EXPORT_SYMBOL(find_vma);
-
 // the frames of a mapping are all there: the pfn of the page at `address`, if it is mapped
 int follow_pfnmap_start(struct follow_pfnmap_args *args)
 {
@@ -189,25 +193,24 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address, un
 EXPORT_SYMBOL(handle_mm_fault);
 
 // ---- objects that could move while a program has them mapped (TTM): pinned where they are (derpttm.c)
-static int (*pin_object)(struct vm_area_struct *vma, unsigned long *account);
-static void (*unpin_object)(struct vm_area_struct *vma, unsigned long account);
+static struct lx_pinner *pinners;
 
-static int (*hold_buffer)(struct drm_gem_object *object, bool hold);
-
-void lx_set_pinner(int (*pin)(struct vm_area_struct *vma, unsigned long *account),
-		   void (*unpin)(struct vm_area_struct *vma, unsigned long account),
-		   int (*hold)(struct drm_gem_object *object, bool hold))
+void lx_add_pinner(struct lx_pinner *pinner)
 {
-	pin_object = pin;
-	unpin_object = unpin;
-	hold_buffer = hold;
+	pinner->next = pinners;
+	pinners = pinner;
 }
-EXPORT_SYMBOL(lx_set_pinner);
+EXPORT_SYMBOL(lx_add_pinner);
 
 // DerpOS's own picture (kms.c): a driver whose objects move keeps it in place for as long as it is mapped
 int lx_buffer_hold(struct drm_gem_object *object, bool hold)
 {
-	return hold_buffer ? hold_buffer(object, hold) : 0;
+	struct lx_pinner *pinner;
+
+	for (pinner = pinners; pinner; pinner = pinner->next)
+		if (pinner->hold && !strcmp(pinner->driver, object->dev->driver->name))
+			return pinner->hold(object, hold);
+	return 0;
 }
 EXPORT_SYMBOL(lx_buffer_hold);
 
@@ -215,8 +218,8 @@ void lx_map_close(void *mapping)
 {
 	struct lx_map *map = mapping;
 
-	if (map->pinned)
-		unpin_object(&map->vma, map->account);
+	if (map->pinner)
+		map->pinner->unpin(&map->vma, map->cookie, map->account);
 	if (map->vma.vm_ops && map->vma.vm_ops->close)
 		map->vma.vm_ops->close(&map->vma);
 	fput(map->vma.vm_file);
@@ -224,6 +227,61 @@ void lx_map_close(void *mapping)
 	kfree(map);
 	lx_files_reap();
 }
+
+// ---- a driver that fills a range of a mapping's page table entries itself (i915), while it handles a fault. The
+// entries are made in a scratch entry and taken over into the mapping's frames.
+static struct faulting {
+	struct lx_map *map;
+	struct task_struct *task;
+	struct faulting *next;
+} *faulting;
+
+static struct lx_map *map_at(struct mm_struct *mm, unsigned long address, unsigned long size)
+{
+	struct faulting *entry;
+
+	for (entry = faulting; entry; entry = entry->next) {
+		struct vm_area_struct *vma = &entry->map->vma;
+
+		if (entry->task == current && vma->vm_mm == mm && address >= vma->vm_start && size <= vma->vm_end - address)
+			return entry->map;
+	}
+	return NULL;
+}
+
+int apply_to_page_range(struct mm_struct *mm, unsigned long address, unsigned long size, pte_fn_t function,
+			void *data)
+{
+	struct lx_map *map = map_at(mm, address, size);
+	unsigned long at;
+
+	if (!map || (address | size) & ~PAGE_MASK)
+		return -EINVAL;
+	for (at = address; at < address + size; at += PAGE_SIZE) {
+		pte_t entry = __pte(0);
+		int error = function(&entry, at, data);
+
+		if (error)
+			return error;
+		if (pte_present(entry))
+			map->frames[(at - map->vma.vm_start) >> PAGE_SHIFT] =
+				(unsigned long)pte_pfn(entry) << PAGE_SHIFT | lx_caching_of(pte_pgprot(entry));
+	}
+	return 0;
+}
+EXPORT_SYMBOL(apply_to_page_range);
+
+void zap_vma_ptes(struct vm_area_struct *vma, unsigned long address, unsigned long size)
+{
+	struct lx_map *map = container_of(vma, struct lx_map, vma);
+	unsigned long index = (address - vma->vm_start) >> PAGE_SHIFT;
+
+	if (address < vma->vm_start)
+		return;
+	for (size >>= PAGE_SHIFT; size && index < map->pages; size--, index++)
+		map->frames[index] = 0;
+}
+EXPORT_SYMBOL(zap_vma_ptes);
 
 static int fault_page(struct lx_map *map, unsigned long i)
 {
@@ -239,45 +297,59 @@ static int fault_page(struct lx_map *map, unsigned long i)
 		return 0; // mmap itself put the page there (vm_insert_page)
 	if (!vma->vm_ops || !vma->vm_ops->fault)
 		return -ENODEV;
-	if (vma->vm_ops->fault(&vmf) != VM_FAULT_NOPAGE)
-		return -EFAULT;
+	{
+		struct faulting entry = { .map = map, .task = current, .next = faulting }, **at;
+		vm_fault_t result;
+
+		faulting = &entry;
+		result = vma->vm_ops->fault(&vmf);
+		for (at = &faulting; *at != &entry; at = &(*at)->next)
+			;
+		*at = entry.next;
+		if (result != VM_FAULT_NOPAGE)
+			return -EFAULT;
+	}
 	return map->frames[i] ? 0 : -EFAULT;
 }
 
 // The first fault may move the object to where the CPU reaches it; then it is pinned there. It may have moved again
 // while the pin waited for the object, which the same fault would then show: tried anew.
-static int pin_in_place(struct lx_map *map)
+static int pin_in_place(struct lx_map *map, struct file *file)
 {
 	unsigned int attempt;
 
-	for (attempt = 0; pin_object && attempt < 3; attempt++) {
+	for (attempt = 0; pinners && attempt < 3; attempt++) {
+		struct lx_pinner *pinner;
 		unsigned long first;
-		int pinned, error = fault_page(map, 0);
+		int pinned = 0, error = fault_page(map, 0);
 
 		if (error)
 			return error;
 		first = map->frames[0];
-		pinned = pin_object(&map->vma, &map->account);
+		for (pinner = pinners; pinner && !pinned; pinner = pinner->next) {
+			pinned = pinner->pin(file, &map->vma, &map->cookie, &map->account);
+			if (pinned > 0)
+				map->pinner = pinner;
+		}
 		if (pinned <= 0)
 			return pinned; // 0: not an object that moves
 		memset(map->frames, 0, map->pages * sizeof(*map->frames));
-		map->pinned = true;
 		error = fault_page(map, 0);
 		if (!error && map->frames[0] == first)
 			return 0;
-		map->pinned = false;
-		unpin_object(&map->vma, map->account);
+		map->pinner->unpin(&map->vma, map->cookie, map->account);
+		map->pinner = NULL;
 		if (error)
 			return error;
 		memset(map->frames, 0, map->pages * sizeof(*map->frames));
 	}
-	return pin_object ? -EBUSY : 0;
+	return pinners ? -EBUSY : 0;
 }
 
-static int fault_all(struct lx_map *map)
+static int fault_all(struct lx_map *map, struct file *file)
 {
 	unsigned long i;
-	int error = pin_in_place(map);
+	int error = pin_in_place(map, file);
 
 	for (i = 0; !error && i < map->pages; i++) {
 		error = fault_page(map, i);
@@ -319,7 +391,7 @@ long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, 
 		lx_map_close(map);
 		return error;
 	}
-	error = fault_all(map);
+	error = fault_all(map, file);
 	if (error) {
 		lx_map_close(map);
 		return error;
