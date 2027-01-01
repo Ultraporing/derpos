@@ -95,7 +95,6 @@ const INTEL: &[&str] = &[
     "drm_gpuvm",
     "drm_gpusvm_helper",
     "i915",
-    "derpi915",
     "xe",
     "derpxe",
 ];

@@ -1,10 +1,11 @@
-//! `hello-std dri [sysfs|card|show|hostile|security|budget|hold]`: the DRM device nodes (/dev/dri) with Linux's
+//! `hello-std dri [sysfs|card|show|hostile|security|budget|hold|mm]`: the DRM device nodes (/dev/dri) with Linux's
 //! ABI: render node, dumb buffers, mmap, modesetting and page flips, fences (syncobj, sync_file), dma-buf. The same
 //! calls work on Linux (from a text console). Needs a driver: on DerpOS `display linux`.
 
 mod abi;
 mod card;
 mod hostile;
+mod mm;
 mod security;
 
 use abi::*;
@@ -19,6 +20,7 @@ pub fn run(part: Option<&str>) {
         Some("security") => security::run(),
         Some("budget") => security::budget(),
         Some("hold") => security::hold(),
+        Some("mm") => mm::run(),
         Some(other) => println!("dri: no part {other}"),
     }
 }

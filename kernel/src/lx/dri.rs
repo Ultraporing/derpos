@@ -18,7 +18,10 @@ struct Calls {
     poll: extern "sysv64" fn(u64) -> u32,
     seek: extern "sysv64" fn(u64, i64, u32) -> i64,
     mmap: extern "sysv64" fn(u64, u64, u64, u32) -> i64,
-    frames: extern "sysv64" fn(u64) -> *const u64,
+    fault: extern "sysv64" fn(u64, u64) -> i32,
+    invalidate_start: extern "sysv64" fn(u64, u64, u64),
+    invalidate_end: extern "sysv64" fn(u64, u64, u64),
+    mm_gone: extern "sysv64" fn(u64),
     unmap: extern "sysv64" fn(u64),
     restore: extern "sysv64" fn(),
 }
@@ -60,7 +63,10 @@ pub fn connect(layer: Layer, symbols: &Symbols) -> Result<(), &'static str> {
             poll: transmute::<usize, extern "sysv64" fn(u64) -> u32>(address("lx_file_poll")?),
             seek: transmute::<usize, extern "sysv64" fn(u64, i64, u32) -> i64>(address("lx_file_seek")?),
             mmap: transmute::<usize, extern "sysv64" fn(u64, u64, u64, u32) -> i64>(address("lx_file_mmap")?),
-            frames: transmute::<usize, extern "sysv64" fn(u64) -> *const u64>(address("lx_map_frames")?),
+            fault: transmute::<usize, extern "sysv64" fn(u64, u64) -> i32>(address("lx_map_fault")?),
+            invalidate_start: transmute::<usize, extern "sysv64" fn(u64, u64, u64)>(address("lx_mm_invalidate_start")?),
+            invalidate_end: transmute::<usize, extern "sysv64" fn(u64, u64, u64)>(address("lx_mm_invalidate_end")?),
+            mm_gone: transmute::<usize, extern "sysv64" fn(u64)>(address("lx_mm_gone")?),
             unmap: transmute::<usize, extern "sysv64" fn(u64)>(address("lx_map_close")?),
             restore: transmute::<usize, extern "sysv64" fn()>(address("lx_kms_restore")?),
         });
@@ -78,10 +84,10 @@ pub struct File {
     card: bool,
 }
 
-/// A mapping of a file: the frames it shows stay until it is dropped.
+/// A mapping of a file: what it shows is asked of the driver page by page (`fault`).
 pub struct Mapping {
     pointer: u64,
-    pub frames: Vec<u64>,
+    pub pages: u64,
 }
 
 impl File {
@@ -150,20 +156,64 @@ impl File {
         if pointer < 0 {
             return Err(pointer);
         }
-        // SAFETY: the mapping holds one frame for each page, in the modules' memory, which the identity map shows
-        let frames = unsafe { core::slice::from_raw_parts((calls.frames)(pointer as u64), pages as usize) };
-        Mapping::adopt(pointer as u64, frames).ok_or(-12) // ENOMEM
+        Ok(Mapping::adopt(pointer as u64, pages))
     }
 }
 
 impl Mapping {
-    /// A mapping the drivers hand over, with the frames it holds; `None`: no memory, and the mapping is closed.
-    pub fn adopt(pointer: u64, frames: &[u64]) -> Option<Mapping> {
-        let mut mapping = Mapping { pointer, frames: Vec::new() };
-        mapping.frames.try_reserve_exact(frames.len()).ok()?; // dropping `mapping` closes it
-        mapping.frames.extend_from_slice(frames);
-        Some(mapping)
+    /// A mapping the drivers hand over, of `pages` pages.
+    pub fn adopt(pointer: u64, pages: u64) -> Mapping {
+        Mapping { pointer, pages }
     }
+
+    pub fn pointer(&self) -> u64 {
+        self.pointer
+    }
+}
+
+/// What a driver's fault handler did: the page is there; it was busy and is to be asked again (Linux:
+/// `VM_FAULT_NOPAGE` without a page, `VM_FAULT_RETRY`); there is none.
+#[derive(Clone, Copy)]
+pub enum Faulted {
+    There,
+    Again,
+    Nothing,
+}
+
+/// The driver's fault handler for page `index` of the mapping at `mapping`.
+pub fn fault(mapping: u64, index: u64) -> Faulted {
+    const EAGAIN: i32 = -11;
+    let Some(calls) = calls() else { return Faulted::Nothing };
+    let _code = calls.layer.code_here();
+    match (calls.fault)(mapping, index) {
+        0 => Faulted::There,
+        EAGAIN => Faulted::Again,
+        _ => Faulted::Nothing,
+    }
+}
+
+pub fn holds_processor() -> bool {
+    super::threads::holds_processor()
+}
+
+/// The drivers' mmu notifiers hear that `[start, end)` of `mm` is about to change.
+pub fn invalidate_start(mm: u64, start: u64, end: u64) -> bool {
+    let Some(calls) = calls() else { return false };
+    let _code = calls.layer.code_here();
+    (calls.invalidate_start)(mm, start, end);
+    true
+}
+
+pub fn invalidate_end(mm: u64, start: u64, end: u64) {
+    let Some(calls) = calls() else { return };
+    let _code = calls.layer.code_here();
+    (calls.invalidate_end)(mm, start, end);
+}
+
+pub fn mm_gone(mm: u64) {
+    let Some(calls) = calls() else { return };
+    let _code = calls.layer.code_here();
+    (calls.mm_gone)(mm);
 }
 
 impl Drop for File {

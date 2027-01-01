@@ -159,11 +159,11 @@ jobs:
       - name: Linux's amdgpu loads without a card, and what the layer gives it passes its self test
         run: |
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lxgpu" \
-            --net --mem 1024 'cmd:lxmod gpu' 'expect:gpu emulation: 40 of 40 checks ok' 'expect:lxmod: amdgpu is loaded'
+            --net --mem 1024 'cmd:lxmod gpu' 'expect:gpu emulation: 44 of 44 checks ok' 'expect:lxmod: amdgpu is loaded'
       - name: Linux's i915 and xe load without a card, and what the layer gives them passes its self test
         run: |
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lxintel" \
-            --net --mem 1024 'cmd:lxmod intel' 'expect:intel layer: 34 of 34 checks ok' 'expect:lxmod: i915 and xe are loaded'
+            --net --mem 1024 'cmd:lxmod intel' 'expect:intel layer: 33 of 33 checks ok' 'expect:lxmod: i915 and xe are loaded'
       - name: The e1000e and igb drivers of Linux carry the network (they go before DerpOS's own drivers)
         run: |
           for nic in e1000e igb; do
@@ -252,6 +252,21 @@ jobs:
             'cmd:run MUSL.ELF dri security' 'expect:dri: security read-only stays so true' \
             'expect:dri: security writable export true' 'expect:dri: security inode numbers true' \
             'expect:dri: security reserved numbers true' \
+            'cmd:display selftest' 'cmd:run MUSL.ELF dri mm' 'expect:dri: mm taken back and faulted in true' \
+            'expect:dri: mm the kernel reads an evicted page true' 'expect:dri: mm a child faults it in too true' \
+            'expect:dri: mm rights survive eviction true' 'expect:dri: mm a page given up stays given up true' \
+            'expect:dri: mm evicted under a running thread true' 'expect:dri: mm a busy driver is asked again true' \
+            'expect:dri: mm a driver copy faults only where it may true' \
+            'expect:dri: mm kernel copies hold off eviction true' \
+            'expect:dri: mm a waiting copy keeps its range true' 'expect:dri: mm revoked pages are given up safely true' \
+            'expect:dri: mm a replaced page stays replaced in a child true' \
+            'expect:dri: mm notifiers hear whole changes true' \
+            'expect:dri: mm threads that call first share one memory true' 'expect:dri: mm hmm finds the pages true' \
+            'expect:dri: mm mprotect is told true' 'expect:dri: mm munmap is told true' \
+            'expect:dri: mm mapped anew true' 'expect:dri: mm the end of a program is told true' \
+            'expect:dri: mm hostile ranges true' 'expect:dri: mm a worker writes into the program true' \
+            'expect:dri: mm a worker keeps to the program'"'"'s rights true' \
+            'expect:dri: mm a worker after the program ended true' 'expect:dri: mm eviction of an unmapped buffer true' \
             'cmd:limits program 128' 'cmd:run MUSL.ELF dri budget' 'expect:dri: budget counts buffers true' \
             'expect:dri: budget counts mappings true' 'expect:dri: budget given back true' \
             'expect:dri: budget shared with a child true' 'expect:dri: budget lets a mapping be replaced true' \

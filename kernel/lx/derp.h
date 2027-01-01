@@ -77,8 +77,25 @@ int dk_firmware_read(const char *name, unsigned long length, void *buffer, unsig
 
 // Programs that use a driver (src/process/dri_calls.rs): the calling thread's program. A thread without one gets
 // failures. The first five may give up the processor while they wait for the program.
-unsigned long dk_copy_in(void *to, unsigned long from, unsigned long length);   // bytes not copied
-unsigned long dk_copy_out(unsigned long to, const void *from, unsigned long length);
+// `mm`: the program whose memory it is (an `mm_struct` of gpu/mm.c), 0 the calling thread's
+// bytes not copied; `fault` 0: no driver is asked for a page the program lacks (page faults disabled)
+unsigned long dk_copy_in(unsigned long mm, void *to, unsigned long from, unsigned long length, unsigned int fault);
+unsigned long dk_copy_out(unsigned long mm, unsigned long to, const void *from, unsigned long length,
+			  unsigned int fault);
+unsigned long lx_user_mm(void); // the `mm` of `current` for the two above (emul/sched.c)
+// The memory of programs (src/process/mm.rs). The calling program's `mm_struct`, or 0.
+unsigned long dk_mm_current(void);
+int dk_mm_set(unsigned long mm); // the calling program's from now on; -1 if it has one or there is no program
+void dk_mm_lock(unsigned long mm); // the program's memory stands still until dk_mm_unlock
+void dk_mm_unlock(unsigned long mm);
+// for the `count` (at most 512) pages from `address`: `wants` says 1 the page is needed, 2 for writing; gets the frame
+// with 1 there, 2 writable, or 0. 0, -EFAULT, -EPERM or -ENOMEM.
+long dk_mm_pages(unsigned long mm, unsigned long address, unsigned long count, unsigned long *wants,
+		 unsigned long struct_size);
+// Mappings of driver files in programs (src/process/revoke.rs): page `index` of `mapping` is now `frame` (with its
+// caching in the low bits) for every program that lacks it; or the pages are taken out of every program
+void dk_view_insert(unsigned long mapping, unsigned long index, unsigned long frame);
+void dk_view_zap(unsigned long mapping, unsigned long first, unsigned long count);
 struct file;
 int dk_fd_reserve(unsigned int flags);                // a free descriptor, or -errno
 // `writable`: the file may be mapped writable; `ino`: what fstat tells
@@ -98,8 +115,8 @@ long dk_file_truncate(const char *path, unsigned long length, unsigned long size
 // holds the frame of the calling program's page at `address` and backs its struct page; its physical address, or 0
 // shows a mapping's frames (lx_file_mmap) in the program, at `address` (0: anywhere); the mapping is DerpOS's from
 // then on, also if this fails. The address or a negative errno.
-long dk_user_map(void *mapping, const unsigned long *frames, unsigned long pages, unsigned long address);
-unsigned long dk_user_pin(unsigned long address, unsigned int write, unsigned long struct_size);
+long dk_user_map(void *mapping, unsigned long pages, unsigned long address);
+unsigned long dk_user_pin(unsigned long mm, unsigned long address, unsigned int write, unsigned long struct_size);
 void dk_user_unpin(unsigned long frame);
 struct dk_screen {
 	unsigned long base; // physical
@@ -146,9 +163,15 @@ long lx_file_ioctl(struct file *file, unsigned int command, unsigned long argume
 long lx_file_read(struct file *file, unsigned long buffer, unsigned long length); // never waits
 unsigned int lx_file_poll(struct file *file);                                     // EPOLL* bits
 long lx_file_seek(struct file *file, long offset, int whence);
-// maps `length` bytes (a multiple of the page) at page `pgoff`: a mapping, whose frames lx_map_frames gives
+// maps `length` bytes (a multiple of the page) at page `pgoff`: a mapping, none of whose pages are there yet
 long lx_file_mmap(struct file *file, unsigned long length, unsigned long pgoff, int writable);
-const unsigned long *lx_map_frames(void *mapping); // the physical address of each page
+// the driver's fault handler for a page a program lacks: 0, -EAGAIN if it was busy, else an error
+int lx_map_fault(void *mapping, unsigned long index);
+unsigned long lx_map_frame(void *mapping, unsigned long index); // what is at a page, 0: nothing yet
+// mm.c: mmu notifiers hear that `[start, end)` of `mm` is about to change, and that it has; the program has ended
+void lx_mm_invalidate_start(unsigned long mm, unsigned long start, unsigned long end);
+void lx_mm_invalidate_end(unsigned long mm, unsigned long start, unsigned long end);
+void lx_mm_gone(unsigned long mm);
 void lx_map_close(void *mapping);
 
 // Between the files of the emulation layer.

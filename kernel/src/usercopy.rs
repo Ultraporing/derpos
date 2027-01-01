@@ -11,6 +11,7 @@
 //! (Memory reached through the physical map, as `Process::translate` gives it, is not a program's address.)
 
 use crate::cpu::features;
+use crate::process::reach;
 use alloc::vec::Vec;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -179,8 +180,9 @@ pub fn read_slice<T: Plain>(address: u64, out: &mut [T]) {
         return;
     }
     check(address, length);
+    let out = out.as_mut_ptr().cast::<u8>();
     // SAFETY: a range of the program that the caller checked; `out` is kernel memory of that length, plain values
-    unsafe { cross(address as *const u8, out.as_mut_ptr().cast(), length) }
+    reach(address, length, false, true, |from, at, n| unsafe { cross(from, out.add(at), n) });
 }
 
 /// Writes `data` to the program's memory at `address`.
@@ -190,16 +192,19 @@ pub fn write_slice<T: Plain>(address: u64, data: &[T]) {
         return;
     }
     check(address, length);
+    let data = data.as_ptr().cast::<u8>();
     // SAFETY: a range of the program that the caller checked; `data` is kernel memory of that length
-    unsafe { cross(data.as_ptr().cast(), address as *mut u8, length) }
+    reach(address, length, true, true, |to, at, n| unsafe { cross(data.add(at), to, n) });
 }
 
 pub fn read<T: Plain>(address: u64) -> T {
-    let mut value = core::mem::MaybeUninit::<T>::uninit();
+    // zeroed: what a driver no longer gives is left out
+    let mut value = core::mem::MaybeUninit::<T>::zeroed();
     check(address, size_of::<T>());
-    // SAFETY: a checked range of the program; the value is filled whole, and any bytes are a `T`
+    let out = value.as_mut_ptr().cast::<u8>();
+    // SAFETY: a checked range of the program; the value has its size, and any bytes are a `T`
     unsafe {
-        cross(address as *const u8, value.as_mut_ptr().cast(), size_of::<T>());
+        reach(address, size_of::<T>(), false, true, |from, at, n| cross(from, out.add(at), n));
         value.assume_init()
     }
 }
@@ -221,13 +226,15 @@ pub fn fill(address: u64, byte: u8, length: usize) {
         return;
     }
     check(address, length);
-    let keys = open();
-    // SAFETY: a range of the program that the caller checked; DF is clear in the kernel
-    unsafe {
-        asm!("rep stosb", inout("rdi") address => _, inout("rcx") length => _, in("al") byte,
-            options(nostack, preserves_flags));
-    }
-    close(keys);
+    reach(address, length, true, true, |to, _, n| {
+        let keys = open();
+        // SAFETY: a range of the program that the caller checked; DF is clear in the kernel
+        unsafe {
+            asm!("rep stosb", inout("rdi") to => _, inout("rcx") n => _, in("al") byte,
+                options(nostack, preserves_flags));
+        }
+        close(keys);
+    });
 }
 
 /// From one place of the program's memory to another. The ranges do not overlap.
@@ -237,8 +244,15 @@ pub fn copy(from: u64, to: u64, length: usize) {
     }
     check(from, length);
     check(to, length);
-    // SAFETY: two ranges of the program that the caller checked
-    unsafe { cross(from as *const u8, to as *mut u8, length) }
+    // through the kernel, as either side may be a driver's page that `reach` handles one at a time
+    let mut part = [0u8; 256];
+    let mut done = 0;
+    while done < length {
+        let n = (length - done).min(part.len());
+        read_slice(from + done as u64, &mut part[..n]);
+        write_slice(to + done as u64, &part[..n]);
+        done += n;
+    }
 }
 
 /// `memcmp` of two ranges of the program: the difference of the first bytes that differ, else 0.
@@ -272,33 +286,54 @@ macro_rules! user_atomic {
             }
 
             /// `operation` is one atomic instruction: it is private so that nothing else runs with the door open.
+            /// A word a driver no longer gives reads as 0 and keeps nothing.
             #[inline(always)]
-            fn run<R>(self, operation: impl FnOnce(&$atomic) -> R) -> R {
-                let keys = open();
-                // SAFETY: a checked word of the program, shared with its threads only atomically
-                let result = operation(unsafe { &*(self.0 as *const $atomic) });
-                close(keys);
-                result
+            fn run<R>(self, write: bool, operation: impl FnOnce(&$atomic) -> R) -> R {
+                let (mut operation, mut result) = (Some(operation), None);
+                reach(self.0, size_of::<$int>(), write, true, |word, _, _| {
+                    let Some(operation) = operation.take() else { return };
+                    let keys = open();
+                    // SAFETY: a checked word of the program, shared with its threads only atomically
+                    result = Some(operation(unsafe { &*(word as *const $atomic) }));
+                    close(keys);
+                });
+                match (result, operation) {
+                    (Some(result), _) => result,
+                    (None, Some(operation)) => operation(&<$atomic>::new(0)),
+                    (None, None) => unreachable!(),
+                }
+            }
+
+            /// `load` without asking a driver, as under a spin lock: None if the word is not there just now.
+            pub fn try_load(self, order: Ordering) -> Option<$int> {
+                let mut value = None;
+                reach(self.0, size_of::<$int>(), false, false, |word, _, _| {
+                    let keys = open();
+                    // SAFETY: as `run`
+                    value = Some(unsafe { &*(word as *const $atomic) }.load(order));
+                    close(keys);
+                });
+                value
             }
 
             pub fn load(self, order: Ordering) -> $int {
-                self.run(|word| word.load(order))
+                self.run(false, |word| word.load(order))
             }
 
             pub fn store(self, value: $int, order: Ordering) {
-                self.run(|word| word.store(value, order))
+                self.run(true, |word| word.store(value, order))
             }
 
             pub fn swap(self, value: $int, order: Ordering) -> $int {
-                self.run(|word| word.swap(value, order))
+                self.run(true, |word| word.swap(value, order))
             }
 
             pub fn fetch_add(self, value: $int, order: Ordering) -> $int {
-                self.run(|word| word.fetch_add(value, order))
+                self.run(true, |word| word.fetch_add(value, order))
             }
 
             pub fn fetch_sub(self, value: $int, order: Ordering) -> $int {
-                self.run(|word| word.fetch_sub(value, order))
+                self.run(true, |word| word.fetch_sub(value, order))
             }
 
             pub fn compare_exchange(
@@ -308,7 +343,7 @@ macro_rules! user_atomic {
                 success: Ordering,
                 failure: Ordering,
             ) -> Result<$int, $int> {
-                self.run(|word| word.compare_exchange(current, new, success, failure))
+                self.run(true, |word| word.compare_exchange(current, new, success, failure))
             }
 
             /// `change` runs with the door closed.

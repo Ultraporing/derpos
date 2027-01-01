@@ -10,7 +10,7 @@ use crate::lx::dri as drivers;
 #[cfg(not(feature = "linux-drivers"))]
 #[path = "dri_none.rs"]
 mod drivers;
-pub(super) use drivers::Mapping;
+pub(super) use drivers::{Faulted, Mapping};
 
 const DIRECTORY: &str = "/dev/dri";
 const NODES: [(&str, u32); 2] = [("card0", 0), ("renderD128", 128)];
@@ -124,6 +124,29 @@ pub(crate) fn screen_changing() {
 /// Another console or the desktop takes the screen from the programs.
 pub(crate) fn screen_lost() {
     drivers::screen_lost();
+}
+
+/// Asks the driver for page `index` of `mapping` again (revoke.rs); false if it has none.
+pub(super) fn fault(mapping: u64, index: u64) -> Faulted {
+    drivers::fault(mapping, index)
+}
+
+/// Is the calling thread the drivers' one processor? Then no driver takes memory back behind it.
+pub(super) fn holds_processor() -> bool {
+    drivers::holds_processor()
+}
+
+/// mmu notifiers (mm.rs): true if a matching `invalidate_end` is due.
+pub(super) fn invalidate_start(mm: u64, start: u64, end: u64) -> bool {
+    drivers::invalidate_start(mm, start, end)
+}
+
+pub(super) fn invalidate_end(mm: u64, start: u64, end: u64) {
+    drivers::invalidate_end(mm, start, end);
+}
+
+pub(super) fn mm_gone(mm: u64) {
+    drivers::mm_gone(mm);
 }
 
 /// Closes what the programs dropped. Where the thread may sleep.

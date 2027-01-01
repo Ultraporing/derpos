@@ -23,7 +23,8 @@ long pin_user_pages(unsigned long start, unsigned long count, unsigned int flags
 		unsigned long frame;
 		struct page *page;
 
-		LX_ACROSS(frame, dk_user_pin(start + (i << PAGE_SHIFT), !!(flags & FOLL_WRITE), sizeof(*page)));
+		LX_ACROSS(frame, dk_user_pin(lx_user_mm(), start + (i << PAGE_SHIFT), !!(flags & FOLL_WRITE),
+					      sizeof(*page)));
 		if (!frame)
 			break;
 		page = pfn_to_page(frame >> PAGE_SHIFT);

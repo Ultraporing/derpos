@@ -13,9 +13,10 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 struct Cpu {
     next: AtomicU32,
     serving: AtomicU32,
+    holder: AtomicU32, // the thread that has the turn, 0: none or not a thread yet
 }
 
-static CPU: Cpu = Cpu { next: AtomicU32::new(0), serving: AtomicU32::new(0) };
+static CPU: Cpu = Cpu { next: AtomicU32::new(0), serving: AtomicU32::new(0), holder: AtomicU32::new(0) };
 
 impl Cpu {
     fn key(&self) -> usize {
@@ -37,9 +38,11 @@ impl Cpu {
                 core::hint::spin_loop();
             }
         }
+        self.holder.store(holder_id(), Ordering::Relaxed);
     }
 
     fn release(&self) {
+        self.holder.store(0, Ordering::Relaxed);
         let serving = self.serving.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         if self.next.load(Ordering::SeqCst) != serving {
             task::wake(self.key());
@@ -49,6 +52,15 @@ impl Cpu {
     fn contended(&self) -> bool {
         self.next.load(Ordering::SeqCst).wrapping_sub(self.serving.load(Ordering::SeqCst)) > 1
     }
+}
+
+fn holder_id() -> u32 {
+    if task::running() { task::current_tid() } else { 0 }
+}
+
+/// Is the calling thread the modules' processor right now?
+pub fn holds_processor() -> bool {
+    task::running() && CPU.holder.load(Ordering::Relaxed) == task::current_tid()
 }
 
 /// The entry and exit of the emulation layer for threads of DerpOS (they differ for each loaded layer).
@@ -68,6 +80,12 @@ impl Layer {
                 leave: core::mem::transmute::<usize, extern "sysv64" fn(u64)>(address("lx_leave")?),
             })
         }
+    }
+
+    /// `code`, but nothing to take if this thread is in the modules already (a call of theirs came back here): the
+    /// call into them then runs as the caller they have.
+    pub fn code_here(self) -> Option<Turn> {
+        (!holds_processor()).then(|| self.code())
     }
 
     /// The turn to call into module code, on the identity map: its code runs there, and its pointers are physical.

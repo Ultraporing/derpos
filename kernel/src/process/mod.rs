@@ -43,6 +43,8 @@ mod loader;
 mod maphint;
 mod memfd;
 mod memory;
+mod mm;
+mod mremap;
 mod named;
 mod native;
 mod own;
@@ -53,6 +55,7 @@ mod poll;
 mod procdir;
 mod procmem;
 mod request;
+mod revoke;
 mod run;
 mod sendfile;
 mod shm;
@@ -106,6 +109,7 @@ pub use jobs::{
 };
 pub use native::{ABI as NATIVE_ABI, Results, accept as accept_native, mark as native_mark, report_name};
 pub use request::{NOT_OF_SYSTEM, Request, Response, encode_listing};
+pub use revoke::reach;
 pub use run::{run, run_checked};
 use sigfault::exit_code_of;
 use signals::killed_for;
@@ -340,6 +344,7 @@ struct Own {
     alarm_interval: AtomicU64,
     image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,         // pages of memory it holds (its `pages`), for the task manager
+    mm: AtomicU64,              // its `mm_struct` in the drivers' layer (mm.rs), 0: none
     gpu: Arc<AtomicU64>,        // bytes of GPU buffers and memfd files it made; they may outlive it
     address: AtomicUsize,       // where its `Process` lies: the `process` of its threads in `task::threads`
     about: Lock<procdir::About>, // for /proc (procdir.rs)
@@ -449,17 +454,6 @@ impl Process {
             }
         }
         Ok(p)
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        // its `Own` stays in the table for the exit code
-        self.own.pages.store(0, Ordering::Relaxed);
-        self.own.address.store(0, Ordering::Relaxed);
-        for &page in &self.pages {
-            unsafe { mem::free_frame(page) }
-        }
     }
 }
 

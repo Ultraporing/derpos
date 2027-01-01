@@ -12,3 +12,5 @@ struct lx_kms {
 extern struct lx_kms lx_kms;
 // one change of the screens at a time: showing, flushing and the selftest's flips (all of them sleep)
 extern struct mutex lx_kms_lock;
+// the test calls on DRM files for programs (mm_test.c), on once the selftest ran
+void lx_mm_test_enable(void);

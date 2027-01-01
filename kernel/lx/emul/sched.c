@@ -40,9 +40,20 @@ void lx_tick(void)
 // no signals, groups or process ids of their own: all tasks share one
 static struct signal_struct no_signals;
 
-// The memory of every program, as the drivers see it: one, with no areas (a program's memory is reached by address
-// through DerpOS only). Never freed; without users, so that nothing follows it later (`mmget_not_zero` says no).
+// The memory of a caller whose program has no `mm_struct` of its own yet (gpu/mm.c makes one when a program calls a
+// DRM driver), and of DerpOS's other callers. No areas, never freed, without users: nothing follows it.
 static struct mm_struct program_mm = { .mm_count = ATOMIC_INIT(1 << 30) };
+
+// which program's memory a copy is from or to (dk_copy_in): 0 for the calling thread's program, ~0 for none
+unsigned long lx_user_mm(void)
+{
+	struct mm_struct *mm = current->mm;
+
+	if (!mm)
+		return ~0UL;
+	return mm == &program_mm ? 0 : (unsigned long)mm;
+}
+EXPORT_SYMBOL(lx_user_mm);
 
 struct task_struct *lx_task_new(const char *name)
 {
@@ -82,19 +93,20 @@ void *lx_enter(void)
 	lx_softirq_start();
 	if (list_empty(&idle_tasks)) {
 		task = lx_task_new("derpos");
-		if (task) {
-			static bool ready;
-
-			if (!ready)
-				init_rwsem(&program_mm.mmap_lock);
-			ready = true;
-			task->mm = task->active_mm = &program_mm;
-		}
 	} else {
 		struct lx_task *t = list_first_entry(&idle_tasks, struct lx_task, idle);
 
 		list_del_init(&t->idle);
 		task = &t->task;
+	}
+	if (task) {
+		static bool ready;
+		struct mm_struct *mm = (struct mm_struct *)dk_mm_current();
+
+		if (!ready)
+			init_rwsem(&program_mm.mmap_lock);
+		ready = true;
+		task->mm = task->active_mm = mm ? mm : &program_mm;
 	}
 	if (task) {
 		task->__state = TASK_RUNNING;
