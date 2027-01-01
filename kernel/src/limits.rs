@@ -67,6 +67,21 @@ pub fn tmp_nodes() -> usize {
     (total() / 16384).clamp(1024, 1 << 20) as usize
 }
 
+/// Descriptors under way over Unix sockets (SCM_RIGHTS), in all runs.
+pub fn passed_descriptors() -> usize {
+    (total() / (16 * MIB)).clamp(256, 4096) as usize
+}
+
+/// Wayland clients at a time: each may keep some hundred KiB of the kernel's memory waiting.
+pub fn wayland_clients() -> usize {
+    (total() / (64 * MIB)).clamp(16, 128) as usize
+}
+
+/// The names in `/dev/shm`.
+pub fn shm_names() -> usize {
+    (total() / (16 * MIB)).clamp(64, 4096) as usize
+}
+
 /// The pixels of one program's windows or bitmaps.
 pub fn pixels() -> usize {
     (total() / 64).max(24 * MIB) as usize

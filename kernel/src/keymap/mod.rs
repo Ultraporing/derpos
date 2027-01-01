@@ -64,6 +64,17 @@ static ALL: [Layout; 19] = [
     russian::RU,
 ];
 
+/// Caps Lock as the keyboard that last switched it has it (the Wayland server tells its clients).
+static CAPS_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn caps_lock() -> bool {
+    CAPS_LOCK.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_caps_lock(on: bool) {
+    CAPS_LOCK.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
 /// The modifier state a key press is translated with.
 #[derive(Clone, Copy, Default)]
 pub struct Mods {

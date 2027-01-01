@@ -4,7 +4,8 @@
 - Linux programs open windows on the desktop (#313): the kernel is a Wayland compositor for 32 and 64 bit programs,
   with shared memory pictures (`memfd`, `/dev/shm`), keyboard (the desktop's layout), pointer, clipboard between
   programs, resize and close. Unmodified Weston, LVGL and wl-clipboard programs run (`derptool wayland` builds them).
-  32 bit programs also got `ppoll` with a 32 bit time, `ppoll_time64` and `fallocate`. Not yet: X11, OpenGL windows,
+  32 bit programs also got `ppoll` with a 32 bit time, `ppoll_time64` and `fallocate`; a message over a Unix socket
+  now carries up to 253 descriptors, as on Linux. Not yet: X11, OpenGL windows,
   menus.
 - TCP connections buffer what is sent (64 to 512 KiB by memory): a send is over once the data is copied, also for Linux programs, and the system sends, sends again and closes in the background. Non-blocking sends no longer wait for the peer, a peer that pauses is waited for, and `shutdown` or close right after a send loses nothing.
 - Windows programs have asynchronous sockets (#312), 32 and 64 bit: non-blocking `connect` to the network, `WSAAsyncSelect` and `WSAAsyncGetXByY`, events seen by every wait function, overlapped socket I/O with events, completion routines and completion ports, `AcceptEx`, `ConnectEx`, `DisconnectEx` and `GetAcceptExSockaddrs`. 32 bit programs also get `CreateIoCompletionPort`, `GetQueuedCompletionStatus(Ex)`, `GetOverlappedResult(Ex)`, `CancelIo(Ex)` and the alertable waits. Still missing: 16-bit winsock.

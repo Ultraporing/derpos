@@ -11,9 +11,11 @@ use alloc::collections::{BTreeMap, VecDeque};
 /// Objects one client may have.
 const OBJECTS: usize = 2048;
 /// Descriptors received and not yet used by a request.
-const DESCRIPTORS: usize = 16;
+const DESCRIPTORS: usize = 64;
 /// Descriptors sent to a client that it has not taken: a few of all that may be under way.
 const UNTAKEN: usize = 4;
+/// Descriptors waiting in the server to be sent to one client.
+pub const WAITING: usize = 64;
 /// Bytes waiting for a client that does not read.
 const OUTGOING: usize = 64 << 10;
 /// Bytes of requests looked at in one round of the desktop.
@@ -63,7 +65,7 @@ pub enum Wish {
 
 enum Out {
     Bytes(Vec<u8>),
-    Descriptor(Vec<u8>, sock::Passed),
+    Descriptor(Vec<u8>, OpenFile),
 }
 
 /// A memory file (a pool) or the writing end of a pipe (the clipboard). Nothing else is kept: a socket in here
@@ -145,17 +147,19 @@ impl Conn {
         }
     }
 
-    pub fn send_with(&mut self, event: Event, file: OpenFile) {
+    /// An event with a descriptor. False if `most` of those wait already: it is not sent, and the file is closed.
+    pub fn send_with(&mut self, event: Event, file: OpenFile, most: usize) -> bool {
+        if self.outgoing.iter().filter(|o| matches!(o, Out::Descriptor(..))).count() >= most {
+            return false;
+        }
         let data = event.finish();
         self.queued += data.len();
-        if self.outgoing.iter().filter(|o| matches!(o, Out::Descriptor(..))).count() >= UNTAKEN {
+        if self.queued > OUTGOING {
             self.dead = true;
-            return;
+        } else {
+            self.outgoing.push_back(Out::Descriptor(data, file));
         }
-        match sock::Passed::new(alloc::vec![file]) {
-            Some(passed) if self.queued <= OUTGOING => self.outgoing.push_back(Out::Descriptor(data, passed)),
-            _ => self.dead = true,
-        }
+        true
     }
 
     /// Moves what waits into the client's socket, as far as there is room.
@@ -178,14 +182,16 @@ impl Conn {
                     bytes.extend(data);
                     target.added.fetch_add(1, Ordering::AcqRel);
                 }
-                Out::Descriptor(data, passed) if target.rights.lock().len() >= UNTAKEN => {
-                    self.outgoing.push_front(Out::Descriptor(data, passed));
+                Out::Descriptor(data, file) if target.rights.lock().len() >= UNTAKEN => {
+                    self.outgoing.push_front(Out::Descriptor(data, file));
                     break;
                 }
-                Out::Descriptor(data, passed) => match target.put_passing(&data, passed) {
+                Out::Descriptor(data, file) => match target.put_passing(&data, sock::Passed::of_server(file)) {
                     Ok(()) => self.queued -= data.len(),
-                    Err(passed) => {
-                        self.outgoing.push_front(Out::Descriptor(data, passed));
+                    Err(back) => {
+                        if let Some(file) = back.take().pop() {
+                            self.outgoing.push_front(Out::Descriptor(data, file));
+                        }
                         break;
                     }
                 },
@@ -204,10 +210,12 @@ impl Conn {
             let (data, _, passed) = self.end.pipe.take_passed(ROUND - taken, false);
             if let Some(passed) = passed {
                 for file in passed.take() {
-                    // more than any client sends ahead: closed
-                    if self.descriptors.len() < DESCRIPTORS {
-                        self.descriptors.push_back(Some(file).filter(taken_by_requests));
+                    // more than any client sends ahead of the requests that use them
+                    if self.descriptors.len() >= DESCRIPTORS {
+                        self.fail(wire::fault(1, wire::NO_MEMORY, "too many descriptors"));
+                        return;
                     }
+                    self.descriptors.push_back(Some(file).filter(taken_by_requests));
                 }
             }
             if data.is_empty() {

@@ -53,6 +53,12 @@ pub fn run() {
     println!("wayland hostile: pipe as pool {}", pipe_as_pool());
     println!("wayland hostile: flood and a cut file {}", flood());
     println!("wayland hostile: keymaps never taken {}", keymaps());
+    println!("wayland hostile: descriptors of one message {}", descriptors());
+    println!("wayland hostile: others still pass descriptors {}", others_pass());
+    println!("wayland hostile: one winner of a shared memory name {}", shm_race());
+    println!("wayland hostile: windows of many connections {}", many_windows());
+    println!("wayland hostile: reconnects {}", reconnects());
+    println!("wayland hostile: client limit {}", client_limit());
 }
 
 fn pipe_as_pool() -> bool {
@@ -93,18 +99,119 @@ fn flood() -> bool {
     }
 }
 
-/// Keyboards without end and nothing read: each brings a descriptor, of which only a few may wait.
-fn keymaps() -> bool {
-    let Ok((mut c, _memory)) = client(4096) else { return false };
-    for id in 0..32 {
-        c.send(Message::new(SEAT, 1).uint(NEW + id));
-    }
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    // the server ended the connection: at most the events before that still come
-    for _ in 0..200 {
-        if c.receive().is_err() {
-            return true;
+/// Sends a `wl_display.sync` and waits for its answer; false if the connection ends first.
+fn answered(c: &mut Connection, id: u32) -> bool {
+    c.send(Message::new(1, 0).uint(id));
+    loop {
+        match c.receive() {
+            Ok(event) if event.object == id => return true,
+            Ok(event) if (event.object, event.opcode) == (1, 0) => return false,
+            Ok(event) => {
+                if event.opcode == 0 && (NEW..NEW + 100).contains(&event.object) {
+                    c.file().into_iter().for_each(wire::close); // a keymap
+                }
+            }
+            Err(_) => return false,
         }
     }
-    false
+}
+
+fn keyboards(count: u32) -> Option<(Connection, wire::Memory)> {
+    let (mut c, memory) = client(4096).ok()?;
+    for id in 0..count {
+        c.send(Message::new(SEAT, 1).uint(NEW + id));
+    }
+    Some((c, memory))
+}
+
+/// A burst of keyboards is served; one without end, none of whose keymaps are taken, ends the connection.
+fn keymaps() -> bool {
+    let burst = keyboards(12).is_some_and(|(mut c, _memory)| answered(&mut c, 500));
+    let Some((mut c, _memory)) = keyboards(200) else { return false };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    // the server ended the connection: at most the events before that still come
+    burst && (0..600).any(|_| c.receive().is_err())
+}
+
+/// As many descriptors in one message as libwayland sends are taken; ones that no request uses, without end, not.
+fn descriptors() -> bool {
+    let Ok((mut c, memory)) = client(4096) else { return false };
+    let pools: Vec<u8> = (0..28).flat_map(|i| Message::new(SHM, 0).uint(NEW + i).uint(4096).finish()).collect();
+    let whole = c.send_files(&pools, &[memory.file; 28]) && answered(&mut c, 500);
+    for id in 0..3 {
+        c.send_files(&Message::new(1, 0).uint(600 + id).finish(), &[memory.file; 28]);
+    }
+    whole && c.refused()
+}
+
+/// Clients that read nothing leave descriptor passing to everybody else.
+fn others_pass() -> bool {
+    let idle: Vec<_> = (0..12).filter_map(|_| keyboards(40)).collect();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let Some((mut a, _b)) = Connection::pair() else { return false };
+    idle.len() == 12 && (0..100).all(|_| a.send_files(b"x", &[1]))
+}
+
+fn shm_race() -> bool {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const THREADS: usize = 4;
+    const ROUNDS: usize = 20;
+    let (barrier, won) = (Barrier::new(THREADS), [const { AtomicU32::new(0) }; ROUNDS]);
+    let name = |round| std::ffi::CString::new(format!("/dev/shm/race{round}")).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                for round in 0..ROUNDS {
+                    barrier.wait();
+                    won[round].fetch_add(u32::from(wire::create_new(&name(round))), Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    (0..ROUNDS).for_each(|round| wire::unlink(&name(round)));
+    won.iter().all(|w| w.load(Ordering::Relaxed) == 1)
+}
+
+/// Five connections of one program make 14 windows each: more than one program may have, and the server says so.
+fn many_windows() -> bool {
+    let mut all = Vec::new();
+    for _ in 0..5 {
+        let Ok((mut c, memory)) = client(4096) else { return false };
+        buffer(&mut c, [0, 16, 16, 64, 1]);
+        for i in 0..14 {
+            let (surface, xdg) = (100 + 3 * i, 101 + 3 * i);
+            c.send(Message::new(COMPOSITOR, 0).uint(surface));
+            c.send(Message::new(WM_BASE, 2).uint(xdg).uint(surface));
+            c.send(Message::new(xdg, 1).uint(102 + 3 * i));
+            c.send(Message::new(surface, 6));
+            c.send(Message::new(surface, 1).uint(NEW).uint(0).uint(0));
+            c.send(Message::new(surface, 6));
+        }
+        if !answered(&mut c, 500) {
+            return false;
+        }
+        all.push((c, memory));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    true
+}
+
+/// Connections come and go while one stays: its numbers are never another's.
+fn reconnects() -> bool {
+    let Ok((mut stays, _memory)) = client(4096) else { return false };
+    let came = (0..300).all(|_| Connection::open().is_ok_and(|mut c| answered(&mut c, 500)));
+    came && answered(&mut stays, 500)
+}
+
+/// Connecting as fast as it goes ends at the limit, which holds also while the server takes connections up.
+fn client_limit() -> bool {
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let held: Vec<_> = (0..400).map_while(|_| Connection::open().ok()).collect();
+    let (count, refused) = (held.len(), held.len() < 400);
+    drop(held);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let again = Connection::open().is_ok_and(|mut c| answered(&mut c, 500));
+    println!("wayland hostile: {count} connections at a time");
+    refused && count <= 128 && again
 }

@@ -28,7 +28,18 @@ pub fn g_gui_wayland(r: &mut R) {
             "click",
             "expect:wayland: button 272 up",
             "key:c",
-            "expect:wayland: pasted 'copied text'",
+            "expect:wayland: burst served",
+            "expect:wayland: selection cleared",
+            // Caps Lock switched while the terminal has the keyboard: the window hears it when it gets it back
+            "move:600,400",
+            "click",
+            "key:caps_lock",
+            "wait:1",
+            "move:408,785",
+            "click",
+            "expect:wayland: locked 2",
+            "key:caps_lock",
+            "expect:wayland: locked 0",
             "wait:1",
             "shot:wayland-window",
             // the corner is dragged: the client draws the new size
@@ -46,13 +57,25 @@ pub fn g_gui_wayland(r: &mut R) {
         ],
     );
     r.check("desktop: a Wayland client's window gets keys, pointer, clipboard and a new size", ok);
-    let steps = ["cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf wayland hostile"];
+    let steps = ["cmd:mount d0p1", "cmd:gui trace", "type:gui", "wait:2", "type:run musl.elf wayland hostile"];
     let mut steps = steps.to_vec();
-    steps.extend(["expect:wayland hostile: keymaps never taken true"]);
+    steps.extend(["expect:wayland hostile: client limit"]);
     let (done, out) = r.gui("hostile", Some(&udisk), &steps);
     let all = out.contains("wayland hostile: 12 of 12 refused")
         && out.contains("wayland hostile: pipe as pool true")
-        && out.contains("wayland hostile: flood and a cut file true");
+        && [
+            "flood and a cut file true",
+            "keymaps never taken true",
+            "descriptors of one message true",
+            "others still pass descriptors true",
+            "one winner of a shared memory name true",
+            "windows of many connections true",
+            "reconnects true",
+            "client limit true",
+        ]
+        .iter()
+        .all(|line| out.contains(&format!("wayland hostile: {line}")))
+        && out.contains("wayland: no room for a window");
     r.check("desktop: a hostile Wayland client is refused and the desktop goes on", done && all);
     unmodified(r);
 }

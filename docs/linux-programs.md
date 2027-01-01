@@ -53,7 +53,7 @@ login, and `logout` ends the programs in the background.
 - `/etc/resolv.conf` names the name server the kernel uses, whatever the file on the volume says.
 - Named Unix stream sockets (paths and abstract names) connect the processes of one run; nothing is written to a volume
   and another run cannot connect.
-- Descriptors can be passed over a connected Unix socket (`SCM_RIGHTS`): 16 in a message, 64 under way in all. Unix
+- Descriptors can be passed over a connected Unix socket (`SCM_RIGHTS`): 253 in a message, as on Linux; how many are under way in all goes by the RAM. Unix
   sockets that are not connected, `epoll` descriptors and whatever would end up carrying itself are refused.
 
 ## Processes, volumes, background
@@ -88,7 +88,7 @@ set). Nothing of an installed Linux is used; the program brings `libwayland-clie
   the keymap; composing them needs the locale's Compose file, which is not there.
 - The clipboard works between Wayland programs: the one with the keyboard sets it. DerpOS's own text fields and
   Windows programs do not share it yet.
-- At most 16 clients. Popups (menus) are closed at once.
+- 16 to 128 clients, by the RAM; all connections of one program share its limit of windows. Popups (menus) are closed at once.
 
 Tried: Weston's `weston-simple-shm`, the widgets demo of LVGL 9.3 and `wl-copy`/`wl-paste` 2.2.1, 32 and 64 bit,
 static. `derptool wayland` builds them in the Linux VM from pinned sources

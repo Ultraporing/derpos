@@ -22,11 +22,10 @@ const CONTROL: u32 = 4;
 const ALT: u32 = 8;
 const ALTGR: u32 = 128;
 
-/// The modifier keys held (by their set 1 codes) and Caps Lock.
+/// The modifier keys held (by their set 1 codes). Caps Lock is the keyboard's own state.
 #[derive(Default)]
 pub struct Modifiers {
     held: [bool; 7],
-    caps: bool,
 }
 
 impl Modifiers {
@@ -36,9 +35,6 @@ impl Modifiers {
     /// True if the modifiers changed.
     fn key(&mut self, set1: u16, down: bool) -> bool {
         let Some(at) = Self::KEYS.iter().position(|k| k.0 == set1) else { return false };
-        if set1 == 0x3A && down && !self.held[at] {
-            self.caps = !self.caps;
-        }
         self.held[at] = down;
         true
     }
@@ -93,7 +89,11 @@ impl Conn {
         let text = keymap::text();
         let Some(file) = keymap::file(&text, self.account.clone()) else { return };
         // XKB_V1, with its NUL
-        self.send_with(Event::new(keyboard, 0).uint(1).uint(text.len() as u32 + 1), file);
+        let event = Event::new(keyboard, 0).uint(1).uint(text.len() as u32 + 1);
+        // keyboards without end, none of whose keymaps are taken
+        if !self.send_with(event, file, super::conn::WAITING) {
+            self.dead = true;
+        }
     }
 
     fn enter(&mut self, keyboard: u32, surface: u32) {
@@ -104,7 +104,7 @@ impl Conn {
 
     fn send_modifiers(&mut self, keyboard: u32) {
         let serial = self.next_serial();
-        let (held, locked) = (self.modifiers.depressed(), if self.modifiers.caps { CAPS } else { 0 });
+        let (held, locked) = (self.modifiers.depressed(), if crate::keymap::caps_lock() { CAPS } else { 0 });
         self.send(Event::new(keyboard, 4).uint(serial).uint(held).uint(0).uint(locked).uint(0));
     }
 

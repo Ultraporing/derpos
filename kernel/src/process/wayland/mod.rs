@@ -19,14 +19,17 @@ use conn::{Conn, Object, Wish};
 
 /// The socket programs connect to.
 pub(super) const SOCKET: &str = "/run/user/0/wayland-0";
-/// Clients at a time.
-const CLIENTS: usize = 16;
-/// The owner numbers of the clients' windows in `gui::native`: no process has them.
+/// The owner numbers of the clients' windows in `gui::native`: no process has them. All connections of one program
+/// share one, and with it its limits of windows and pixels.
 const OWNERS: u32 = 0xFFFF_0000;
 
-/// Connections the desktop has not taken yet.
-static PENDING: Lock<Vec<(PipeEnd, Arc<AtomicU64>)>> = Lock::new(Vec::new());
-static CONNECTED: AtomicUsize = AtomicUsize::new(0);
+/// The connections: those the desktop has not taken yet, and how many it serves. One lock, so that the limit holds.
+struct Gate {
+    pending: Vec<(PipeEnd, Arc<AtomicU64>)>,
+    served: usize,
+}
+
+static GATE: Lock<Gate> = Lock::new(Gate { pending: Vec::new(), served: 0 });
 
 /// What the clients are told about the desktop.
 pub struct World {
@@ -51,11 +54,11 @@ impl Process {
         let far = PipeEnd::build(&out, false, Some(&back));
         near.nonblock.store(nonblock, Ordering::Release);
         {
-            let mut pending = PENDING.lock();
-            if pending.len() + CONNECTED.load(Ordering::Acquire) >= CLIENTS {
+            let mut gate = GATE.lock();
+            if gate.pending.len() + gate.served >= crate::limits::wayland_clients() {
                 return ECONNREFUSED;
             }
-            pending.push((far, self.own.gpu.clone()));
+            gate.pending.push((far, self.own.gpu.clone()));
         }
         let Some(file) = self.file(descriptor) else { return EBADF };
         (file.special, file.pipe) = (None, Some(near));
@@ -65,12 +68,15 @@ impl Process {
 
 struct Client {
     conn: Conn,
+    /// Never used twice.
+    id: u64,
+    /// The program's number for its windows.
     owner: u32,
 }
 
 struct Selection {
     serial: u64,
-    owner: u32,
+    client: u64,
     source: u32,
     types: Vec<String>,
 }
@@ -81,7 +87,7 @@ pub struct Server {
     clients: Vec<Client>,
     selection: Option<Selection>,
     selections: u64,
-    accepted: u32,
+    accepted: u64,
     layout: usize,
     framed: u64,
 }
@@ -89,12 +95,15 @@ pub struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         // dropped outside the lock: a pipe end wakes its other side
-        let pending = core::mem::take(&mut *PENDING.lock());
+        let pending = {
+            let mut gate = GATE.lock();
+            gate.served = 0;
+            core::mem::take(&mut gate.pending)
+        };
         drop(pending);
         for client in &mut self.clients {
             client.close();
         }
-        CONNECTED.store(0, Ordering::Release);
     }
 }
 
@@ -110,12 +119,19 @@ impl Client {
 
 impl Server {
     fn accept(&mut self) {
-        let pending = core::mem::take(&mut *PENDING.lock());
+        let pending = {
+            let mut gate = GATE.lock();
+            gate.served = self.clients.len() + gate.pending.len();
+            core::mem::take(&mut gate.pending)
+        };
         for (end, account) in pending {
-            self.accepted = (self.accepted + 1) % 0x8000;
-            let owner = OWNERS + self.accepted;
+            self.accepted += 1;
+            // the program's number if it is connected already, else one no connected program has
+            let same = self.clients.iter().find(|c| Arc::ptr_eq(&c.conn.account, &account)).map(|c| c.owner);
+            let free = || (OWNERS + 1..).find(|n| !self.clients.iter().any(|c| c.owner == *n));
+            let Some(owner) = same.or_else(free) else { continue };
             crate::gui::report("wayland: client connected");
-            self.clients.push(Client { conn: Conn::new(end, account), owner });
+            self.clients.push(Client { conn: Conn::new(end, account), id: self.accepted, owner });
         }
     }
 
@@ -134,6 +150,7 @@ impl Server {
         }
         let mut wishes = Vec::new();
         let mut focused = None;
+        let selected = self.selection.is_some();
         for client in &mut self.clients {
             let conn = &mut client.conn;
             conn.read(&world);
@@ -148,15 +165,15 @@ impl Server {
                 conn.frames_done(seat::now());
             }
             if gained || core::mem::take(&mut conn.new_device) && conn.focus.is_some() {
-                focused = Some(client.owner);
+                focused = Some(client.id);
             }
-            wishes.extend(conn.wishes.drain(..).map(|w| (client.owner, w)));
+            wishes.extend(conn.wishes.drain(..).map(|w| (client.id, w)));
         }
-        if let Some(owner) = focused {
-            self.offer_to(owner);
+        if let Some(id) = focused {
+            self.offer_to(id);
         }
-        for (owner, wish) in wishes {
-            self.grant(owner, wish);
+        for (id, wish) in wishes {
+            self.grant(id, wish);
         }
         self.clients.retain_mut(|client| {
             client.conn.flush();
@@ -167,28 +184,36 @@ impl Server {
             }
             !gone
         });
-        CONNECTED.store(self.clients.len(), Ordering::Release);
-        if self.selection.as_ref().is_some_and(|s| !self.clients.iter().any(|c| c.owner == s.owner)) {
+        GATE.lock().served = self.clients.len();
+        if self.selection.as_ref().is_some_and(|s| !self.clients.iter().any(|c| c.id == s.client)) {
             self.selection = None;
+        }
+        // whoever has the keyboard hears that there is nothing to paste any more
+        if selected
+            && self.selection.is_none()
+            && let Some(client) = self.clients.iter_mut().find(|c| c.conn.focus.is_some())
+        {
+            client.conn.offer(None);
+            client.conn.flush();
         }
     }
 
-    fn client(&mut self, owner: u32) -> Option<&mut Conn> {
-        self.clients.iter_mut().find(|c| c.owner == owner).map(|c| &mut c.conn)
+    fn client(&mut self, id: u64) -> Option<&mut Conn> {
+        self.clients.iter_mut().find(|c| c.id == id).map(|c| &mut c.conn)
     }
 
-    fn offer_to(&mut self, owner: u32) {
+    fn offer_to(&mut self, id: u64) {
         let selection = self.selection.as_ref().map(|s| (s.serial, s.types.as_slice()));
-        if let Some(client) = self.clients.iter_mut().find(|c| c.owner == owner) {
+        if let Some(client) = self.clients.iter_mut().find(|c| c.id == id) {
             client.conn.offer(selection);
         }
     }
 
-    fn grant(&mut self, owner: u32, wish: Wish) {
+    fn grant(&mut self, id: u64, wish: Wish) {
         match wish {
-            Wish::Select(source) => self.select(owner, source),
+            Wish::Select(source) => self.select(id, source),
             Wish::SourceGone(source) => {
-                if self.selection.as_ref().is_some_and(|s| (s.owner, s.source) == (owner, source)) {
+                if self.selection.as_ref().is_some_and(|s| (s.client, s.source) == (id, source)) {
                     self.selection = None;
                 }
             }
@@ -196,17 +221,18 @@ impl Server {
                 let Some(s) = self.selection.as_ref().filter(|s| s.serial == serial && s.types.contains(&mime)) else {
                     return; // dropping the pipe end says end of data
                 };
-                let (from, source) = (s.owner, s.source);
+                let (from, source) = (s.client, s.source);
                 if let Some(conn) = self.client(from) {
-                    conn.send_with(wire::Event::new(source, 1).string(&mime), into);
+                    // another client's doing: what does not fit is dropped, and the source stays
+                    conn.send_with(wire::Event::new(source, 1).string(&mime), into, conn::WAITING / 2);
                 }
             }
         }
     }
 
     /// Only the client with the keyboard sets the selection.
-    fn select(&mut self, owner: u32, source: Option<u32>) {
-        let Some(conn) = self.client(owner) else { return };
+    fn select(&mut self, id: u64, source: Option<u32>) {
+        let Some(conn) = self.client(id) else { return };
         if conn.focus.is_none() {
             if let Some(source) = source {
                 conn.send(wire::Event::new(source, 2));
@@ -218,15 +244,15 @@ impl Server {
             _ => None,
         });
         if let Some(old) = self.selection.take()
-            && (old.owner, Some(old.source)) != (owner, source)
-            && let Some(conn) = self.client(old.owner)
+            && (old.client, Some(old.source)) != (id, source)
+            && let Some(conn) = self.client(old.client)
         {
             conn.send(wire::Event::new(old.source, 2)); // cancelled
         }
         self.selections += 1;
         if let (Some(source), Some(types)) = (source, types) {
-            self.selection = Some(Selection { serial: self.selections, owner, source, types });
+            self.selection = Some(Selection { serial: self.selections, client: id, source, types });
         }
-        self.offer_to(owner);
+        self.offer_to(id);
     }
 }

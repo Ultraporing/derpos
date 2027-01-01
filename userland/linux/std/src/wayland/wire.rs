@@ -187,20 +187,38 @@ impl Connection {
     }
 
     pub fn send_bytes(&mut self, data: &[u8], file: Option<i32>) {
+        self.send_files(data, file.as_slice());
+    }
+
+    /// One `sendmsg`; true if it took the bytes.
+    pub fn send_files(&mut self, data: &[u8], files: &[i32]) -> bool {
         let mut vector = [data.as_ptr() as u64, data.len() as u64];
-        // cmsghdr: length 20, SOL_SOCKET, SCM_RIGHTS, the descriptor
-        let mut control = [20u64, 1 | 1 << 32, file.unwrap_or(0) as u64];
+        // cmsghdr: length, SOL_SOCKET, SCM_RIGHTS, the descriptors
+        let mut control = vec![0u64; 2 + files.len().div_ceil(2)];
+        control[0] = 16 + 4 * files.len() as u64;
+        control[1] = 1 | 1 << 32;
+        for (i, &file) in files.iter().enumerate() {
+            control[2 + i / 2] |= (file as u64) << (32 * (i % 2));
+        }
         let header = MessageHeader {
             name: 0,
             name_length: 0,
             vectors: &mut vector,
             count: 1,
-            control: if file.is_some() { control.as_mut_ptr() } else { std::ptr::null_mut() },
-            control_length: if file.is_some() { 24 } else { 0 },
+            control: if files.is_empty() { std::ptr::null_mut() } else { control.as_mut_ptr() },
+            control_length: if files.is_empty() { 0 } else { control[0] },
             flags: 0,
         };
         // SAFETY: the header and what it points to live through the call; MSG_NOSIGNAL
-        unsafe { syscall(SENDMSG, i64::from(self.socket.as_raw_fd()), &header, 0x4000i64) };
+        let sent = unsafe { syscall(SENDMSG, i64::from(self.socket.as_raw_fd()), &header, 0x4000i64) };
+        sent == data.len() as i64
+    }
+
+    /// Two ends of a socket that is no server's.
+    pub fn pair() -> Option<(Connection, Connection)> {
+        let (a, b) = UnixStream::pair().ok()?;
+        let of = |socket| Connection { socket, waiting: Vec::new(), files: VecDeque::new() };
+        Some((of(a), of(b)))
     }
 
     pub fn send(&mut self, message: Message) {
@@ -274,6 +292,21 @@ impl Connection {
             }
         }
     }
+}
+
+/// `open` of a name in `/dev/shm` with O_CREAT and O_EXCL: true if this call made it.
+pub fn create_new(path: &std::ffi::CStr) -> bool {
+    // SAFETY: a NUL ended path
+    let file = unsafe { syscall(2, path.as_ptr(), 0o302i64, 0o600i64) };
+    if file >= 0 {
+        close(file as i32);
+    }
+    file >= 0
+}
+
+pub fn unlink(path: &std::ffi::CStr) {
+    // SAFETY: a NUL ended path
+    unsafe { syscall(87, path.as_ptr()) };
 }
 
 pub fn truncate(file: i32, length: usize) {

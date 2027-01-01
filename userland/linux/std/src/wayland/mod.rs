@@ -70,6 +70,7 @@ struct Window {
     buffer: u32,
     pool: wire::Memory,
     keys: u32,
+    locked: u32,
 }
 
 impl Window {
@@ -111,7 +112,7 @@ fn window() -> Result<(), String> {
     c.send(Message::new(SURFACE, 6));
     let pool = wire::Memory::new(8 << 20).ok_or("no shared memory")?;
     c.send_with(Message::new(SHM, 0).uint(POOL).uint(8 << 20), pool.file);
-    let mut window = Window { size: (320, 200), buffer: 0, pool, keys: 0 };
+    let mut window = Window { size: (320, 200), buffer: 0, pool, keys: 0, locked: 0 };
     let mut offer = 0;
     loop {
         let event = c.receive()?;
@@ -143,13 +144,24 @@ fn window() -> Result<(), String> {
                     c.send(Message::new(DEVICE, 1).uint(SOURCE).uint(serial));
                 }
             }
+            (KEYBOARD, 4) => {
+                let (_, _, _, locked) = (args.uint(), args.uint(), args.uint(), args.uint());
+                if locked != window.locked {
+                    window.locked = locked;
+                    println!("wayland: locked {locked}");
+                }
+            }
             (POINTER, 0) => println!("wayland: pointer entered"),
             (POINTER, 3) => {
                 let (_, _, button, down) = (args.uint(), args.uint(), args.uint(), args.uint());
                 println!("wayland: button {button} {}", if down != 0 { "down" } else { "up" });
             }
             (DEVICE, 0) => offer = args.uint(),
-            (DEVICE, 5) if args.uint() != 0 => paste(&mut c, offer)?,
+            (DEVICE, 5) => match args.uint() {
+                0 if offer != 0 => println!("wayland: selection cleared"),
+                0 => {}
+                _ => paste(&mut c, offer)?,
+            },
             (SOURCE, 1) => {
                 let mime = args.string();
                 let into = c.file().ok_or("no pipe to send into")?;
@@ -185,5 +197,37 @@ fn paste(c: &mut Connection, offer: u32) -> Result<(), String> {
     }
     let text = wire::read_all(read);
     println!("wayland: pasted '{}'", String::from_utf8_lossy(&text));
+    burst(c, offer)?;
+    // the source goes: this client, which has the keyboard, is told that there is nothing to paste
+    c.send(Message::new(SOURCE, 1));
+    Ok(())
+}
+
+/// Many pastes at once: the source is asked for as many as may wait, and stays connected.
+fn burst(c: &mut Connection, offer: u32) -> Result<(), String> {
+    const ASKED: u32 = 60;
+    for _ in 0..ASKED {
+        let (read, write) = wire::pipe().ok_or("no pipe")?;
+        c.send_with(Message::new(offer, 1).string(TEXT), write);
+        wire::close(write);
+        wire::close(read);
+    }
+    let mut sends = 0;
+    // the answer to `sync` may come before the last of the sends: a second one is behind them all
+    for id in [SYNC + 100, SYNC + 101] {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        c.send(Message::new(1, 0).uint(id));
+        loop {
+            let event = c.receive()?;
+            if event.object == id {
+                break;
+            }
+            if (event.object, event.opcode) == (SOURCE, 1) {
+                c.file().into_iter().for_each(wire::close);
+                sends += 1;
+            }
+        }
+    }
+    println!("wayland: burst {}", if sends >= 16 { "served" } else { "LOST" });
     Ok(())
 }

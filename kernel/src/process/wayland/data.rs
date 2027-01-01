@@ -65,7 +65,7 @@ impl Conn {
                 if source != 0 && !matches!(self.objects.get(&source), Some(Object::DataSource(_))) {
                     return Err(wire::fault(id, wire::INVALID_OBJECT, "not a data source"));
                 }
-                if self.wishes.len() < 8 {
+                if self.wishes.len() < super::conn::WAITING {
                     self.wishes.push(Wish::Select((source != 0).then_some(source)));
                 }
             }
@@ -81,7 +81,7 @@ impl Conn {
                 let mime = args.string(TYPE_LENGTH)?;
                 let into = self.descriptor(id)?;
                 // not a pool: the writing end of a pipe
-                if into.special.is_none() && self.wishes.len() < 8 {
+                if into.special.is_none() && self.wishes.len() < super::conn::WAITING {
                     self.wishes.push(Wish::Receive { serial, mime, into });
                 }
             }
