@@ -48,9 +48,11 @@ pub fn g_gui_wayland(r: &mut R) {
     r.check("desktop: a Wayland client's window gets keys, pointer, clipboard and a new size", ok);
     let steps = ["cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf wayland hostile"];
     let mut steps = steps.to_vec();
-    steps.extend(["expect:wayland hostile: flood and a cut file true"]);
+    steps.extend(["expect:wayland hostile: keymaps never taken true"]);
     let (done, out) = r.gui("hostile", Some(&udisk), &steps);
-    let all = out.contains("wayland hostile: 12 of 12 refused") && out.contains("wayland hostile: pipe as pool true");
+    let all = out.contains("wayland hostile: 12 of 12 refused")
+        && out.contains("wayland hostile: pipe as pool true")
+        && out.contains("wayland hostile: flood and a cut file true");
     r.check("desktop: a hostile Wayland client is refused and the desktop goes on", done && all);
     unmodified(r);
 }

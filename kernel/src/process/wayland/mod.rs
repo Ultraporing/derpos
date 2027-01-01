@@ -88,7 +88,9 @@ pub struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        PENDING.lock().clear();
+        // dropped outside the lock: a pipe end wakes its other side
+        let pending = core::mem::take(&mut *PENDING.lock());
+        drop(pending);
         for client in &mut self.clients {
             client.close();
         }

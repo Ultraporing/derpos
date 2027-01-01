@@ -52,6 +52,7 @@ pub fn run() {
     println!("wayland hostile: {refused} of {} refused", CASES.len());
     println!("wayland hostile: pipe as pool {}", pipe_as_pool());
     println!("wayland hostile: flood and a cut file {}", flood());
+    println!("wayland hostile: keymaps never taken {}", keymaps());
 }
 
 fn pipe_as_pool() -> bool {
@@ -90,4 +91,20 @@ fn flood() -> bool {
             Err(_) => return false,
         }
     }
+}
+
+/// Keyboards without end and nothing read: each brings a descriptor, of which only a few may wait.
+fn keymaps() -> bool {
+    let Ok((mut c, _memory)) = client(4096) else { return false };
+    for id in 0..32 {
+        c.send(Message::new(SEAT, 1).uint(NEW + id));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    // the server ended the connection: at most the events before that still come
+    for _ in 0..200 {
+        if c.receive().is_err() {
+            return true;
+        }
+    }
+    false
 }

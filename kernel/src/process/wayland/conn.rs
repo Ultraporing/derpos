@@ -12,6 +12,8 @@ use alloc::collections::{BTreeMap, VecDeque};
 const OBJECTS: usize = 2048;
 /// Descriptors received and not yet used by a request.
 const DESCRIPTORS: usize = 16;
+/// Descriptors sent to a client that it has not taken: a few of all that may be under way.
+const UNTAKEN: usize = 4;
 /// Bytes waiting for a client that does not read.
 const OUTGOING: usize = 64 << 10;
 /// Bytes of requests looked at in one round of the desktop.
@@ -64,13 +66,24 @@ enum Out {
     Descriptor(Vec<u8>, sock::Passed),
 }
 
+/// A memory file (a pool) or the writing end of a pipe (the clipboard). Nothing else is kept: a socket in here
+/// could be a connection to the server itself, which would then never hang up.
+fn taken_by_requests(file: &OpenFile) -> bool {
+    match &file.special {
+        Some(fds::Special::Memory(_)) => true,
+        Some(_) => false,
+        None => file.pipe.as_ref().is_some_and(|e| e.write && e.out.is_none()),
+    }
+}
+
 pub struct Conn {
     end: PipeEnd,
     /// The account memory for the client is charged to.
     pub account: Arc<AtomicU64>,
     pub objects: BTreeMap<u32, Object>,
     incoming: Vec<u8>,
-    pub descriptors: VecDeque<OpenFile>,
+    /// None stands for one of a kind that no request takes: the order stays.
+    descriptors: VecDeque<Option<OpenFile>>,
     outgoing: VecDeque<Out>,
     queued: usize,
     pub serial: u32,
@@ -135,6 +148,10 @@ impl Conn {
     pub fn send_with(&mut self, event: Event, file: OpenFile) {
         let data = event.finish();
         self.queued += data.len();
+        if self.outgoing.iter().filter(|o| matches!(o, Out::Descriptor(..))).count() >= UNTAKEN {
+            self.dead = true;
+            return;
+        }
         match sock::Passed::new(alloc::vec![file]) {
             Some(passed) if self.queued <= OUTGOING => self.outgoing.push_back(Out::Descriptor(data, passed)),
             _ => self.dead = true,
@@ -161,6 +178,10 @@ impl Conn {
                     bytes.extend(data);
                     target.added.fetch_add(1, Ordering::AcqRel);
                 }
+                Out::Descriptor(data, passed) if target.rights.lock().len() >= UNTAKEN => {
+                    self.outgoing.push_front(Out::Descriptor(data, passed));
+                    break;
+                }
                 Out::Descriptor(data, passed) => match target.put_passing(&data, passed) {
                     Ok(()) => self.queued -= data.len(),
                     Err(passed) => {
@@ -185,7 +206,7 @@ impl Conn {
                 for file in passed.take() {
                     // more than any client sends ahead: closed
                     if self.descriptors.len() < DESCRIPTORS {
-                        self.descriptors.push_back(file);
+                        self.descriptors.push_back(Some(file).filter(taken_by_requests));
                     }
                 }
             }
@@ -268,7 +289,10 @@ impl Conn {
     }
 
     pub fn descriptor(&mut self, object: u32) -> Result<OpenFile, Fault> {
-        self.descriptors.pop_front().ok_or_else(|| wire::fault(object, wire::INVALID_METHOD, "descriptor missing"))
+        self.descriptors
+            .pop_front()
+            .flatten()
+            .ok_or_else(|| wire::fault(object, wire::INVALID_METHOD, "descriptor missing"))
     }
 
     pub fn surface(&mut self, id: u32) -> Option<&mut Surface> {

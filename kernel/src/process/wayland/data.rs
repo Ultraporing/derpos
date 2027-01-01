@@ -80,9 +80,8 @@ impl Conn {
             1 => {
                 let mime = args.string(TYPE_LENGTH)?;
                 let into = self.descriptor(id)?;
-                // the writing end of a pipe, nothing that could carry itself
-                let pipe = into.special.is_none() && into.pipe.as_ref().is_some_and(|e| e.write && e.out.is_none());
-                if pipe && self.wishes.len() < 8 {
+                // not a pool: the writing end of a pipe
+                if into.special.is_none() && self.wishes.len() < 8 {
                     self.wishes.push(Wish::Receive { serial, mime, into });
                 }
             }
